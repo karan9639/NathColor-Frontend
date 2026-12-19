@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv, searchForWorkspaceRoot } from 'vite';
 import { resolveApiRouting } from './src/config/api-url.js';
 
-const sharedPolicy = fileURLToPath(new URL('../nath-backend/src/auth', import.meta.url));
+const sharedPolicy = fileURLToPath(new URL('./src/auth', import.meta.url));
 
 // Never copy a workstation export into dist just because it was dropped in public/.
 const publicFiles = [
