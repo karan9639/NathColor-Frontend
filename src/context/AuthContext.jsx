@@ -1,13 +1,14 @@
-import { createContext, useCallback, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { signedIn, signedOut, logoutStarted } from '@/state/store';
+import { signedIn, signedOut, logoutFailed, logoutStarted } from '@/state/store';
 import { useQueryClient } from '@tanstack/react-query';
-import { http, setUnauthorizedHandler } from '@/services/http/client';
+import { errorMessage, http, setUnauthorizedHandler } from '@/services/http/client';
 import { loginUser, logoutUser } from '@/services/auth/auth.service';
 import { session } from '@/services/auth/session';
 import { canAccess } from '@/constants/permissions';
 import { isSuccessfulLoginResponse, userFromLoginResponse } from '@/services/auth/identity';
 import { authenticatedUserFromMe, sessionCookieHelp } from '@/services/auth/session-verification';
+import { normalizeLoginId } from '@login-id';
 
 export const AuthContext = createContext(null);
 
@@ -16,52 +17,81 @@ export function AuthProvider({ children }) {
     const dispatch = useDispatch();
     const { username, user, isLoggingOut } = useSelector((state) => state.auth);
     const [ready, setReady] = useState(false);
+    const [verifyError, setVerifyError] = useState('');
+    const signOutRequest = useRef(null);
 
-    const logout = useCallback(async () => {
-        dispatch(logoutStarted());
-        try {
-            await logoutUser();
-        } catch {
-            // Still clear the local session if the network/API is unavailable.
-        } finally {
-            session.clear();
-            queryClient.clear();
-            dispatch(signedOut());
-        }
+    const clearSession = useCallback(() => {
+        session.clear();
+        queryClient.clear();
+        dispatch(signedOut());
+        setVerifyError('');
+        setReady(true);
     }, [queryClient, dispatch]);
 
+    const logout = useCallback(() => {
+        if (signOutRequest.current) return signOutRequest.current;
+        dispatch(logoutStarted());
+        const request = logoutUser()
+            .catch((error) => {
+                if (error?.status === 401) return; // The API already rejected this session.
+                dispatch(logoutFailed());
+                throw error;
+            })
+            .then(clearSession)
+            .finally(() => { signOutRequest.current = null; });
+        signOutRequest.current = request;
+        return request;
+    }, [clearSession, dispatch]);
+
+    // Only a rejected session signs the user out. A server or network failure keeps the session and offers a retry.
+    const verify = useCallback(async () => {
+        if (!session.getUsername()) { setReady(true); return; }
+        setVerifyError('');
+        try {
+            const { data } = await http.get('/user/me');
+            const account = authenticatedUserFromMe(data);
+            if (session.getUser()?.id !== account.id) queryClient.clear();
+            session.save(account);
+            dispatch(signedIn({ username: account.username, user: account }));
+            setReady(true);
+        } catch (error) {
+            if (error?.status === 401 || error?.status === 403) clearSession();
+            else setVerifyError(errorMessage(error));
+        }
+    }, [dispatch, queryClient, clearSession]);
+    useEffect(() => { void verify(); }, [verify]);
     useEffect(() => {
-        let active = true;
-        const verify = async () => {
-            if (!session.getUsername()) { if (active) setReady(true); return; }
-            try {
-                const { data } = await http.get('/user/me');
-                if (!active) return;
-                const account = userFromLoginResponse(data, session.getUsername());
-                session.save(null, account.username, '', account);
-                dispatch(signedIn({ username: account.username, user: account }));
-            } catch {
-                if (active) { session.clear(); dispatch(signedOut()); }
-            } finally { if (active) setReady(true); }
+        const syncBrowserSession = event => {
+            if (event.key !== 'nc.user' || session.getUser()?.id === user?.id) return;
+            queryClient.clear();
+            setReady(false);
+            dispatch(signedOut());
+            void verify();
         };
-        void verify();
-        return () => {active = false;};
-    }, [dispatch]);
+        window.addEventListener('storage',syncBrowserSession);
+        return () => window.removeEventListener('storage',syncBrowserSession);
+    }, [user?.id, queryClient, dispatch, verify]);
+    useEffect(() => {
+        if (!verifyError) return undefined;
+        const retry = () => void verify();
+        const timer = setTimeout(retry, 15000);
+        window.addEventListener('online', retry);
+        return () => { clearTimeout(timer); window.removeEventListener('online', retry); };
+    }, [verifyError, verify]);
 
     useEffect(() => {
         localStorage.removeItem('nc.device_uuid');
-        setUnauthorizedHandler(logout);
+        localStorage.removeItem('nc.remember_email');
+        localStorage.removeItem('nc.jwt_token');
+        setUnauthorizedHandler(clearSession);
         return () => setUnauthorizedHandler(null);
-    }, [logout]);
+    }, [clearSession]);
 
-    const login = useCallback(async (email, password, remember) => {
-        const normalizedEmail = email.trim().toLowerCase();
-        const { data: response } = await loginUser({ email: normalizedEmail, password });
-        // Axios has already removed its HTTP wrapper. The backend's payload
-        // is { statusCode, success, data: { foundUser: { role, email, ... } } }.
+    const login = useCallback(async (loginId, password, remember, deviceCode) => {
+        const { data: response } = await loginUser({ loginId: normalizeLoginId(loginId), password, deviceCode });
         const isSuccess = isSuccessfulLoginResponse(response);
         if (!isSuccess) {
-            throw new Error(response?.message ?? 'Invalid email or password.');
+            throw new Error(response?.message ?? 'Incorrect Login ID or password.');
         }
 
         // Successful credentials do not prove that the browser can send the cookie.
@@ -69,33 +99,35 @@ export function AuthProvider({ children }) {
         let account;
         try {
             const { data: meResponse } = await http.get('/user/me');
-            account = authenticatedUserFromMe(meResponse, normalizedEmail);
+            account = authenticatedUserFromMe(meResponse);
+            if (account.id !== userFromLoginResponse(response).id) throw new Error('The browser session changed. Sign in again.');
         } catch (error) {
             session.clear();
             throw new Error(sessionCookieHelp(error) || error.message || 'Unable to verify login session.');
         }
-        const token = response.token ?? response.accessToken ??
-            response.data?.token ?? response.data?.accessToken ?? null;
-        const menuOptions = response.menuoptionslist ?? response.data?.menuoptionslist ?? '';
-
-        session.save(token, account.username, menuOptions, account);
-        session.setRememberedEmail(remember ? normalizedEmail : null);
+        session.save(account);
+        session.setRememberedLoginId(remember ? account.loginId : null);
         queryClient.clear(); // Clear any data from the previously logged-in account.
         dispatch(signedIn({ username: account.username, user: account }));
+        setVerifyError('');
+        setReady(true);
     }, [dispatch, queryClient]);
 
     const value = useMemo(() => ({
         username,
         user,
         role: user?.role ?? '',
-        isAdmin: user?.role === 'admin',
+        isAdmin: canAccess({allowedRoles:['admin']}, user) && !!user,
         isLoggingOut,
         ready,
-        isAuthenticated: Boolean(username) && ready,
+        verifyError,
+        retrySession: verify,
+        isAuthenticated: Boolean(user?.id) && ready,
         login,
         logout,
-        can: (item) => canAccess(item, user ?? username),
-    }), [username, user, ready, isLoggingOut, login, logout]);
+        clearSession,
+        can: (item) => canAccess(item, user),
+    }), [username, user, ready, verifyError, verify, isLoggingOut, login, logout, clearSession]);
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

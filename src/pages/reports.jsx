@@ -1,3 +1,4 @@
+import { ImportStatus } from '@/components/ui/import-status';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router';
 import { reportsService } from '@/services/reports.service';
@@ -36,12 +37,15 @@ const REPORTS = {
         ],
     },
     lud: {
-        title: 'Last Update (LUD)',
-        description: 'When each data source was last refreshed and by whom.',
+        title: 'Data Freshness',
+        description: 'ERP report dates and import history.',
         queryFn: reportsService.lud,
         columns: [
             { key: 'Report', label: 'Source', render: (r) => <span className="font-medium">{String(r.Report ?? '')}</span> },
-            { key: 'LUD', label: 'Last updated', render: (r) => formatDate(r.LUD, true) },
+            { key: 'reportDate', label: 'ERP report date', render: (r) => formatDate(r.reportDate) },
+            { key: 'importedOn', label: 'Latest attempt', render: (r) => formatDate(r.importedOn, true) },
+            { key: 'LUD', label: 'Last successful import', render: (r) => formatDate(r.LUD, true) },
+            { key: 'status', label: 'Status', render: row => <ImportStatus status={row.status}/> },
             { key: 'USERNAME', label: 'By' },
             { key: 'REMARKS', label: 'Remarks' },
         ],

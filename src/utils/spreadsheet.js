@@ -1,31 +1,17 @@
-export async function exportRowsToXlsx(rows, keys, name, sheetName = 'Data') {
-    const XLSX = await import('xlsx');
-    const data = rows.map((r) => Object.fromEntries(keys.map((k) => [k, r[k] ?? ''])));
-    const sheet = XLSX.utils.json_to_sheet(data, { header: keys });
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, sheet, sheetName);
-    const stamp = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(book, `${name}-${stamp}.xlsx`);
+import { nowLocalDateTime } from './plant-date.js';
+import { formatDate, downloadBlob } from './format.js';
+
+/** Download rows as a formatted Excel file. columns: [{key,label,numeric}] */
+export async function exportRowsToXlsx(rows, columns, name, title = name) {
+    const { buildWorkbook } = await import('./styled-xlsx.js');
+    const [stamp, time] = nowLocalDateTime().split('T');
+    const bytes = buildWorkbook({ title, sheetName: title, columns, rows,
+        subtitle: `${rows.length.toLocaleString('en-IN')} rows · Exported ${formatDate(stamp)} ${time}` });
+    downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${name.replace(/[\\/:*?"<>|]+/g, '_')}-${stamp}.xlsx`);
 }
 export async function readWorkbook(file) {
-    const XLSX = await import('xlsx');
-    const buffer = await file.arrayBuffer();
-    const book = XLSX.read(buffer, { type: 'array', cellDates: false });
-    return {
-        sheetNames: book.SheetNames,
-        sheetRows(name, raw = false) {
-            const sheet = book.Sheets[name ?? book.SheetNames[0]];
-            if (!sheet)
-                return [];
-            return XLSX.utils.sheet_to_json(sheet, { header: 1, raw, defval: '' });
-        },
-        sheetObjects(name) {
-            const sheet = book.Sheets[name];
-            if (!sheet)
-                return null;
-            return XLSX.utils.sheet_to_json(sheet, { raw: false, defval: '' });
-        },
-    };
+    const reader = await import('./excel-report.worker.js');
+    return reader.readWorkbook(file);
 }
 /** Parse a tab-separated clipboard paste (as copied from Excel) into a 2D string array. */
 export function parseClipboardTable(text) {
@@ -35,8 +21,53 @@ export function parseClipboardTable(text) {
         .filter((line) => line.trim() !== '')
         .map((line) => line.split('\t').map((c) => c.trim()));
 }
+async function yieldToBrowser(signal) {
+    if (globalThis.scheduler?.postTask) await globalThis.scheduler.postTask(() => {}, { priority: 'background', signal });
+    else await new Promise(resolve => setTimeout(resolve, 0));
+    signal?.throwIfAborted();
+}
+
+function readCells(tr) {
+    return Array.from(tr.querySelectorAll('td, th'), td => (td.textContent ?? '').replace(/\s+/g, ' ').trim());
+}
+
+// Large factory HTML exports end in one flat run of individually formatted cells.
+// Only split at complete row boundaries. Dispatch omits </tr>, which HTML permits.
+// Other markup, nested tables and unexpected trailers use the full DOM reader.
+async function readFlatExport(text, signal) {
+    const start = text.search(/<tr *>/);
+    if (start < 0 || start > 65536) return null;
+    const header = new DOMParser().parseFromString(text.slice(0, start) + '<tr data-erp-boundary></tr>', 'text/html');
+    const boundary = header.querySelector('tr[data-erp-boundary]');
+    if (!boundary || boundary.closest('table') !== Array.from(header.querySelectorAll('table')).at(-1)) return null;
+    boundary.remove();
+    const tables = Array.from(header.querySelectorAll('table'), table =>
+        Array.from(table.querySelectorAll('tr'), readCells));
+    if (!tables.length || header.querySelector('table table')) return null;
+
+    const row = /<tr *>\s*(?:<td align=(?:LEFT|RIGHT|CENTER)><FONT COLOR=BLACK SIZE=2 *>(?:[^<]|<(?![a-zA-Z!/?]))*<\/FONT><\/TD>\s*)+(?:<\/tr>\s*)?/y;
+    let offset = start;
+    while (offset < text.length) {
+        const from = offset;
+        row.lastIndex = from;
+        let count = 0;
+        while (count < 400 && row.test(text)) {
+            offset = row.lastIndex;
+            count++;
+        }
+        if (!count) return null;
+        const doc = new DOMParser().parseFromString('<table>' + text.slice(from, offset) + '</table>', 'text/html');
+        const rows = doc.querySelectorAll('tr');
+        if (rows.length !== count) return null;
+        for (const tr of rows) tables.at(-1).push(readCells(tr));
+        if (text.length - offset < 256 && /^<\/FONT><\/table><\/body><\/html>\s*$/.test(text.slice(offset))) return tables;
+        await yieldToBrowser(signal);
+    }
+    return null;
+}
+
 /** Extract tables from an ERP HTML export; returns each <tr> as an array of <td> texts. */
-export async function readHtmlTables(file) {
+export async function readHtmlTables(file, signal) {
     // ERP/WPS may save HTML spreadsheets in UTF-8, UTF-16LE or UTF-16BE.
     // File.text() always assumes UTF-8 and corrupts the two UTF-16 variants.
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -44,8 +75,22 @@ export async function readHtmlTables(file) {
     const utf16be = bytes[0] === 0xfe && bytes[1] === 0xff;
     const encoding = utf16le ? 'utf-16le' : utf16be ? 'utf-16be' : 'utf-8';
     const text = new TextDecoder(encoding).decode(bytes);
+    signal?.throwIfAborted();
+    if (text.length > 4_000_000) {
+        const tables = await readFlatExport(text, signal);
+        if (tables) return tables;
+    }
     const doc = new DOMParser().parseFromString(text, 'text/html');
-    return Array.from(doc.querySelectorAll('table')).map((table) => Array.from(table.querySelectorAll('tr')).map((tr) => Array.from(tr.querySelectorAll('td, th')).map((td) => (td.textContent ?? '').replace(/\s+/g, ' ').trim())));
+    const tables = [];
+    for (const table of doc.querySelectorAll('table')) {
+        const rows = [];
+        for (const tr of table.querySelectorAll('tr')) {
+            rows.push(readCells(tr));
+            if (rows.length % 1000 === 0) await yieldToBrowser(signal);
+        }
+        tables.push(rows);
+    }
+    return tables;
 }
 export async function zipFile(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -53,24 +98,7 @@ export async function zipFile(file) {
     const zipped = zipSync({ [file.name]: bytes }, { level: 6 });
     return new Blob([zipped], { type: 'application/zip' });
 }
-const MONTHS = { JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06', JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12' };
-/** Convert ERP dates like 05-Mar-2026, 05/03/2026 or 05-03-26 into yyyy-mm-dd. Returns '' if unparseable. */
-export function toIsoDate(value) {
-    const text = String(value ?? '').trim();
-    if (!text)
-        return '';
-    if (/^\d{4}-\d{2}-\d{2}/.test(text))
-        return text.slice(0, 10);
-    const m = text.match(/^(\d{1,2})[-/. ]([A-Za-z]{3}|\d{1,2})[-/. ](\d{2,4})/);
-    if (!m)
-        return '';
-    const [, d, mon, y] = m;
-    const month = /\d/.test(mon) ? mon.padStart(2, '0') : MONTHS[mon.toUpperCase()];
-    if (!month)
-        return '';
-    const year = y.length === 2 ? `20${y}` : y;
-    return `${year}-${month}-${d.padStart(2, '0')}`;
-}
+export { toIsoDate } from './erp-date.js';
 export function chunk(items, size) {
     const out = [];
     for (let i = 0; i < items.length; i += size)

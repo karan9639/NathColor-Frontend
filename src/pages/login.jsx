@@ -1,18 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import { useLocation, useNavigate } from 'react-router';
 import {
   AlertCircle,
   Boxes,
   ClipboardList,
-  Eye,
-  EyeOff,
   Factory,
   Lock,
-  Mail,
+  IdCard,
   ShieldCheck,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/brand-logo';
@@ -21,14 +17,10 @@ import { errorMessage } from '@/services/http/client';
 import { session } from '@/services/auth/session';
 import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/field';
+import { PasswordInput } from '@/components/ui/password-input';
+import { loginIdHelp, normalizeLoginId } from '@login-id';
 
 const APP_NAME = 'NathColor+';
-
-const schema = z.object({
-  email: z.string().trim().min(1, 'Enter your email address').email('Enter a valid email address'),
-  password: z.string().min(1, 'Enter your password'),
-  remember: z.boolean(),
-});
 
 const FEATURES = [
   { icon: ClipboardList, title: 'Orders', description: 'Search orders and follow status from requisition to dispatch.' },
@@ -100,29 +92,66 @@ function BrandPanel() {
   );
 }
 
-export function LoginPage() {
-  const { login } = useAuth();
+// ?next=/planning/jki-dyeing/machine — the authenticated React route to open.
+export function nextPath(search) {
+  return appPath(new URLSearchParams(search || '').get('next'));
+}
+function appPath(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\x00-\x1f\x7f]/.test(value)) return '';
+  const origin = window.location.origin;
+  try {
+    const destination = new URL(value, origin);
+    if (destination.origin !== origin || /^\/login(?:\/|$)/i.test(decodeURIComponent(destination.pathname))) return '';
+    return destination.pathname + destination.search + destination.hash;
+  } catch {
+    return '';
+  }
+}
+export function openNext(next, navigate) {
+  if (/^\/jki-dyeing(?:\/|$)/.test(next)) {
+    const previous = new URL(next, window.location.origin);
+    const section = previous.hash.startsWith('#/') ? previous.hash.slice(2) : '';
+    navigate('/planning/jki-dyeing' + (section ? '/' + section : ''), { replace:true });
+  } else navigate(next || '/', { replace: true });
+}
+export function AfterLogin() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [showPassword, setShowPassword] = useState(false);
-  const [serverError, setServerError] = useState(null);
-  const remembered = session.getRememberedEmail();
+  useEffect(() => {
+    openNext(nextPath(location.search) || appPath(location.state?.from), navigate);
+  }, [location.search, location.state, navigate]);
+  return null;
+}
 
-  const { register, handleSubmit, formState } = useForm({
-    resolver: zodResolver(schema),
-    defaultValues: { email: remembered, password: '', remember: !!remembered },
+export function LoginPage() {
+  const { login } = useAuth();
+  const [needsDevice, setNeedsDevice] = useState(false);
+  const [serverError, setServerError] = useState(null);
+  const remembered = session.getRememberedLoginId();
+
+  const { register, handleSubmit, formState, resetField, setError } = useForm({
+    defaultValues: { loginId: remembered, password: '', deviceCode: '', remember: !!remembered },
+    shouldUnregister: true,
   });
 
   const onSubmit = handleSubmit(async (values) => {
     toast.dismiss();
     setServerError(null);
+    const deviceCode = values.deviceCode?.trim();
+    if (needsDevice && !deviceCode) {
+      setError('deviceCode', { message: 'Enter your one-time browser setup code.' }, { shouldFocus: true });
+      return;
+    }
     try {
-      await login(values.email, values.password, values.remember);
+      await login(values.loginId, values.password, values.remember, needsDevice ? deviceCode : undefined);
       toast.success('Signed in successfully.');
-      const from = location.state?.from;
-      navigate(from && from !== '/login' ? from : '/', { replace: true });
     } catch (error) {
-      setServerError(errorMessage(error));
+      if (error.code === 'DEVICE_REQUIRED') {
+        setNeedsDevice(true);
+        if (needsDevice) setError('deviceCode', { message: errorMessage(error) }, { shouldFocus: true });
+      } else {
+        setServerError(errorMessage(error));
+      }
     }
   });
 
@@ -150,7 +179,7 @@ export function LoginPage() {
                   Sign in to {APP_NAME}
                 </h2>
                 <p className="mt-1.5 text-sm text-muted-foreground">
-                  Use the email and password issued by your administrator.
+                  Use your NathColor account to access NathColor and the JKI Dyeing Planner.
                 </p>
               </div>
 
@@ -161,54 +190,50 @@ export function LoginPage() {
                 </div>
               )}
 
-              <Field label="Email" required htmlFor="email" error={formState.errors.email?.message}>
+              <Field label="Employee ID / Login ID" required htmlFor="loginId" error={formState.errors.loginId?.message}>
                 <div className="relative">
-                  <Mail aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <IdCard aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
-                    id="email"
-                    type="email"
-                    inputMode="email"
-                    autoComplete="email"
+                    id="loginId"
+                    type="text"
+                    autoComplete="username"
                     autoCapitalize="none"
                     spellCheck={false}
-                    placeholder="name@company.com"
+                    placeholder="Enter your Login ID"
                     autoFocus={!remembered}
-                    aria-invalid={!!formState.errors.email}
+                    aria-invalid={!!formState.errors.loginId}
                     className="pl-9"
-                    {...register('email')}
+                    {...register('loginId', { validate: value => !!normalizeLoginId(value) || loginIdHelp, onChange: () => {
+                      if (needsDevice) {
+                        resetField('deviceCode');
+                        setNeedsDevice(false);
+                      }
+                      setServerError(null);
+                    } })}
                   />
                 </div>
               </Field>
 
-              <Field label="Password" required htmlFor="password" error={formState.errors.password?.message}>
-                <div className="relative">
-                  <Lock aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    id="password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    placeholder="Enter your password"
-                    autoFocus={!!remembered}
-                    aria-invalid={!!formState.errors.password}
-                    className="pl-9 pr-11"
-                    {...register('password')}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((visible) => !visible)}
-                    aria-pressed={showPassword}
-                    aria-controls="password"
-                    className="absolute right-0.5 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOff aria-hidden="true" className="size-4" /> : <Eye aria-hidden="true" className="size-4" />}
-                  </button>
-                </div>
+              <Field label="Password or PIN" required htmlFor="password" error={formState.errors.password?.message}>
+                <PasswordInput id="password" icon={Lock} autoComplete="current-password"
+                  autoFocus={!!remembered} {...register('password', { required: 'Enter your password or PIN.', onChange: () => {
+                    if (needsDevice) {
+                      resetField('deviceCode');
+                      setNeedsDevice(false);
+                    }
+                    setServerError(null);
+                  } })} />
               </Field>
+
+              {needsDevice && <Field label="Browser setup code" required htmlFor="deviceCode" error={formState.errors.deviceCode?.message}
+                hint="Get a one-time code from Account settings in a browser you already use. If you lost access, contact your administrator.">
+                <Input id="deviceCode" autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} autoFocus
+                  {...register('deviceCode')} />
+              </Field>}
 
               <label className="flex w-fit cursor-pointer items-center gap-2.5 text-sm select-none">
                 <input type="checkbox" className="size-4 cursor-pointer rounded accent-primary" {...register('remember')} />
-                Remember my email on this device
+                Remember my Login ID on this device
               </label>
 
               <Button type="submit" size="lg" loading={formState.isSubmitting} className="w-full">
@@ -216,7 +241,7 @@ export function LoginPage() {
               </Button>
 
               <p className="border-t border-border pt-4 text-center text-xs leading-relaxed text-muted-foreground">
-                Forgot your password or need access? Contact your system administrator.
+                Forgot your password or Login ID? Contact your administrator to verify your employee identity and recover access.
               </p>
             </form>
 

@@ -1,5 +1,8 @@
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { toIsoDate } from './erp-date.js';
+import { isCalendarDate, plantTimeZone } from './plant-date.js';
+export { todayISO, nowLocalDateTime } from './plant-date.js';
 export function cn(...inputs) {
     return twMerge(clsx(inputs));
 }
@@ -12,12 +15,15 @@ export function toNumber(value) {
     }
     return 0;
 }
+const numberFormats = new Map();
 export function formatNumber(value, digits = 2) {
     if (value == null || (typeof value === 'string' && !value.trim()) || !isNumericLike(value)) return '—';
-    return toNumber(value).toLocaleString('en-IN', {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: digits,
-    });
+    let format = numberFormats.get(digits);
+    if (!format) {
+        format = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: digits });
+        if (Number.isInteger(digits)) numberFormats.set(digits, format);
+    }
+    return format.format(toNumber(value));
 }
 export function isNumericLike(value) {
     if (typeof value === 'number')
@@ -51,40 +57,40 @@ export function humanizeKey(key) {
         .trim()
         .toUpperCase();
 }
-export function todayISO() {
-    const d = new Date();
-    const off = d.getTimezoneOffset();
-    return new Date(d.getTime() - off * 60000).toISOString().slice(0, 10);
-}
-export function nowLocalDateTime() {
-    const d = new Date();
-    const off = d.getTimezoneOffset();
-    return new Date(d.getTime() - off * 60000).toISOString().slice(0, 16);
-}
 export function parseLooseDate(value) {
     if (!value)
         return null;
     const text = String(value).trim();
-    const dmy = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
-    if (dmy) {
-        const [, d, m, y, hh = '0', mm = '0', ss = '0'] = dmy;
-        const year = y.length === 2 ? 2000 + Number(y) : Number(y);
-        const date = new Date(year, Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss));
-        return Number.isNaN(date.getTime()) ? null : date;
+    if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
+    if (/^\d+(?:\.\d+)?$/.test(text)) {
+        const serial = Number(text);
+        return serial > 20000 && serial < 80000
+            ? new Date(Math.round((serial - 25569) * 86400000) - 330 * 60000) : null;
     }
-    const date = new Date(text);
+    const dmy = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})(?:[ T]([0-2]?\d):([0-5]\d)(?::([0-5]\d))?)?$/.exec(text);
+    let stamp = /^\d{1,2}[-/. ][A-Za-z]{3}[-/. ](?:\d{2}|\d{4})$/.test(text) ? toIsoDate(text) : text;
+    if (dmy) {
+        const [, day, month, year, hour = '00', min = '00', sec = '00'] = dmy;
+        stamp = `${year.length === 2 ? '20' + year : year}-${month.padStart(2,'0')}-${day.padStart(2,'0')}T${hour.padStart(2,'0')}:${min}:${sec}`;
+    }
+    if (!stamp) return null;
+    if (/^\d{4}-\d\d-\d\d/.test(stamp)) {
+        if (!isCalendarDate(stamp.slice(0,10)) || /^[ T](?:2[4-9]|[3-9]\d):/.test(stamp.slice(10))) return null;
+        if (stamp.length === 10) stamp += 'T00:00';
+        if (/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(stamp))
+            stamp = stamp.replace(' ','T') + '+05:30';
+    }
+    const date = new Date(stamp);
     return Number.isNaN(date.getTime()) ? null : date;
 }
+const dateParts = { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: plantTimeZone };
+const dayFormat = new Intl.DateTimeFormat('en-GB', dateParts);
+const timeFormat = new Intl.DateTimeFormat('en-GB', { ...dateParts, hour: '2-digit', minute: '2-digit' });
 export function formatDate(value, withTime = false) {
     const date = parseLooseDate(value);
     if (!date)
         return formatCell(value);
-    return date.toLocaleString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
-    });
+    return (withTime ? timeFormat : dayFormat).format(date);
 }
 export function pickString(row, ...keys) {
     if (!row)

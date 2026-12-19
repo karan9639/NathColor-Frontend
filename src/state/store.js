@@ -15,6 +15,7 @@ const authSlice = createSlice({
             state.isLoggingOut = false;
         },
         logoutStarted(state) { state.isLoggingOut = true; },
+        logoutFailed(state) { state.isLoggingOut = false; },
         signedOut(state) {
             state.username = '';
             state.user = null;
@@ -32,7 +33,7 @@ const uiSlice = createSlice({
         builder.addCase(authSlice.actions.signedOut, (state) => { state.navigationOpen = false; });
     },
 });
-export const { signedIn, logoutStarted, signedOut } = authSlice.actions;
+export const { signedIn, logoutStarted, logoutFailed, signedOut } = authSlice.actions;
 export const { navigationChanged } = uiSlice.actions;
 export const store = configureStore({
     reducer: { auth: authSlice.reducer, ui: uiSlice.reducer },

@@ -13,9 +13,10 @@ export const IMPORTS = {
   },
   "job-cards-opening": {
     title: "Import Job Cards Opening",
-    description: "Upload the ERP Open Job Cards report (.html, .htm, .xls or .xlsx).",
+    description: "Upload the complete current Open Job Cards ERP report (all outstanding lots, without a From Date). Confirm its actual date and unit. Partial updates and historical references are separate options. History is retained.",
     source: "html",
     endpoint: "/insertJobCards",
+    fullOpeningSnapshot: true,
     accept: ".html,.htm,.xls,.xlsx",
     chunkSize: 500,
   },
@@ -30,7 +31,7 @@ export const IMPORTS = {
   "greige-stock-u2": {
     title: "Import Greige Stock U-2",
     description:
-      "Paste Unit-2 stock data or upload an Excel workbook (Fabric Name, Current Stock).",
+      "Upload the greige register (SUMMARY) or the original Fabric Name / Current Stock report. ERP mappings are saved automatically.",
     source: "paste",
     allowFile: true,
     backend: "greige-u2",
@@ -68,7 +69,7 @@ export const IMPORTS = {
     source: "orderbook",
     backend: "orderbook",
     accept: ".html,.htm,.xls,.xlsx",
-    chunkSize: 100,
+    chunkSize: 500,
   },
   recipes: {
     title: "Import Recipes",

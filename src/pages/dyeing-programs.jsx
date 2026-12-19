@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { dyeingService } from "@/services/dyeing.service";
-import { errorMessage } from "@/services/http/client";
+import { errorMessage, plannerHttp } from "@/services/http/client";
 import { retryReadOnce } from "@/services/http/retry";
 import { formatDate, formatNumber } from "@/utils/format";
 import { DataTable } from "@/components/ui/data-table";
-import { Badge, PageHeader, Stat } from "@/components/ui/panel";
+import { Badge, PageHeader, Panel, Stat } from "@/components/ui/panel";
 import { ImportReportFilters } from "@/components/reports/import-report-filters";
+import { ContextLink } from "@/components/ui/workspace-navigation";
+import { plannerHref } from "@/planner/navigation";
+import { machineStatusMetrics } from "@/utils/machine-status";
 
 // All fields normalized from the Dyeing Schedules Status Report are shown here.
 // These keys match src/utils/import-mappers.js and the dyeing model fields.
@@ -114,6 +117,11 @@ export default function DyeingProgramsPage() {
     staleTime: 30_000,
     retry: retryReadOnce,
   });
+  const machines = useQuery({
+    queryKey: ['machine-status'], staleTime: 15_000, refetchInterval: 30_000, retry: retryReadOnce,
+    queryFn: async ({signal}) => (await plannerHttp.get('/machine-status',{signal})).data,
+  });
+  const status = machines.data;
 
   const rows = query.data?.rows ?? [];
   const pagination = query.data?.pagination;
@@ -130,6 +138,16 @@ export default function DyeingProgramsPage() {
         title="Dyeing Programs"
         description="View uploaded dyeing schedules, search customer and orders, or filter by schedule date."
       />
+      <Panel className="flex flex-wrap items-center gap-x-6 gap-y-2 p-4">
+        <h2 className="font-semibold">Live machine status</h2>
+        {machines.isPending && <p className="text-sm text-muted-foreground">Loading machine status…</p>}
+        {machines.isError && <p role="status" className="text-sm text-muted-foreground">{errorMessage(machines.error)}</p>}
+        {status && <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+          {machineStatusMetrics(status.counts,status.machines.length).map(([label,value])=>
+            <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="font-medium">{value}</dd></div>)}
+        </dl>}
+        <ContextLink className="text-sm font-medium text-primary hover:underline" to={plannerHref('live')}>Production Live Board</ContextLink>
+      </Panel>
       <ImportReportFilters
         kind="dyeing"
         loading={query.isFetching}
@@ -190,7 +208,7 @@ export default function DyeingProgramsPage() {
           onPageChange: updatePage,
           onPageSizeChange: updateLimit,
         }}
-        exportName="dyeing-schedules-page"
+        exportName="dyeing-schedules"
         emptyTitle="No dyeing programs found"
         emptyDescription="No records are available for the selected report or date. Upload the Dyeing Schedules Status Report from Imports to add records."
       />

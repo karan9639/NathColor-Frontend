@@ -69,7 +69,7 @@ export function OrderDetailDialog({ order, onClose }) {
         <ItemsTable title="Dispatch import entries" rows={info.dispatches} fields={[
           ['Job card',r=>display(r.jobCardNo)],['Quantity',r=>qty(r.quantity,r.uom)],['Invoice date',r=>r.invoiceDate?formatDate(r.invoiceDate):'—']
         ]}/>
-        <p className="mt-3 text-xs text-muted-foreground">Closing, finished output and dispatched balance remain unverified until correctly mapped ERP exports exist. Job-carded KG is not produced KG.</p>
+        <p className="mt-3 text-xs text-muted-foreground">Job Card KG is the planned quantity, not the dyed quantity. Dyed, finished and dispatched quantities appear after the Closed Job Cards and Dispatch reports are uploaded.</p>
       </>}
       <Link onClick={onClose} to={orderTrackerPath(orderId)} className="mt-4 inline-flex rounded-md bg-primary px-3 py-2 text-sm font-medium text-white">View this order / lot tracker →</Link>
     </div>}

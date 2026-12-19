@@ -9,7 +9,7 @@ __v0_jsx-dev-runtime.ts
 
 # Environment variables
 .env
-.env*.local
+.env.*
 !.env.example
 
 # Common ignores
@@ -17,3 +17,11 @@ node_modules
 dist/
 .next/
 .DS_Store
+
+# JKI Dyeing Planner web app build (intermediate file of jki-dyeing-src/build.mjs)
+jki-dyeing-src/build/
+__pycache__/
+*.pyc
+public/**/*.xls*
+public/**/*.csv
+!public/jki-dyeing/colour-master-template.csv

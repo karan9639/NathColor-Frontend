@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/field";
 const statusTone = {
   Closed: "success",
   "In production": "primary",
+  Finished: "primary",
   Open: "neutral",
 };
 
@@ -87,7 +88,7 @@ const columns = [
   },
   {
     key: "LATEST_STAGE",
-    label: "Last recorded activity",
+    label: "Now",
     render: (r) => (
       <span className="flex flex-col gap-0.5">
         <span className="font-medium">{r.LATEST_STAGE}</span>
@@ -120,6 +121,8 @@ function Detail({ row }) {
     ["Customer", row.CUSTOMERNAME],
     ["Colour", row.COLOR],
     ["Allocated KG", row.KGS == null ? "—" : formatNumber(row.KGS, 3)],
+    ["Lot", (row.LOTS || []).map((l) => l.ref).join(", ")],
+    ["Now", row.LIFECYCLE],
     ["ERP job card status", row.STATUS],
     ["Jet (ERP / production)", row.JETLOADING_MACHINE || row.JETNO],
   ];
@@ -163,12 +166,11 @@ function Detail({ row }) {
       </div>
       {Array.isArray(row.EVENT_HISTORY) && row.EVENT_HISTORY.length > 0 && (
         <div className="space-y-2 border-t border-border pt-3">
-          <h3 className="text-sm font-semibold">Production stage audit history</h3>
-          <p className="text-xs text-muted-foreground">Includes repeat entries saved after the audit-history upgrade. Legacy stage history needs a one-time backfill.</p>
+          <h3 className="text-sm font-semibold">All records of the lot</h3>
           {row.EVENT_HISTORY.map((entry, index) => (
             <div key={`${entry.stage}-${entry.recordedAt || entry.eventDate}-${index}`} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-border px-3 py-2 text-sm">
-              <span className="font-medium">{entry.stage || 'Stage'}</span>
-              <span className="tabular text-muted-foreground">{formatRecordedEvent(entry.eventDate)}</span>
+              <span className="font-medium">{entry.label || entry.stage || 'Stage'}</span>
+              <span className="tabular text-muted-foreground">{formatRecordedEvent(entry.eventDate, { dateOnly: entry.dateOnly })}</span>
               {entry.machine && <span className="text-muted-foreground">Machine {entry.machine}</span>}
               {entry.remarks && <span className="w-full break-words text-xs">{entry.remarks}</span>}
             </div>
@@ -239,17 +241,17 @@ export default function TrackerPage() {
           </Button>
         }
       />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat
-          label="ERP order lines"
+          label="Job Card order lines"
           value={
             isWaiting ? "—" : formatNumber(counts.All, 0)
           }
-          hint={isWaiting ? '—' : `${formatNumber(counts.distinctCards,0)} distinct job cards`}
+          hint={isWaiting ? '—' : `${formatNumber(counts.distinctCards,0)} Job Cards · ${formatNumber(counts.distinctLots ?? 0,0)} issued lots`}
           tone="primary"
         />
         <Stat
-          label="Open (no stage recorded)"
+          label="Open (dyeing not started)"
           value={
             isWaiting
               ? "—"
@@ -265,7 +267,11 @@ export default function TrackerPage() {
           }
         />
         <Stat
-          label="Closed in ERP records"
+          label="Finished, ERP still open"
+          value={isWaiting ? "—" : formatNumber(counts.Finished ?? 0, 0)}
+        />
+        <Stat
+          label="Closed in ERP"
           value={
             isWaiting
               ? "—"
@@ -280,7 +286,7 @@ export default function TrackerPage() {
             role="group"
             aria-label="Filter lot status"
           >
-            {["All", "Open", "In production", "Closed"].map((s) => (
+            {["All", "Open", "In production", "Finished", "Closed"].map((s) => (
               <button
                 type="button"
                 key={s}
@@ -357,9 +363,8 @@ export default function TrackerPage() {
         emptyDescription="Try All statuses, or upload ERP Open Job Cards to populate the timeline."
       />
       <p className="text-xs text-muted-foreground">
-        Status comes only from recorded job-card stage/closure data; it does not
-        certify quantity completion. The same job-card event may appear for
-        several order allocation lines.
+        Counts are order lines: a Job Card or lot shared by two orders counts twice.
+        Status comes from the lot's scans, MES, dye-house closing and finishing report. Closed means closed in the ERP.
       </p>
       <Dialog
         open={!!selected}

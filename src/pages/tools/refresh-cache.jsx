@@ -1,37 +1,46 @@
-import { useState } from 'react';
-import { Dialog } from '@/components/ui/dialog';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { toolsService } from '@/services/tools.service';
 import { errorMessage } from '@/services/http/client';
+import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
 import { PageHeader, Panel } from '@/components/ui/panel';
+
 export default function RefreshCachePage() {
-    const qc = useQueryClient();
-    const [confirmOpen, setConfirmOpen] = useState(false);
-    const flush = useMutation({
-        mutationFn: toolsService.flushCache,
-        onSuccess: (res) => {
-            qc.invalidateQueries();
-            toast.success(String(res?.message ?? 'Cache cleared'));
-        },
-        onError: (e) => toast.error(errorMessage(e)),
-    });
-    return (<>
-      <PageHeader title="Refresh Data" description="Refresh locally cached API data after a completed ERP import."/>
-      <Panel className="max-w-xl">
-        <div className="flex flex-col items-start gap-4 p-6">
-          <p className="text-sm text-pretty text-muted-foreground">
-            Use this after an import if a report still shows old figures. This clears your browser query cache. It does not change any ERP or MongoDB records.
-          </p>
-          <Button size="lg" loading={flush.isPending} onClick={() => setConfirmOpen(true)}>
-            <RefreshCw aria-hidden="true"/>
-            Refresh now
-          </Button>
-          {flush.isSuccess && <p className="text-sm text-success" role="status">Data refreshed at {new Date().toLocaleTimeString('en-GB')}.</p>}
-        </div>
-      </Panel>
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen} title="Refresh cached data?" description="Reports will request their latest available data. ERP records will not be changed." footer={<><Button variant="outline" onClick={() => setConfirmOpen(false)}>Cancel</Button><Button loading={flush.isPending} onClick={() => { setConfirmOpen(false); flush.mutate(); }}>Refresh data</Button></>}><p className="text-sm text-muted-foreground">Use this after an import if reports still show earlier figures.</p></Dialog>
-    </>);
+    const client = useQueryClient();
+    const {isAdmin} = useAuth();
+    const saving = useRef(false);
+    const [busy,setBusy] = useState(false);
+    const [result,setResult] = useState(null);
+
+    async function refresh() {
+        if (saving.current) return;
+        saving.current=true;
+        setBusy(true);
+        setResult(null);
+        try {
+            if (isAdmin) await toolsService.flushCache();
+            await client.invalidateQueries({}, {throwOnError:true});
+            setResult({message:'Reports refreshed.'});
+        } catch (error) {
+            setResult({error:true,message:errorMessage(error)});
+        } finally {
+            saving.current=false;
+            setBusy(false);
+        }
+    }
+
+    return <>
+        <PageHeader title="Refresh Data" description="Reload reports after an ERP import."/>
+        <Panel className="max-w-xl">
+            <div className="flex flex-col items-start gap-4 p-5">
+                <Button size="lg" loading={busy} onClick={refresh}>
+                    <RefreshCw aria-hidden="true"/>
+                    {busy?'Refreshing…':'Refresh now'}
+                </Button>
+                {result && <p role={result.error?'alert':'status'} className={'text-sm '+(result.error?'text-danger':'text-success')}>{result.message}</p>}
+            </div>
+        </Panel>
+    </>;
 }

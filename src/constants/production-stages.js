@@ -4,7 +4,7 @@ export const STAGES = [
     {
         slug: 'dyes-issue',
         title: 'Dyes & Chemicals Issue',
-        description: 'Record when dyes and chemicals are issued against a job card.',
+        description: 'Record when dyes and chemicals are issued to a lot. Dyeing starts later, in MES.',
         endpoint: '/update_dyes_chem',
         doneKey: 'DYESCHEMISSUEDATE',
         fields: [{ name: 'dyeschemissuedate', label: 'Issue date & time', type: 'datetime', required: true }],
@@ -12,12 +12,12 @@ export const STAGES = [
     {
         slug: 'jet-loading',
         title: 'Jet Loading',
-        description: 'Record the jet a job card is loaded into.',
+        description: 'Record the jet a lot is loaded into. MES Start is recorded separately.',
         endpoint: '/jet_loading',
         doneKey: 'JETLOADINGDATE',
         fields: [
             { name: 'jetloadingdate', label: 'Loading date & time', type: 'datetime', required: true },
-            { name: 'jetno', label: 'Jet number', type: 'select', options: JET_NUMBERS.map(String), required: true },
+            { name: 'jetno', label: 'Jet number', type: 'select', options: JET_NUMBERS.map((n) => `J-${n}`), required: true },
         ],
     },
     {
@@ -42,7 +42,7 @@ export const STAGES = [
     {
         slug: 'stenter-loading',
         title: 'Stenter Loading (Finishing)',
-        description: 'Record final finishing on a stenter.',
+        description: 'Record each stenter pass. The lot is finished in the Finishing report.',
         endpoint: '/finishing',
         doneKey: 'FINISHINGDATE',
         fields: [

@@ -148,7 +148,7 @@ export default function YarnStockPage() {
           onPageChange: updatePage,
           onPageSizeChange: updateLimit,
         }}
-        exportName="yarn-stock-page"
+        exportName="yarn-stock"
         emptyTitle="No yarn stock records found"
         emptyDescription="No stock report is available for the selected date. Import Yarn Stock from the Imports menu to add records."
       />

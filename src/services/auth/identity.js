@@ -8,17 +8,19 @@ export function isSuccessfulLoginResponse(response) {
         response?.data?.token || response?.data?.accessToken);
 }
 
-export function userFromLoginResponse(response, fallbackEmail) {
+export function userFromLoginResponse(response) {
     const foundUser = response?.data?.foundUser ?? response?.foundUser ??
         response?.data?.user ?? response?.user ?? {};
-    const email = String(foundUser.email ?? fallbackEmail ?? '').trim().toLowerCase();
+    const loginId = String(foundUser.loginId ?? '');
     return {
         id: String(foundUser._id ?? foundUser.id ?? ''),
-        email,
-        // Login is email-based, so the identity used for permissions and the
-        // "remember me" field is the email the user signed in with.
-        username: email || String(foundUser.username ?? '').trim().toLowerCase(),
+        loginId,
+        username: loginId,
         fullname: String(foundUser.fullname ?? foundUser.fullName ?? '').trim(),
+        roles: Array.isArray(foundUser.roles) ? foundUser.roles : foundUser.role && foundUser.role !== 'viewer' ? [foundUser.role] : [],
+        permissions: Array.isArray(foundUser.permissions) ? foundUser.permissions : [],
+        mustChangePassword: !!foundUser.mustChangePassword,
+        requiresTrustedDevice: !!foundUser.requiresTrustedDevice,
         role: String(foundUser.role ?? '').trim().toLowerCase(),
     };
 }

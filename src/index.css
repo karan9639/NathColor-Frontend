@@ -1,15 +1,24 @@
 @import 'tailwindcss';
 
+@font-face {
+  font-family: Inter;
+  src: url('/brand/InterVariable.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 @theme {
-  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: Inter, ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 
-  --color-background: #fff9f9;
+  --color-background: #f7f8fa;
   --color-surface: #ffffff;
-  --color-foreground: #291f26;
-  --color-muted: #f8f0f1;
-  --color-muted-foreground: #665a62;
-  --color-border: #e9dfe1;
+  --color-foreground: #202634;
+  --color-muted: #eef1f5;
+  --color-muted-foreground: #536070;
+  --color-border: #dfe4ec;
+  --color-field: #cfd6e0;
 
   --color-primary: #b5293b;
   --color-primary-hover: #901f30;
@@ -40,11 +49,43 @@
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-primary;
   }
+  /* Keep one visible focus indicator on form controls. */
+  .nc-control {
+    border-color: var(--color-field);
+    transition: border-color .15s;
+  }
+  .nc-control:hover:not(:disabled, :focus) { border-color: #aab4c2; }
+  .nc-control:is(:focus, :focus-visible) {
+    border-color: #52647c;
+    outline: 2px solid #52647c;
+    outline-offset: -1px;
+  }
+  .global-search-input::-webkit-search-cancel-button {
+    appearance: none;
+  }
+  .nc-control[aria-invalid='true'] { border-color: var(--color-danger); }
+  .nc-select:not([multiple]) {
+    appearance: none;
+    text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23536070' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+  }
   input,
   select,
   textarea {
     @apply text-base sm:text-sm;
   }
+}
+
+@media (max-width: 540px) {
+  .dashboard-freshness thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .dashboard-freshness tbody { display: block; }
+  .dashboard-freshness tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: .5rem; padding: .6rem .9rem; }
+  .dashboard-freshness tr > * { min-width: 0; padding: .2rem 0; }
+  .dashboard-freshness th { grid-column: 1 / -1; grid-row: 1; }
+  .dashboard-freshness td:last-child { grid-column: 1 / -1; grid-row: 2; }
+  .dashboard-freshness td[data-caption]::before { content: attr(data-caption); display: block; color: var(--color-muted-foreground); }
 }
 
 @utility tabular {
@@ -154,38 +195,26 @@
 @layer base {
   body { background: var(--color-background); color: var(--color-foreground); }
   a, button, input, textarea, select { -webkit-tap-highlight-color: transparent; }
-  :focus-visible { outline-color: var(--color-primary); outline-offset: 3px; }
   input[type="checkbox"], input[type="radio"] { accent-color: var(--color-primary); }
 }
 
 .erp-sidebar {
-  background: linear-gradient(180deg, #ffffff 0%, #fffafa 72%, #fff6f7 100%);
-  box-shadow: 2px 0 20px rgb(94 32 44 / 0.025);
+  background: #fff;
 }
 .erp-topbar {
-  background: rgb(255 255 255 / .97);
-  box-shadow: 0 1px 8px rgb(81 22 40 / .025);
-}
-.erp-topbar::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 2px;
-  background: linear-gradient(90deg, #fc5158 0%, #dbb4b4 29%, transparent 75%);
-  opacity: .75;
-  pointer-events: none;
+  background: #fff;
 }
 .erp-nav-link[aria-current='page'] {
   box-shadow: inset 3px 0 0 var(--color-brand);
 }
 .erp-data-table-viewport table thead {
-  background-color: #fbf2f3;
+  background-color: #f2f4f6;
 }
 .erp-data-table-viewport table tbody tr:hover {
   background-color: #fff0f1;
 }
 .erp-data-table-viewport table tbody tr:nth-child(2n) {
-  background-color: rgb(250 241 242 / .43);
+  background-color: #fafbfc;
 }
 .erp-data-table-viewport table tbody tr:nth-child(2n):hover {
   background-color: #fff0f1;
@@ -209,3 +238,54 @@
 
 /* Login owns its vertical scrolling because the ERP document/root is locked. */
 .auth-page-scroll { -webkit-overflow-scrolling: touch; scrollbar-gutter: stable; }
+
+/* JKI route: the planner document owns its workspace scroll; the host never
+   adds a second vertical scrolling container or a minimum iframe height. */
+.app-content-scroll.jki-host-content { padding: 0; gap: 0; overflow: hidden; scrollbar-gutter: auto; }
+.app-content-scroll.jki-host-content > .jki-workspace { flex: 1 1 0; min-height: 0; overflow: hidden; }
+.jki-react-host { display:block; flex:1 1 0; width:100%; min-height:0; min-width:0; overflow:hidden; }
+
+
+
+
+/* Compact phone workspace. Keep scroll ownership inside the planner. */
+@media (max-width:639px) {
+
+
+  .erp-topbar button[aria-label="Log out"] { padding-inline:9px; }
+  .erp-topbar button[aria-label="Log out"] span { display:none; }
+}
+
+@media print { .app-content-scroll.jki-host-content, .jki-workspace, .jki-react-host { height:auto !important; max-height:none!important; overflow:visible !important; display:block !important; } }
+
+/* Authorized TV presentation uses the same React route and authentication. */
+.app-shell-root:has(.jki-react-host[data-tv-mode="true"]) > .erp-sidebar,
+.app-shell-root:has(.jki-react-host[data-tv-mode="true"]) > div > .erp-topbar { display: none !important; }
+.jki-react-host[data-tv-mode="true"]:fullscreen { width:100%;height:100%;background:#fff9f9; }
+
+.jki-inline .jki-react-host { flex:none; overflow:visible; }
+
+.lot-making-dialog .lot-making-status {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #f2f4f6;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.lot-making-dialog .lot-making-status.good { background: #e6f3ec; color: #205e42; }
+.lot-making-dialog .lot-making-status.crit { background: #fae9ea; color: #941d2d; }
+.lot-making-dialog .lot-making-status.info { background: #eaf1fc; color: #254f88; }
+.lot-making-dialog .lot-making-edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.lot-making-dialog .lot-making-detail-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; }
+.lot-making-dialog .lot-making-detail-list > div { display: grid; grid-template-columns: minmax(115px, .7fr) minmax(0, 1.3fr); gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--color-border); }
+.lot-making-dialog .lot-making-detail-list dt { color: var(--color-muted-foreground); font-size: 12px; }
+.lot-making-dialog .lot-making-detail-list dd { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 13px; }
+@media (max-width: 420px) {
+  .lot-making-dialog .lot-making-edit-grid { grid-template-columns: minmax(0, 1fr); }
+  .lot-making-dialog > div:last-child > button { flex: 1 1 100%; }
+}

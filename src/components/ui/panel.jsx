@@ -1,8 +1,8 @@
 import { AlertTriangle, Inbox, Loader2 } from 'lucide-react';
 import { cn } from '@/utils/format';
 import { Button } from './button';
-export function Panel({ className, children }) {
-    return <section className={cn('min-w-0 rounded-xl border border-border bg-surface shadow-[0_3px_16px_rgb(88_26_44/0.035)]', className)}>{children}</section>;
+export function Panel({ className, children, ...props }) {
+    return <section className={cn('min-w-0 rounded-xl border border-border bg-surface shadow-sm shadow-slate-950/4', className)} {...props}>{children}</section>;
 }
 export function PanelHeader({ title, description, actions }) {
     return (<div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -14,9 +14,9 @@ export function PanelHeader({ title, description, actions }) {
     </div>);
 }
 export function PageHeader({ title, description, actions }) {
-    return (<header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    return (<header className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="text-balance text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{title}</h1>
+        <h1 className="text-balance text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">{title}</h1>
         {description && <p className="mt-1 text-pretty text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="no-print flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
@@ -44,7 +44,7 @@ export function EmptyState({ title, description, action }) {
     return (<div className="flex flex-col items-center justify-center gap-2 px-6 py-16 text-center">
       <Inbox className="size-8 text-muted-foreground/60" aria-hidden="true"/>
       <p className="text-sm font-medium text-foreground">{title}</p>
-      {description && <p className="max-w-sm text-sm text-muted-foreground">{description}</p>}
+      {description && description !== title && <p className="max-w-sm text-sm text-muted-foreground">{description}</p>}
       {action}
     </div>);
 }

@@ -1,18 +1,15 @@
 import { legacyHttp } from '@/services/http/client';
-import { session } from '@/services/auth/session';
 import { asRows } from '@/utils/format';
 
-const username = () => session.getUsername();
 export const productionService = {
-    async searchJobCard(jobCardNumber) {
-        const { data } = await legacyHttp.get('/searchjobcard', { params: { jobcard_number: jobCardNumber } });
-        const rows = asRows(data);
-        if (rows.length) return rows[0];
-        if (data && typeof data === 'object' && 'JOBCARDNO' in data) return data;
-        return null;
+    // Job Card number, Manual Lot No. or lot ref -> the ERP card lines and the issued lots they are dyed in
+    async searchJobCard(value) {
+        const { data } = await legacyHttp.get('/searchjobcard', { params: { jobcard_number: value, lots: 1 } });
+        const found = data?.data ?? data;
+        return { cards: asRows(found?.cards ?? found), lots: found?.lots ?? [] };
     },
     async submitStage({ endpoint, payload }) {
-        const { data } = await legacyHttp.post(endpoint, { ...payload, username: username() });
+        const { data } = await legacyHttp.post(endpoint, payload);
         return data;
     },
     async productionStages({page=1,limit=50,status='ALL',signal}={}) {

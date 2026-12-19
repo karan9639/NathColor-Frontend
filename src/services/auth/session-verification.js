@@ -4,12 +4,12 @@ import { userFromLoginResponse } from './identity.js';
  * POST /user/login reports that credentials are accepted. It does NOT prove
  * that a browser accepted/sent the HTTP-only cookie. GET /user/me does.
  */
-export function authenticatedUserFromMe(response, fallbackEmail = '') {
+export function authenticatedUserFromMe(response) {
   if (response?.success === false) {
     throw new Error('Session verification failed.');
   }
-  const user = userFromLoginResponse(response, fallbackEmail);
-  if (!user.id || !user.username || !user.role) {
+  const user = userFromLoginResponse(response);
+  if (!/^[a-f0-9]{24}$/i.test(user.id) || !user.loginId || !user.role) {
     throw new Error('The session verification response did not contain a valid user.');
   }
   return user;

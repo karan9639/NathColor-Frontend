@@ -1,0 +1,11 @@
+{
+  "name": "jki-dyeing-web-src",
+  "private": true,
+  "description": "JKI Dyeing Planner views - builds React modules for the NathColor SPA",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

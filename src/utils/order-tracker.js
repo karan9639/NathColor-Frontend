@@ -21,7 +21,8 @@ export function readTrackerOrderId(searchParams) {
 
 export function orderLotStatus(lot) {
   if (lot?.closedAt || lot?.status === 'closed') return 'Closed';
-  if (lot?.events?.length) return 'In production';
+  if (lot?.status === 'finished') return 'Finished';
+  if (lot?.status === 'in-production') return 'In production';
   return 'Open';
 }
 
@@ -36,9 +37,9 @@ export function getOrderLotEvents(lot) {
     const timestamp = new Date(event.eventDate).getTime();
     if (!Number.isFinite(timestamp)) return [];
     return [{
-      id: `stage-${index}`, label: stageNames.get(event.stage)?.label || event.stage || 'Production activity',
-      display: formatRecordedEvent(event.eventDate),
-      machine: event.machine || '', remarks: event.remarks || '', sortTime: timestamp,
+      id: `stage-${index}`, label: event.label || stageNames.get(event.stage)?.label || event.stage || 'Production activity',
+      display: formatRecordedEvent(event.eventDate, { dateOnly: event.dateOnly }),
+      machine: event.machine || '', remarks: event.remarks || '', sortTime: timestamp + (event.dateOnly ? 86399999 : 0),
     }];
   });
   const closing = lot?.closedAt ? [{
@@ -57,5 +58,6 @@ export function orderTrackingState(info) {
   }
   if (info.lots.every(lot => orderLotStatus(lot) === 'Closed')) return 'All imported lots closed';
   if (info.lots.some(lot => orderLotStatus(lot) === 'In production')) return 'In production';
+  if (info.lots.every(lot => ['Finished', 'Closed'].includes(orderLotStatus(lot)))) return 'Finished';
   return 'Job cards open';
 }

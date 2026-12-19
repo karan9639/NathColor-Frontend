@@ -1,10 +1,9 @@
 const TOKEN_KEY = 'nc.jwt_token';
-// The stored identity is the user's login email. The key name is retained so
-// sessions created before the email migration keep working.
+// The cached Login ID is a display value. The server session identifies the account.
 const USER_KEY = 'nc.username';
 const USER_DETAILS_KEY = 'nc.user';
 const MENU_KEY = 'nc.menuoptionslist';
-const REMEMBER_KEY = 'nc.remember_email';
+const REMEMBER_KEY = 'nc.remember_login_id';
 
 function readUser() {
     try {
@@ -16,20 +15,11 @@ function readUser() {
 }
 
 export const session = {
-    getToken: () => localStorage.getItem(TOKEN_KEY),
     getUsername: () => localStorage.getItem(USER_KEY) ?? '',
     getUser: readUser,
-    getMenuOptions: () => localStorage.getItem(MENU_KEY) ?? '',
-    save(token, username, menuOptions, user = null) {
-        // Some backends authenticate with HttpOnly cookies and return no bearer token.
-        // Never reuse a bearer token left by a previous account.
-        if (token) localStorage.setItem(TOKEN_KEY, String(token));
-        else localStorage.removeItem(TOKEN_KEY);
-
-        localStorage.setItem(USER_KEY, String(username ?? ''));
-        localStorage.setItem(MENU_KEY, String(menuOptions ?? ''));
-        if (user) localStorage.setItem(USER_DETAILS_KEY, JSON.stringify(user));
-        else localStorage.removeItem(USER_DETAILS_KEY);
+    save(user) {
+        localStorage.setItem(USER_KEY, user.loginId);
+        localStorage.setItem(USER_DETAILS_KEY, JSON.stringify(user));
     },
     clear() {
         localStorage.removeItem(TOKEN_KEY);
@@ -37,9 +27,9 @@ export const session = {
         localStorage.removeItem(USER_DETAILS_KEY);
         localStorage.removeItem(MENU_KEY);
     },
-    getRememberedEmail: () => localStorage.getItem(REMEMBER_KEY) ?? '',
-    setRememberedEmail(email) {
-        if (email) localStorage.setItem(REMEMBER_KEY, email);
+    getRememberedLoginId: () => localStorage.getItem(REMEMBER_KEY) ?? '',
+    setRememberedLoginId(loginId) {
+        if (loginId) localStorage.setItem(REMEMBER_KEY, loginId);
         else localStorage.removeItem(REMEMBER_KEY);
     },
 };

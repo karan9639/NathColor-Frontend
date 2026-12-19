@@ -1,7 +1,10 @@
+import { DataTable } from '@/components/ui/data-table';
+import { OrderWorkspaceEvidence } from '@/components/orders/order-workspace-evidence';
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronRight, RefreshCcw } from "lucide-react";
+import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
+import { ContextLink, WorkspaceBack } from '@/components/ui/workspace-navigation';
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight } from "lucide-react";
 import { http, errorMessage } from "@/services/http/client";
 import {
   PageHeader,
@@ -13,18 +16,21 @@ import {
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
-import { formatNumber } from "@/utils/format";
+import { formatDate, formatNumber } from "@/utils/format";
+import { orderHref, jobCardHref } from '@/constants/navigation';
 import { formatErpOpening } from "@/utils/lot-timeline";
+import { useAuth } from '@/hooks/useAuth';
+import { readOrderHoldEligibility, saveOrderHold } from '@/services/order-holds.service';
 import {
   ORDER_TRACKER_STAGES,
   getOrderLotEvents,
   orderLotStatus,
-  orderTrackingState,
   readTrackerOrderId,
 } from "@/utils/order-tracker";
 
 const statusStyle = {
   Closed: "border-green-300 bg-green-50 text-green-800",
+  Finished: "border-green-300 bg-green-50 text-green-800",
   "In production": "border-primary/30 bg-primary-soft text-primary",
   Open: "border-border bg-muted text-foreground",
 };
@@ -43,6 +49,8 @@ function LotDetails({ lot }) {
       "Allocated KG",
       lot.kgs == null ? "Not imported" : `${formatNumber(lot.kgs, 3)} KG`,
     ],
+    ["Planner lot", (lot.issuedLots || []).map((l) => l.ref).join(", ")],
+    ["Now", lot.stage],
     ["ERP job-card status", lot.erpStatus],
   ];
   return (
@@ -117,8 +125,56 @@ function LotDetails({ lot }) {
 }
 
 export default function OrderTrackerPage() {
-  const [params, setParams] = useSearchParams();
-  const orderId = readTrackerOrderId(params);
+  const [params] = useSearchParams();
+  const {orderId = ''} = useParams();
+  const legacyId = readTrackerOrderId(params);
+  if (!orderId && legacyId) return <Navigate replace to={orderHref(legacyId)}/>;
+  return <OrderDetail key={orderId} orderId={orderId}/>;
+}
+
+function OrderHoldActions({orderId}) {
+  const cache=useQueryClient();
+  const ids=[orderId];
+  const [open,setOpen]=useState(false);
+  const [reason,setReason]=useState('');
+  const eligibility=useQuery({queryKey:['order-hold-eligibility',ids],
+    queryFn:({signal})=>readOrderHoldEligibility(ids,signal)});
+  const change=useMutation({
+    mutationFn:action=>saveOrderHold(ids,action,reason.trim()),
+    onSuccess:()=>{
+      setOpen(false);
+      setReason('');
+      for (const key of ['order-hold-eligibility','workspace-order','unified-orders','planning-overview','dashboard-overview']) {
+        void cache.invalidateQueries({queryKey:[key]});
+      }
+    },
+  });
+  const allowed=eligibility.data?.[0];
+  const onHold=allowed?.hold==='Already on hold.';
+  const action=onHold?'release':'hold';
+  const blocked=allowed?.[action];
+  return <div className="flex flex-wrap items-center gap-2 text-sm">
+    <Button size="sm" variant="outline" disabled={!allowed || Boolean(blocked) || change.isPending}
+      title={blocked || undefined} onClick={()=>onHold?change.mutate('release'):setOpen(true)}>{onHold?'Release hold':'Hold order'}</Button>
+    {blocked && <span className="text-muted-foreground">{blocked}</span>}
+    {eligibility.isError && <span role="alert" className="text-danger">{errorMessage(eligibility.error)}</span>}
+    {change.isError && !open && <span role="alert" className="text-danger">{errorMessage(change.error)}</span>}
+    {change.isSuccess && <span role="status">{change.variables==='hold'?'Order placed on hold.':'Hold released.'} {change.data.planError}</span>}
+    <Dialog title="Hold order" open={open} onOpenChange={next=>{if (!change.isPending) setOpen(next);}}>
+      <form className="space-y-3" onSubmit={event=>{event.preventDefault();if(reason.trim()&&!change.isPending) change.mutate('hold');}}>
+        <Field label="Reason for hold" htmlFor="order-hold-reason">
+          <Input id="order-hold-reason" required value={reason} onChange={event=>setReason(event.target.value)}/>
+        </Field>
+        {change.isError && <ErrorState message={errorMessage(change.error)}/>}
+        <Button type="submit" loading={change.isPending} disabled={!reason.trim()}>Save hold</Button>
+      </form>
+    </Dialog>
+  </div>;
+}
+
+function OrderDetail({orderId}) {
+  const navigate=useNavigate();
+  const {can}=useAuth();
   const [draft, setDraft] = useState(orderId);
   const [selectedKey, setSelectedKey] = useState(null);
 
@@ -128,11 +184,11 @@ export default function OrderTrackerPage() {
   }, [orderId]);
 
   const query = useQuery({
-    queryKey: ["order-tracker", orderId],
+    queryKey: ["workspace-order", orderId],
     enabled: Boolean(orderId),
-    queryFn: async () => {
+    queryFn: async ({signal}) => {
       const response = await http.get(
-        `/orders/${encodeURIComponent(orderId)}/tracker`,
+        '/workspaces/orders/'+encodeURIComponent(orderId),{signal}
       );
       return response.data?.data ?? response.data;
     },
@@ -140,7 +196,7 @@ export default function OrderTrackerPage() {
     staleTime: 30_000,
   });
 
-  const info = query.data;
+  const info = query.data?.erp;
   const lots = info?.lots ?? [];
   const selected =
     lots.find(
@@ -151,27 +207,16 @@ export default function OrderTrackerPage() {
   const submit = (event) => {
     event.preventDefault();
     const id = draft.trim();
-    if (id) setParams({ orderId: id });
+    if (id) navigate(orderHref(id));
   };
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <PageHeader
-        title="Order-wise Production Tracker"
-        description="Search a specific ERP Order ID to see its own dyeing schedules, job-card allocations and recorded lot activities."
-        actions={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!orderId}
-            loading={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            <RefreshCcw /> Refresh
-          </Button>
-        }
+        title={orderId ? `Order ${orderId}` : "Track an order"}
+        actions={orderId && <><WorkspaceBack fallback="/orders"/>{can({permission:'plan.manage'}) && query.isSuccess && <OrderHoldActions orderId={orderId}/>}</>}
       />
-      <Panel>
+      {!orderId && <Panel>
         <form
           className="flex flex-col gap-3 p-4 sm:flex-row sm:items-end"
           onSubmit={submit}
@@ -193,7 +238,7 @@ export default function OrderTrackerPage() {
             Track order
           </Button>
         </form>
-      </Panel>
+      </Panel>}
       {!orderId && (
         <EmptyState
           title="Enter an ERP Order ID"
@@ -213,6 +258,7 @@ export default function OrderTrackerPage() {
           onRetry={() => void query.refetch()}
         />
       )}
+      {query.data && <OrderWorkspaceEvidence orderId={orderId} data={query.data}/>}
       {info && (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -247,24 +293,20 @@ export default function OrderTrackerPage() {
               </Panel>
             ))}
           </div>
-          <Panel>
-            <div className="flex flex-wrap items-center justify-between gap-2 p-4">
-              <div>
-                <h2 className="font-semibold">ERP Order {info.orderId}</h2>
-                <p className="text-sm text-muted-foreground">
-                  {orderTrackingState(info)}
-                </p>
-              </div>
-              <Link
-                className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
-                to="/orders/all"
-              >
-                <ArrowLeft className="size-4" /> All Orders
-              </Link>
-            </div>
-          </Panel>
-          {(info.summary?.overAllocatedKgs > 0 ||
-            info.summary?.balanceKgs < 0) && (
+          <DataTable title="Original Order Book lines" rows={info.orders || []} searchable={false}
+            columns={[{key:'orderNumber',label:'Order number'},{key:'customerName',label:'Customer'},{key:'brandName',label:'Brand'},
+              {key:'itemName',label:'Item'},{key:'upperFabricName',label:'Fabric'},{key:'upperColor',label:'Colour'},
+              {key:'upperGsm',label:'GSM'},{key:'quantity',label:'Original quantity'},{key:'uom',label:'Unit'},
+              {key:'refPO',label:'Customer PO'},{key:'orderDate',label:'Order date',render:row=>formatDate(row.orderDate)},
+              {key:'deliveryDate',label:'Delivery date',render:row=>formatDate(row.deliveryDate)}]}/>
+          {!!info.dispatches?.length && <DataTable title="ERP Dispatch" rows={info.dispatches} searchable={false}
+            columns={[{key:'date',label:'Invoice date',render:row=>formatDate(row.date)},{key:'quantity'},{key:'uom',label:'Unit'},
+              {key:'jobCardNo',label:'Job Card',render:row=>row.jobCardNo?<ContextLink className="text-primary underline" to={jobCardHref(row.jobCardNo)}>{row.jobCardNo}</ContextLink>:'—'}]}/>}
+          {!!info.unlinkedClosures?.length && <DataTable title="ERP closure evidence awaiting an allocation match" rows={info.unlinkedClosures} searchable={false}
+            columns={[{key:'jobCardNo',label:'Job Card',render:row=>row.jobCardNo?<ContextLink className="text-primary underline" to={jobCardHref(row.jobCardNo)}>{row.jobCardNo}</ContextLink>:'—'},
+              {key:'manualLotNo',label:'Manual lot'},{key:'closeDate',label:'Reported date',render:row=>formatDate(row.closeDate)},
+              {key:'kgs',label:'Reported KG'},{key:'erpStatus',label:'ERP status'}]}/>}
+          {info.summary?.scheduledKgs > 0 && info.summary.overAllocatedKgs > 0 && (
             <div
               role="alert"
               className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
@@ -358,7 +400,7 @@ export default function OrderTrackerPage() {
                           <span
                             className={`rounded-md border px-2 py-1 text-xs font-medium ${statusStyle[status] || statusStyle.Open}`}
                           >
-                            {status}
+                            {status === "Closed" ? status : lot.stage || status}
                           </span>
                           <ChevronRight className="size-4 text-muted-foreground" />
                         </div>
@@ -387,17 +429,6 @@ export default function OrderTrackerPage() {
               </div>
             )}
           </Panel>
-          <Panel>
-            <PanelHeader title="ERP data notes" />
-            <p className="p-4 text-sm text-muted-foreground">
-              Greige stock readiness: {info.stockReadiness || "not verified"}.
-              Job-card events are recorded against their job-card number and can
-              appear on more than one ERP order allocation line. Dispatch import
-              entries for this order: {info.dispatches?.length ?? 0}. No
-              unverified production quantities or automatic KG/MTR conversions
-              are assumed.
-            </p>
-          </Panel>
         </>
       )}
       <Dialog
@@ -410,6 +441,7 @@ export default function OrderTrackerPage() {
         className="max-w-2xl"
       >
         {selected && <LotDetails lot={selected} />}
+        {selected && <ContextLink className="mt-3 inline-block text-sm text-primary underline" to={jobCardHref(selected.jobCardNo)}>Open Job Card</ContextLink>}
       </Dialog>
     </div>
   );

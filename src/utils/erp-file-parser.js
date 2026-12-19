@@ -1,6 +1,8 @@
+import { readU2StockTable } from './u2-stock-import.js';
 import { dataTableRows, headerKey, extractYarnTable, extractOrderBookTable } from './import-mappers.js';
-import { normalizeU3GreigeSheet } from './u3-ledger.js';
+import { parseU3StockTable } from './u3-ledger.js';
 import { normalizePlanningSheet } from './knitting.js';
+import { printedOpeningFromDate, printedReportStamp } from './report-as-of.js';
 
 export const FILE_EXTENSIONS = '.html,.htm,.xls,.xlsx';
 
@@ -32,8 +34,18 @@ export function findReportTable(tables, alternatives) {
  */
 export function withErpOccurrences(rows) {
   const seen = new Map();
+  let keys = [], columns = [];
   return rows.map(row => {
-    const fields = Object.entries(row).filter(([k]) => !/^__erp[_-]/i.test(k)).map(([k,v])=>[headerKey(k),String(v??'').trim()]).sort(([a],[b])=>a.localeCompare(b));
+    const names = Object.keys(row);
+    // Most rows share one header. Rebuild on any change, including key order,
+    // so ties between normalized names keep the original stable sort order.
+    if (keys.length !== names.length || names.some((name, i) => name !== keys[i])) {
+      keys = names;
+      columns = names.filter(key => !/^__erp[_-]/i.test(key))
+        .map(key => ({ key, label: headerKey(key) }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+    }
+    const fields = columns.map(({ key, label }) => [label, String(row[key] ?? '').trim()]);
     const signature = JSON.stringify(fields);
     const count = (seen.get(signature) ?? 0) + 1;
     seen.set(signature, count);
@@ -49,7 +61,7 @@ export function withErpOccurrences(rows) {
  * Recognize HTML exported by ERP even when Excel calls it .xls; recognize
  * binary .xls and zipped .xlsx by their signature instead of by their name.
  */
-export async function parseERPFile(file, def, { readWorkbook, readHtmlTables }) {
+export async function parseERPFile(file, def, { readWorkbook, readHtmlTables, parseWorkbook }) {
   const name = String(file?.name ?? '');
   if (!/\.(?:html?|xlsx?)$/i.test(name)) {
     throw new Error('Unsupported file type. Choose an ERP .html, .htm, .xls or .xlsx file.');
@@ -76,21 +88,24 @@ export async function parseERPFile(file, def, { readWorkbook, readHtmlTables }) 
   }
   let tables = [];
   let names = [];
+  let sheetInfo = [];
   if (isHtml) {
     tables = await readHtmlTables(file);
     if (!Array.isArray(tables)) throw new Error('HTML report reader returned no tables. Check the ERP export.');
-    names = ['HTML report'];
+    names = tables.map((_,i)=>`HTML table ${i+1}`);
   } else {
+    if (parseWorkbook) return parseWorkbook(file);
     const book = await readWorkbook(file);
     const sheetNames = Array.isArray(book?.sheetNames) ? book.sheetNames : [];
     if (!sheetNames.length) throw new Error('The Excel workbook contains no readable worksheets.');
     if (def.knittingFormat && def.sheet && !sheetNames.some(x => x.trim().toUpperCase() === def.sheet.toUpperCase())) {
-      throw new Error(`Required PO worksheet missing. Found: ${sheetNames.slice(0, 10).join(', ')}`);
+      throw new Error(`This workbook has no sheet named PO. Sheets found: ${sheetNames.slice(0, 10).join(', ')}. Choose the Unit-3 PO planner workbook.`);
     }
     names = def.knittingFormat ? sheetNames.filter(x => x.trim().toUpperCase() === def.sheet.toUpperCase()) : sheetNames;
     // Keep sheet names paired with their rows. A report may be on any worksheet;
     // never depend on a hard-coded MIX sheet except for the verified PO workflow.
-    tables = names.map(sheet => book.sheetRows(sheet, def.backend === 'dyeing' || !!def.knittingFormat));
+    tables = names.map(sheet => book.sheetRows(sheet, def.backend === 'dyeing' || def.backend === 'greige-u2' || !!def.knittingFormat));
+    if (def.backend === 'greige-u2') sheetInfo = names.map(sheet => book.sheetInfo?.(sheet));
     if (tables.some(table => !Array.isArray(table))) {
       throw new Error('Excel worksheet parser returned invalid rows. Check the ERP export.');
     }
@@ -98,19 +113,42 @@ export async function parseERPFile(file, def, { readWorkbook, readHtmlTables }) 
   if (!tables.length || !tables.some(t => Array.isArray(t) && t.length)) {
     throw new Error('No readable ERP table was found in the selected file.');
   }
+  const stockReportUnit = cells => {
+    const units=[...new Set(cells.flat().flatMap(value=>String(value??'').toUpperCase().match(/\(U-[123]\)/g)||[]))];
+    if(units.length>1)throw new Error('The stock report contains conflicting unit headings.');
+    return units[0]?.slice(1,-1)||'';
+  };
+  if (def.backend === 'greige-u2') {
+    const parsed = readU2StockTable(tables, names, sheetInfo);
+    const index=parsed.tableIndex;
+    const table = tables[index] || [];
+    const header = table.findIndex(row => row.some(c => /^CURRENTSTOCK/.test(headerKey(c))));
+    const preamble=(isHtml?tables.slice(0,index).flat():[]).concat(table.slice(0, Math.max(0, header)));
+    return {...parsed, ...printedReportStamp(preamble), reportUnit:stockReportUnit(preamble)};
+  }
   if (def.backend === 'greige-u3') {
     const index = tables.findIndex(t => t.some(r => Array.isArray(r) && r.some(x => /item\s*name/i.test(String(x)))));
-    return { rows: normalizeU3GreigeSheet(tables[Math.max(index, 0)]), sheetName: names[Math.max(index, 0)] };
+    const table = tables[Math.max(index, 0)];
+    const preamble = (isHtml?tables.slice(0,Math.max(0,index)).flat():[]).concat(table.slice(0, Math.max(0, table.findIndex(row => row.some(c => headerKey(c) === headerKey('Item Name'))))));
+    const parsed = parseU3StockTable(table);
+    return { rows: parsed.rows, warnings: parsed.warnings, stockFormat: parsed.format, stockDetail: parsed.detail, sheetName: names[Math.max(index, 0)], ...printedReportStamp(preamble), reportUnit:stockReportUnit(preamble) };
   }
   if (def.knittingFormat) return { rows: normalizePlanningSheet(tables[0] || [], name), sheetName: names[0] };
   if (def.backend === 'yarn') {
     // extractYarnTable returns `records` (raw rows), not `rows`.
     // Returning its result unchanged caused undefined.forEach in normalizeYarnRecords.
-    const parsed = extractYarnTable(tables);
+    const parsed = extractYarnTable(tables, { separateHtmlHeading: isHtml });
     if (!Array.isArray(parsed?.records)) throw new Error('Yarn Stock report contains no readable item rows.');
     return { rows: parsed.records, reportPeriod: parsed.reportPeriod ?? null, sheetName: names[0] };
   }
-  if (def.backend === 'orderbook') return { rows: extractOrderBookTable(tables) };
+  if (def.backend === 'orderbook') {
+    const rows = extractOrderBookTable(tables);
+    // Printed report date ("Date : 24-OCT-2026 03:43 PM") lets the server ignore an older report.
+    const at = tables.findIndex(t => t.some(cells => ['order id','customer name','item name'].every(h => cells.some(c => String(c ?? '').trim().toLowerCase() === h))));
+    const table = tables[at] ?? [];
+    const headerIndex = table.findIndex(cells => cells.some(c => String(c ?? '').trim().toLowerCase() === 'order id'));
+    return { rows, ...printedReportStamp(at < 0 ? [] : tables.slice(0, at).flat().concat(table.slice(0, Math.max(0, headerIndex)))) };
+  }
   const headers = reportHeaders(def);
   const alternatives = def.endpoint === '/upload-recipe' ? [headers, LEGACY_RECIPE_HEADERS] : [headers];
   const found = findReportTable(tables, alternatives);
@@ -123,5 +161,11 @@ export async function parseERPFile(file, def, { readWorkbook, readHtmlTables }) 
     const first = String(values[0] ?? '').trim();
     return !/^(grand\s+total|subtotal|page\s+\d+)$/i.test(first);
   });
-  return { rows };
+  const reportUnit = def.fullOpeningSnapshot ? [...new Set(tables.flatMap(t=>t.slice(0, t===found.table?found.headerIndex:15)).flat().flatMap(v=>String(v??'').match(/\(U-[123]\)/gi)||[]).map(v=>v.toUpperCase()))] : [];
+  if(reportUnit.length>1)throw new Error('The Open Job Cards report shows more than one unit. Export a separate report for U-2.');
+  const preamble = isHtml ? tables.slice(0,tables.indexOf(found.table)).flat().concat(found.table.slice(0,found.headerIndex)) : found.table.slice(0,found.headerIndex);
+  // Line reports (Dispatch, Closed Job Cards, Dyeing, Recipes) also carry their printed date: the
+  // server uses it so that an older report never overwrites newer data.
+  return { rows, reportUnit: reportUnit[0]||'', ...printedReportStamp(preamble),
+    ...(def.fullOpeningSnapshot?{reportFrom:printedOpeningFromDate(preamble)}:{}) };
 }

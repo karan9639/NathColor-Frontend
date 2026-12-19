@@ -1,15 +1,19 @@
-import { toIsoDate } from './spreadsheet.js';
+import { toIsoDate } from './erp-date.js';
 
 /** Convert an ERP/Excel column label to a stable lookup key. */
 export const headerKey = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-export function recordAt(row, ...names) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) return '';
+function readFields(row) {
     const values = Object.fromEntries(Object.entries(row).map(([key, value]) => [headerKey(key), value]));
-    for (const name of names) {
-        const value = values[headerKey(name)];
-        if (value !== undefined && value !== null && String(value).trim() !== '') return value;
-    }
-    return '';
+    return (...names) => {
+        for (const name of names) {
+            const value = values[headerKey(name)];
+            if (value !== undefined && value !== null && String(value).trim() !== '') return value;
+        }
+        return '';
+    };
+}
+export function recordAt(row, ...names) {
+    return !row || typeof row !== 'object' || Array.isArray(row) ? '' : readFields(row)(...names);
 }
 export function asText(value) { return String(value ?? '').trim(); }
 export function asNumber(value) {
@@ -71,8 +75,9 @@ export function normalizeDyeingRecords(records) {
             return;
         }
         const result = {};
+        const get = row && typeof row === 'object' && !Array.isArray(row) ? readFields(row) : () => '';
         for (const [field, names] of Object.entries(dyeingFields)) {
-            const value = recordAt(row, field, ...names);
+            const value = get(field, ...names);
             if (dyeingDates.includes(field)) result[field] = field === 'jobCardDate' ? excelDate(value) || null : excelDate(value);
             else if (dyeingNumbers.includes(field)) result[field] = asNumber(value);
             else result[field] = asText(value);
@@ -97,15 +102,16 @@ export function normalizeYarnRecords(records) {
             errors.push(`Data row ${index + 1}: invalid Yarn Stock record`);
             return;
         }
-        const result = Object.fromEntries(Object.entries(yarnFields).map(([key, names]) => [key, asText(recordAt(row, key, ...names))]));
+        const get = readFields(row);
+        const result = Object.fromEntries(Object.entries(yarnFields).map(([key, names]) => [key, asText(get(key, ...names))]));
         const rawIssueDate = result.lastIssueDate;
         result.lastIssueDate = rawIssueDate && rawIssueDate !== '0' ? excelDate(rawIssueDate) : null;
         // In the exported HTML, repeated Qty/Value column labels are grouped under
         // Opening / Receipt / Issue / Closing. Those are made unique by extractYarnTable.
         for (const group of ['opening', 'receipt', 'issue', 'closing']) {
-            result[group] = { qty: asNumber(recordAt(row, `${group}.qty`)), value: asNumber(recordAt(row, `${group}.value`)) };
+            result[group] = { qty: asNumber(get(`${group}.qty`)), value: asNumber(get(`${group}.value`)) };
         }
-        result.closing.rate = asNumber(recordAt(row, 'closing.rate'));
+        result.closing.rate = asNumber(get('closing.rate'));
         const missing = ['mainGroup', 'mainProduct', 'subGroup', 'itemCode', 'itemName'].filter((field) => !result[field]);
         if (rawIssueDate && rawIssueDate !== '0' && !result.lastIssueDate) missing.push('valid lastIssueDate');
         const invalid = ['opening', 'receipt', 'issue', 'closing'].flatMap((g) => Object.entries(result[g]).filter(([, v]) => !Number.isFinite(v)).map(([k]) => `${g}.${k}`));
@@ -114,20 +120,37 @@ export function normalizeYarnRecords(records) {
     });
     return { rows: valid, errors };
 }
-export function extractYarnTable(tables) {
-    const table = (Array.isArray(tables) ? tables : []).find((t) => Array.isArray(t) && t.some((r) => Array.isArray(r) && r.some((v) => headerKey(v) === 'itemcode')));
-    if (!table) throw new Error('Yarn Stock HTML table not found. Expected Item Code header.');
+export function extractYarnTable(tables, { separateHtmlHeading = false } = {}) {
+    const hasItemHeader = (t) => Array.isArray(t) && t.some((r) => Array.isArray(r) && r.some((v) => headerKey(v) === 'itemcode'));
+    const tableIndex = (Array.isArray(tables) ? tables : []).findIndex(hasItemHeader);
+    const table = tables?.[tableIndex];
+    if (!table) throw new Error('This is not the yarn stock report: it has no Item Code column. Choose the ERP Item Wise Stock report.');
     const headerIndex = table.findIndex((r) => Array.isArray(r) && r.some((v) => headerKey(v) === 'itemcode'));
     const headers = table[headerIndex].map(headerKey);
     if (!['maingroup', 'mainproduct', 'subgroup', 'itemcode', 'itemname'].every((h) => headers.includes(h))) {
-        throw new Error('Yarn Stock header does not match the ERP format.');
+        throw new Error('The yarn stock report has changed columns. It needs Main Group, Main Product, Sub Group, Item Code and Item Name.');
     }
     const fixed = ['mainGroup', 'mainProduct', 'subGroup', 'itemCode', 'itemName', 'color', 'uom', 'lastIssueDate', 'opening.qty', 'opening.value', 'receipt.qty', 'receipt.value', 'issue.qty', 'issue.value', 'closing.qty', 'closing.value', 'closing.rate'];
     if (headers.length !== fixed.length) throw new Error(`Expected 17 Yarn Stock columns, received ${headers.length}.`);
     const data = table.slice(headerIndex + 1).filter((r) => Array.isArray(r) && r.length >= 17 && asText(r[3]) && !/^(?:total|grand total)/i.test(asText(r[3])) && headerKey(r[3]) !== 'itemcode');
     const records = data.map((r) => Object.fromEntries(fixed.map((h, i) => [h, r[i]])));
-    const report = table.slice(0, headerIndex).flat().join(' ').match(/From\s*Date\s*:\s*(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})\s*To\s*Date\s*:\s*(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/i);
-    return { records, reportPeriod: report ? { fromDate: excelDate(report[1]), toDate: excelDate(report[2]) } : null };
+    // ERP HTML exports put report metadata, grouped headings and item data in
+    // separate tables. Workbook metadata must stay on the selected worksheet.
+    const heading = table.slice(0, headerIndex);
+    if (separateHtmlHeading) {
+        for (let i = tableIndex - 1; i >= 0; i--) {
+            if (hasItemHeader(tables[i])) break;
+            if (Array.isArray(tables[i])) heading.unshift(...tables[i]);
+        }
+    }
+    const text = heading.flat().map(asText).join(' ').replace(/\s+/g, ' ');
+    const pattern = /From\s*Date\s*:?\s*(\d{1,2}[\/.-](?:\d{1,2}|[A-Za-z]{3})[\/.-]\d{2,4}|\d{4}-\d{2}-\d{2})\s*To\s*Date\s*:?\s*(\d{1,2}[\/.-](?:\d{1,2}|[A-Za-z]{3})[\/.-]\d{2,4}|\d{4}-\d{2}-\d{2})(?![\d/.-])/gi;
+    const matches = [...text.matchAll(pattern)].map(m => ({ fromDate: excelDate(m[1]), toDate: excelDate(m[2]) }));
+    const unique = new Set(matches.map(p => `${p.fromDate}/${p.toDate}`));
+    const period = matches[0];
+    // Never guess missing dates, silently repair invalid dates, or choose between conflicting headings.
+    const reportPeriod = unique.size === 1 && period?.fromDate && period.toDate && period.fromDate <= period.toDate ? period : null;
+    return { records, reportPeriod };
 }
 
 /** Convert ERP Order Book column headings into the backend's camelCase schema. */
@@ -146,6 +169,8 @@ const orderBookFields = {
     laminationBacker: ['LAMINATION BACKER'], backerColor: ['BACKER COLOR'],
     uom: ['UOM'], brandName: ['BRAND NAME'], laminationDetail: ['LAMINATION DETAIL'],
     productionMonth: ['PRODUCTION MONTH'],
+    // JKI Dyeing Planner (when the ERP Order Book has these columns)
+    article: ['ARTICLE', 'ARTICLE NO.', 'ARTICLE NAME'], groupingLevel: ['GROUPING LEVEL'],
 };
 const orderBookNumericFields = new Set([
     'rate', 'quantity', 'upperGsm', 'foamThickness', 'evaThickness',
@@ -155,8 +180,9 @@ export function normalizeOrderBookRecords(records) {
     const rows = [], errors = [];
     records.forEach((row, index) => {
         const result = {};
+        const get = row && typeof row === 'object' && !Array.isArray(row) ? readFields(row) : () => '';
         for (const [field, headers] of Object.entries(orderBookFields)) {
-            const value = recordAt(row, field, ...headers);
+            const value = get(field, ...headers);
             if (orderBookNumericFields.has(field)) {
                 if (asText(value) === '') continue;
                 const numeric = asNumber(value);

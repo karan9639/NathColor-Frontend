@@ -4,10 +4,13 @@ import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/field';
 import { importQueryParams } from '@/utils/import-read-models';
 
+import { todayISO } from '@/utils/plant-date';
+
 const INITIAL = { mode: 'latest', date: '', fromDate: '', toDate: '', search: '' };
 
 /** Shared, responsive date/search controls for the existing import-backed views. */
 export function ImportReportFilters({ kind, onApply, onRefresh, loading = false, pageSize = 50 }) {
+    const max = kind === 'dyeing' ? undefined : todayISO();
     const [draft, setDraft] = useState(INITIAL);
     const [validation, setValidation] = useState('');
     const change = (name, value) => { setValidation(''); setDraft((d) => ({ ...d, [name]: value })); if(name==='search'&&!value.trim()) onApply(importQueryParams({...draft,search:'',page:1,limit:pageSize})); };
@@ -32,14 +35,14 @@ export function ImportReportFilters({ kind, onApply, onRefresh, loading = false,
           </Select>
         </Field>
         {draft.mode === 'date' && <Field label={kind === 'dyeing' ? 'Schedule date' : 'Report to date'} htmlFor={`${kind}-date`} className="w-full sm:w-44">
-          <Input id={`${kind}-date`} type="date" value={draft.date} onChange={(e) => change('date', e.target.value)}/>
+          <Input id={`${kind}-date`} type="date" max={max} value={draft.date} onChange={(e) => change('date', e.target.value)}/>
         </Field>}
         {draft.mode === 'range' && <>
           <Field label="From date" htmlFor={`${kind}-from`} className="w-full sm:w-44">
-            <Input id={`${kind}-from`} type="date" value={draft.fromDate} onChange={(e) => change('fromDate', e.target.value)}/>
+            <Input id={`${kind}-from`} type="date" max={draft.toDate || max} value={draft.fromDate} onChange={(e) => change('fromDate', e.target.value)}/>
           </Field>
           <Field label="To date" htmlFor={`${kind}-to`} className="w-full sm:w-44">
-            <Input id={`${kind}-to`} type="date" min={draft.fromDate || undefined} value={draft.toDate} onChange={(e) => change('toDate', e.target.value)}/>
+            <Input id={`${kind}-to`} type="date" max={max} min={draft.fromDate || undefined} value={draft.toDate} onChange={(e) => change('toDate', e.target.value)}/>
           </Field>
         </>}
         {(kind === 'dyeing' || kind === 'yarn') && <Field label="Search schedules" htmlFor={`${kind}-remote-search`} className="min-w-0 flex-1 sm:min-w-56">

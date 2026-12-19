@@ -1,0 +1,14 @@
+{
+  "name": "JKI Dyeing Planner",
+  "short_name": "JKI Planner",
+  "start_url": "/planning/jki-dyeing",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F5F5F7",
+  "theme_color": "#D70F16",
+  "icons": [
+    { "src": "/jki-dyeing/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/jki-dyeing/icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/jki-dyeing/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

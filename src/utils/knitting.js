@@ -1,5 +1,5 @@
 /** Shared PO / knitting import contract. The backend remains the source of truth. */
-import { toIsoDate } from './spreadsheet.js';
+import { toIsoDate } from './erp-date.js';
 const pickString = (obj, ...keys) => { for(const k of keys) { const v=obj?.[k]; if(v!==null&&v!==undefined&&String(v).trim())return String(v).trim(); } return ''; };
 const toNumber = (value) => {const n=Number(String(value??'').replaceAll(',',''));return Number.isFinite(n)?n:0;};
 // Only ERP PO worksheet remarks are authoritative for Unit-3 planning state.

@@ -1,50 +1,5 @@
 import { http, legacyHttp } from '@/services/http/client';
 
-// Owner and remarks mapping only.
-// Source names and timestamps will come dynamically from the API.
-const LUD_DETAILS = {
-    'ORDERS BOOK': {
-        owner: 'RAM',
-        remarks: '—',
-    },
-    'DYEING SCHEDULE': {
-        owner: 'SHUBHAM',
-        remarks: '—',
-    },
-    'DYEING JOB CARDS': {
-        owner: 'SHUBHAM',
-        remarks: '—',
-    },
-    'OPEN JOB CARDS': {
-        owner: 'PRABHAKAR',
-        remarks: '—',
-    },
-    'CLOSED JOB CARDS': {
-        owner: 'PRABHAKAR',
-        remarks: '—',
-    },
-    'GREIGE STOCK U-2': {
-        owner: 'ANKUSH',
-        remarks: '—',
-    },
-    'GREIGE STOCK U-3': {
-        owner: 'GAGAN',
-        remarks: 'WEEKLY',
-    },
-    'YARN STOCK': {
-        owner: 'RAJEEV',
-        remarks: '—',
-    },
-    DISPATCH: {
-        owner: 'MUKESHK',
-        remarks: '—',
-    },
-    'GREIGE REQUISITION': {
-        owner: 'DILIP',
-        remarks: '—',
-    },
-};
-
 // Extract rows from API responses
 function asRows(response) {
     const payload = response?.data ?? response;
@@ -70,10 +25,13 @@ function asRows(response) {
 
 export function mapLastUpdatedRows(apiRows) {
     return asRows(apiRows).map((row) => {
-        const source = String(row.source ?? row.Source ?? '').trim();
-        const details = LUD_DETAILS[source.toUpperCase()] ?? { owner: '—', remarks: '—' };
+        const source = String(row.title ?? row.source ?? row.Source ?? '').trim();
         return {
           Report: source,
+          kind: row.kind,
+          reportDate: row.reportAsOf,
+          status: row.status,
+          importedOn: row.importedOn,
           LUD: row.lastUpdatedAt ?? row.LUD ?? null,
           USERNAME: row.importedBy ?? "—",
           REMARKS: row.count + " updated items",

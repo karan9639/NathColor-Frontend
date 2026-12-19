@@ -1,0 +1,141 @@
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Button } from '@/components/ui/button';
+import { DataTable } from '@/components/ui/data-table';
+import { ReportFilePicker } from '@/components/ui/report-file-picker';
+import { ErrorState, Panel, PanelHeader } from '@/components/ui/panel';
+import { ReportImportHeader, ReportImportHistory, ReportImportToolbar } from '@/components/reports/report-import';
+import { ContextLink } from '@/components/ui/workspace-navigation';
+import { useAuth } from '@/hooks/useAuth';
+import { plannerHttp, errorMessage } from '@/services/http/client';
+import { SOURCE_REPORTS } from '@/constants/navigation';
+import { downloadReport } from '@/services/report-download';
+import { formatDate } from '@/utils/format';
+import { pendencyUploadBody } from '@/utils/pendency-upload-body';
+
+const reports = {
+  pendency:{
+    accept:'.xls,.xlsx,.xlsm,.html,.htm',
+    preview:'/nath/pendency/import-preview', save:'/nath/pendency/full-activate',
+    columns:[['order','Order ID'],['fabric','Fabric'],['colour','Colour'],['quantity','ERP dyeing requirement'],['unit','UOM']],
+    summary:result=>[result.reportDate && 'ERP report date '+formatDate(result.reportDate),
+      result.summary?.components!=null && result.summary.components+' components',
+      result.summary?.invalid>0 && result.summary.invalid+' rows need review'],
+    success:result=>result.unchanged?'Report already imported.':'Pendency updated.',
+  },
+  jobwork:{
+    accept:'.xls,.xlsx,.xlsm',
+    preview:'/import?kind=W&preview=1',save:'/import?kind=W',
+    columns:[['id','Jobwork ID'],['party','Customer'],['fabric','Fabric'],['colour','Colour'],['qty','Quantity'],['uom','UOM']],
+    summary:result=>[result.items+' saved lines',result.reviewCount>0 && result.reviewCount+' rows need review'],
+    success:result=>result.unchanged?'Jobwork already up to date.':'Jobwork updated.',
+  },
+  colours:{
+    accept:'.xls,.xlsx,.csv',
+    preview:'/masters/colours/import',save:'/masters/colours/import?commit=1',
+    columns:[['colour','Colour'],['shade','Shade group']],
+    summary:result=>[result.newCount+' added',result.unchanged+' unchanged',result.conflictCount>0 && result.conflictCount+' conflicts skipped'],
+    success:()=> 'Colour master updated.',
+  },
+};
+
+export default function PlannerReportUpload({kind='pendency'}) {
+  const {can} = useAuth();
+  const cache = useQueryClient();
+  const config=reports[kind];
+  const [file,setFile] = useState(null);
+  const [full,setFull] = useState(false);
+  const [progress,setProgress] = useState(null);
+  const [fileError,setFileError] = useState('');
+  const saving = useRef(false);
+  const currentPreview=useRef();
+  useEffect(() => () => currentPreview.current?.abort(), []);
+  async function send(url,selected,extra={}) {
+    const {body, headers} = kind==='pendency' ? await pendencyUploadBody(selected) : {body:selected,headers:{}};
+    extra.signal?.throwIfAborted();
+    const {data} = await plannerHttp.post(url,body,{timeout:120_000,signal:extra.signal,onUploadProgress:extra.progress,
+      headers:{'x-jki':'1','content-type':'application/octet-stream','x-file-name':encodeURIComponent(selected.name),
+        'x-erp-pendency-scope':!extra.signal && full?'full':'auto',...headers}});
+    if (!data.ok) throw new Error(data.error || 'Report could not be imported.');
+    return data;
+  }
+  const preview = useMutation({mutationFn:({file,signal})=>send(config.preview,file,{signal})});
+  const upload = useMutation({
+    mutationFn:() => send(config.save,file,{progress:event=>setProgress(event.progress==null ? null : Math.round(event.progress*100))}),
+    onSuccess:() => {
+      for (const key of ['unified-orders','source-report','import-catalog','planning-overview','workspace-order','dashboard-overview','job-cards','report','order-hold-eligibility'])
+        void cache.invalidateQueries({queryKey:[key]});
+    },
+    onSettled:() => {saving.current = false;},
+  });
+  const validation=useMutation({mutationFn:importId=>downloadReport('/workspaces/sources/pendency',{importId,export:'validation'},'pendency-validation.csv')});
+  function select(nextFile) {
+    if (saving.current) return;
+    currentPreview.current?.abort();
+    preview.reset();
+    upload.reset();
+    validation.reset();
+    setProgress(null);
+    setFull(false);
+    if (!config.accept.split(',').some(ext=>nextFile.name.toLowerCase().endsWith(ext))) {
+      setFile(null);
+      setFileError('Choose a report in one of the listed file formats.');
+      return;
+    }
+    setFileError('');
+    setFile(nextFile);
+    const controller = new AbortController();
+    currentPreview.current=controller;
+    preview.mutate({file:nextFile,signal:controller.signal});
+  }
+  function importReport() {
+    if (!file || !preview.isSuccess || saving.current) return;
+    saving.current=true;
+    setProgress(null);
+    upload.mutate();
+  }
+  const validated=preview.data;
+  const conflicts=validated?.conflicts || [];
+  const result=upload.data;
+  const progressInfo=upload.isPending ? {done:progress ?? 0,total:100,
+    label:progress===100?'Saving report…':progress==null?'Uploading report…':'Uploading report · '+progress+'%'} : null;
+  return <>
+    <ReportImportHeader kind={kind} actions={kind==='colours' && can(SOURCE_REPORTS[kind]) &&
+      <a className="text-sm font-medium hover:text-primary" href="/jki-dyeing/colour-master-template.csv" download>Download template</a>}/>
+    {can(SOURCE_REPORTS[kind]) && <>
+      <ReportImportToolbar title={upload.isSuccess?'Import complete':preview.isPending?'Validating report…':validated?'Ready to import':'Choose a report'}
+        message={validated && [validated.total+' rows',validated.reportDate && 'ERP date '+formatDate(validated.reportDate),
+          (validated.review || validated.conflictCount)>0 && (validated.review || validated.conflictCount)+' rows need review'].filter(Boolean).join(' · ')}
+        onImport={importReport} ready={preview.isSuccess && !upload.isSuccess && !upload.isPending} busy={upload.isPending} progress={progressInfo}/>
+      <Panel className="p-4">
+        <ReportFilePicker id={kind+'-file'} file={file} accept={config.accept} busy={upload.isPending} onSelect={select}/>
+        {(fileError || preview.isError || upload.isError) && <div className="mt-3"><ErrorState message={fileError || errorMessage(preview.error || upload.error)}/></div>}
+        {validated?.scope==='unconfirmed' && !result && <details className="mt-3 text-sm">
+          <summary className="cursor-pointer font-medium">Report scope</summary>
+          <p className="my-2 text-muted-foreground">By default, orders omitted from this file are kept.</p>
+          <label className="flex items-start gap-2"><input type="checkbox" checked={full} disabled={upload.isPending} onChange={event=>setFull(event.target.checked)}/>This export includes all outstanding U-2 orders.</label>
+        </details>}
+      </Panel>
+      {result && <Panel className="space-y-2 p-4 text-sm" role="status">
+        <p className="font-semibold">{config.success(result)}</p>
+        <p>{config.summary(result).filter(Boolean).join(' · ')}</p>
+        {result.planError && <p>{result.planError}</p>}
+        {kind==='pendency' && <div className="flex flex-wrap items-center gap-3">
+          <ContextLink className="font-medium hover:text-primary" to="/orders/pendency">Open Pendency</ContextLink>
+          {result.summary?.invalid>0 && result.importId && can({permission:'export.reports'}) &&
+            <Button variant="outline" size="sm" loading={validation.isPending} onClick={()=>validation.mutate(result.importId)}>Download validation errors</Button>}
+        </div>}
+        {validation.isError && <ErrorState message={errorMessage(validation.error)}/>}
+      </Panel>}
+      {!!validated?.preview?.length && <Panel>
+        <PanelHeader title="Report preview"/>
+        <DataTable rows={validated.preview} columns={config.columns.map(([key,label])=>({key,label}))} searchable={false}/>
+      </Panel>}
+      {conflicts.length>0 && <details className="rounded-xl border border-border bg-surface p-4 text-sm">
+        <summary className="cursor-pointer font-medium">Conflicting shades</summary>
+        <ul className="mt-2 space-y-1">{conflicts.map((row,index)=><li key={index}>{row.colour} · Saved {row.existing} · File {row.shade}</li>)}</ul>
+      </details>}
+    </>}
+    <ReportImportHistory kind={kind}/>
+  </>;
+}

@@ -2,7 +2,7 @@ import { useDeferredValue, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
-import { findNavItem } from '@/constants/navigation';
+import { SOURCE_REPORTS, importHref } from '@/constants/navigation';
 import { CalendarDays, RotateCcw, Search, X } from "lucide-react";
 
 import { productionService } from "@/services/production.service";
@@ -15,7 +15,7 @@ import {
   poNumber,
 } from "@/utils/knitting";
 
-import { formatDate, formatNumber, pickString } from "@/utils/format";
+import { formatDate, formatNumber, pickString, todayISO } from "@/utils/format";
 
 
 import { DataTable } from "@/components/ui/data-table";
@@ -134,7 +134,7 @@ const PO_COLUMNS = [
 export default function Unit3POPlannerPage() {
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const { can } = useAuth();
-  const importItem = findNavItem('/imports/knitting-po-planning');
+  const importItem = SOURCE_REPORTS['knitting-po-planning'];
 
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(50);
@@ -162,10 +162,15 @@ export default function Unit3POPlannerPage() {
     ...(data?.pagination ?? {}),
   };
 
+  const lastPODate = filters.basis === "PO_DATE" ? todayISO() : undefined;
   const updateFilter = (key, value) => {
     setPage(1);
     setFilters((previous) => ({
       ...previous,
+      ...(key === "basis" && value === "PO_DATE" ? {
+        from: previous.from <= todayISO() ? previous.from : "",
+        to: previous.to <= todayISO() ? previous.to : "",
+      } : {}),
       [key]: value,
     }));
   };
@@ -184,7 +189,7 @@ export default function Unit3POPlannerPage() {
 
   return (
     <div className="min-w-0 w-full space-y-5 pb-6">
-      <PageHeader title="Unit-3 PO Planner" description="Read-only planning status from imported ERP PO remarks. Not a production completion record." actions={importItem && can(importItem) && <Link to={importItem.path} className="inline-flex min-h-10 items-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary-hover">Import / Update PO sheet</Link>} />
+      <PageHeader title="Unit-3 PO Planner" description="Read-only planning status from imported ERP PO remarks. Not a production completion record." actions={importItem && can(importItem) && <Link to={importHref('knitting-po-planning')} className="inline-flex min-h-10 items-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary-hover">Import / Update PO sheet</Link>} />
 
       {/* Filters */}
       <Panel className="p-4 sm:p-5">
@@ -227,8 +232,8 @@ export default function Unit3POPlannerPage() {
               id="date-from"
               type="date"
               value={filters.from}
-              max={filters.to || undefined}
-              onChange={(event) => updateFilter("from", event.target.value)}
+              max={filters.to || lastPODate}
+              onChange={(event) => {if(event.target.validity.valid) updateFilter("from", event.target.value);}}
             />
           </Field>
 
@@ -238,7 +243,8 @@ export default function Unit3POPlannerPage() {
               type="date"
               value={filters.to}
               min={filters.from || undefined}
-              onChange={(event) => updateFilter("to", event.target.value)}
+              max={lastPODate}
+              onChange={(event) => {if(event.target.validity.valid) updateFilter("to", event.target.value);}}
             />
           </Field>
 

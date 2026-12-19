@@ -1,37 +1,114 @@
-import { Activity, BarChart3, Beaker, Boxes, Calculator, ClipboardList, CloudUpload, Droplets, FileSpreadsheet, FileUp, Flame, History, LayoutDashboard, Layers, ListChecks, MapPinned, Palette, QrCode, RefreshCw, Route, Search, Truck, Warehouse, Waves, Wind } from 'lucide-react';
-export const NAV_GROUPS = [
- {label:'Overview',items:[{title:'Dashboard',path:'/',icon:LayoutDashboard}]},
- {label:'Orders',items:[
-   {title:'All Orders',path:'/orders/all',icon:Search},
-  //  {title:'Order Tracker',path:'/orders/tracker',icon:Route},
-  {title:'Order Tracker',path:'/production/tracker',icon:Route},
-   {title:'Dyeing Programs',path:'/dyeing-programs',icon:Palette},
- ]},
- {label:'Inventory',items:[{title:'PO Planner',path:'/unit3/po-planner',icon:ClipboardList},{title:'Greige Stock',path:'/stock/greige',icon:Boxes},{title:'Job Card Lots',path:'/stock/job-card-lots',icon:Layers},{title:'Yarn Stock',path:'/stock/yarn',icon:Warehouse},{title:'Recipes',path:'/recipes',icon:Beaker}]},
- {label:'Production',items:[
-   {title:'Dyes & Chemicals',path:'/production/dyes-issue',icon:Droplets,allowedRoles:['dyeing','jobcard']},
-   {title:'Jet Loading',path:'/production/jet-loading',icon:Waves,allowedRoles:['dyeing','jobcard']},
-   {title:'Rope Opener',path:'/production/rope-opener',icon:Wind,allowedRoles:['dyeing','jobcard']},
-   {title:'Heat Setting',path:'/production/heat-setting',icon:Flame,allowedRoles:['dyeing','jobcard']},
-   {title:'Stenter Finishing',path:'/production/stenter-loading',icon:Layers,allowedRoles:['dyeing','jobcard']},
- ]},
- {label:'Reports',items:[{title:'Dyeing Schedule Summary',path:'/reports/greige-requisition',icon:ClipboardList}, {title:'Dyeing In Progress',path:'/production/in-progress',icon:Activity},{title:'Job Cards Issued',path:'/reports/greige-issued',icon:ListChecks}, {title:'Daily Records',path:'/production/records',icon:BarChart3},{title:'Last Imports (LUD)',path:'/reports/lud',icon:History}]},
- {label:'ERP Imports',items:[
-   {title:'Orders Book',path:'/imports/orders-book',icon:FileUp,allowedRoles:['order']},
-   {title:'Dyeing Schedules',path:'/imports/dyeing-programs',icon:FileUp,allowedRoles:['dyeing']},
-   {title:'Greige Stock U-2',path:'/imports/greige-stock-u2',icon:CloudUpload,allowedRoles:['unit2']},
-   {title:'Greige Stock U-3',path:'/imports/greige-stock-u3',icon:CloudUpload,allowedRoles:['unit3']},
-   {title:'PO Planner U-3',path:'/imports/knitting-po-planning',icon:FileUp,allowedRoles:['unit3','yarn']},
-   {title:'Yarn Stock',path:'/imports/yarn-stock',icon:FileSpreadsheet,allowedRoles:['yarn']},
-   {title:'Open Job Cards',path:'/imports/job-cards-opening',icon:FileUp,allowedRoles:['jobcard']},
-   {title:'Closed Job Cards',path:'/imports/job-cards-closing',icon:FileUp,allowedRoles:['closing']},
-   {title:'Dispatch Register',path:'/imports/dispatch',icon:Truck,allowedRoles:['billing']},
-   {title:'Recipes',path:'/imports/recipes',icon:Beaker,allowedRoles:['recipe']},
- ]},
- {label:'Tools',items:[{title:'GSM Calculator',path:'/tools/gsm',icon:Calculator},{title:'QR Labels',path:'/tools/qr',icon:QrCode},
-  // {title:'Fabric Name Mapping',path:'/tools/fabric-mapping',icon:MapPinned,allowedRoles:['unit2','unit3']},
- {title:'Refresh Data',path:'/tools/refresh-cache',icon:RefreshCw}]},
+import { Activity, BarChart3, Boxes, CalendarDays, ClipboardList, FileUp, LayoutDashboard, PackageOpen, Palette, Settings, Truck, Wrench } from 'lucide-react';
+import { STAGES } from './production-stages.js';
+import { JOBWORK_PATH, plannerHref, PLANNER_BASE } from '../planner/navigation.js';
+
+export const IMPORT_SECTIONS = [
+  ['Orders and planning', [
+    ['orders-book','Order Book','order'],['pendency','Customer Wise Order Pendency','dyeing'],
+    ['dyeing-programs','Dyeing Schedules','dyeing'],['jobwork','Jobwork','dyeing'],
+  ]],
+  ['Production and dispatch', [
+    ['job-cards-opening','Open Job Cards','jobcard'],['job-cards-closing','Closed Job Cards','closing'],
+    ['dispatch','Dispatch Register','billing'],
+  ]],
+  ['Inventory', [
+    ['greige-stock-u2','Greige Stock U-2','unit2'],['greige-stock-u3','Greige Stock U-3','unit3'],
+    ['yarn-stock','Yarn Stock','yarn'],['knitting-po-planning','PO Planner',['unit3','yarn']],
+  ]],
+  ['Master data', [['recipes','Recipes','recipe'],['colours','Colour Master','dyeing']]],
 ];
-export const ALL_NAV_ITEMS=NAV_GROUPS.flatMap(g=>g.items.map(item=>({...item,group:g.label})));
-export { canAccess } from '@/constants/permissions';
-export function findNavItem(pathname){return ALL_NAV_ITEMS.find(x=>x.path===pathname);}
+const importPermissions = {'orders-book':'import.orders',pendency:'import.pendency',jobwork:'plan.manage','dyeing-programs':'import.schedules',
+  'knitting-po-planning':'inventory.po',colours:'master.colours'};
+export const SOURCE_REPORTS = Object.fromEntries(IMPORT_SECTIONS.flatMap(([,reports]) => reports.map(([kind,title,roles]) => [kind,{title,allowedRoles:[roles].flat(),permission:importPermissions[kind]}])));
+export const sourceHref = kind => '/imports/data/' + kind;
+export const importHref = kind => '/imports/' + kind;
+export const orderHref = id => '/orders/detail/' + encodeURIComponent(id);
+export const jobCardHref = number => '/job-cards/detail/' + encodeURIComponent(number);
+export const routeAccess = {
+  '/administration':{allowedRoles:['admin']},
+  '/master-data/order-classification':{allowedRoles:['admin','master']},
+  '/tools/refresh-cache':{allowedRoles:['admin']},
+  [plannerHref('system')]:{allowedRoles:['admin']},
+  [plannerHref('downloads')]:{permission:'export.reports'},
+};
+
+const sections = {
+  '/orders': [['All Orders','/orders'],['ERP Pendency','/orders/pendency'],['Order Book','/orders/all']],
+  [PLANNER_BASE]: [['Overview',PLANNER_BASE],['Dyeing Requirement',plannerHref('orders')],['Pre-plan',plannerHref('preplan')],['Machine plan',plannerHref('machine')],
+    ['Lots',plannerHref('lots')],['Issue plan',plannerHref('issue')],['Calendar',plannerHref('calendar')]],
+  '/production': [['Live board',plannerHref('live')],['Lot making',plannerHref('greige')],['Lab dip',plannerHref('labdip')],
+    ['Dyeing',plannerHref('mes')],['Finishing',plannerHref('finishing')],['Quality',plannerHref('quality')],
+    ['Re-dye',plannerHref('redye')],['History','/production/tracker']],
+  '/inventory': [['Greige stock','/stock/greige'],['Yarn stock','/stock/yarn'],['PO planner','/unit3/po-planner']],
+  '/job-cards': [['All Job Cards','/job-cards'],['Open','/job-cards/open'],['Partially Closed','/job-cards/partial'],['Closed','/job-cards/closed'],['Needs Review','/job-cards/review']],
+  '/master-data': [['Master data','/master-data'],['Fabric mapping','/tools/fabric-mapping'],['Recipes','/recipes'],
+    ['Machines',plannerHref('machines')],['Colours',plannerHref('colours')],['Planning rules',plannerHref('rules')],['Merchandisers',plannerHref('merch')],['Settings',plannerHref('settings')],
+    ['Order classification','/master-data/order-classification']],
+  '/tools': [['GSM calculator','/tools/gsm'],['QR labels','/tools/qr'],['Refresh data','/tools/refresh-cache']],
+};
+export const stageSections = STAGES.map(stage => [stage.title,'/production/' + stage.slug]);
+const productionContext={
+  dyeing:[['Chemical issue','/production/dyes-issue'],['Jet loading','/production/jet-loading'],
+    ['MES execution',plannerHref('mes')],['Dye-house closing',plannerHref('closings')]],
+  finishing:[['Finishing actuals',plannerHref('finishing')],['Rope opening','/production/rope-opener'],
+    ['Heat setting','/production/heat-setting'],['Stenter loading','/production/stenter-loading']],
+  history:[['ERP activity','/production/tracker'],['MES tracker',plannerHref('tracker')],['Daily records','/production/records'],
+    ['Record production','/production/stages']],
+};
+const reportPages=new Set(['/dyeing-programs','/production/in-progress',plannerHref('dashboard'),plannerHref('downloads'),plannerHref('compare')]);
+
+export function workContext(path) {
+  if (path.startsWith('/production/stages')) return productionContext.history;
+  return Object.values(productionContext).find(links=>links.some(([,href])=>path===href || path.startsWith(href+'/'))) || [];
+}
+
+export function activeSection(path) {
+  const exact=workContext(path)[0]?.[1];
+  if (exact) return exact;
+  if (path.startsWith('/orders/detail/')) return '/orders';
+  if (path.startsWith('/job-cards/detail/')) return '/job-cards';
+  return path.match(/^\/planning\/jki-dyeing\/[^/]+/)?.[0] || path;
+}
+
+export const NAV_GROUPS = [
+  {label:'Main operations',items:[
+    {title:'Dashboard',path:'/',icon:LayoutDashboard},
+    {title:'Orders',path:'/orders',icon:ClipboardList},
+    {title:'Jobwork',path:JOBWORK_PATH,icon:PackageOpen},
+    {title:'Dyeing Planner',path:PLANNER_BASE,icon:CalendarDays},
+    {title:'Production',path:'/production',icon:Activity},
+    {title:'Inventory',path:'/inventory',icon:Boxes},
+    {title:'Job Cards',path:'/job-cards',icon:ClipboardList},
+    {title:'Dispatch',path:'/dispatch',icon:Truck},
+    {title:'Reports',path:'/reports',icon:BarChart3},
+  ]},
+  {label:'Data and settings',items:[
+    {title:'Data Imports',path:'/imports',icon:FileUp},
+    {title:'Master Data',path:'/master-data',icon:Palette},
+    {title:'Tools',path:'/tools',icon:Wrench},
+    {title:'Administration',path:'/administration',icon:Settings,allowedRoles:['admin']},
+  ]},
+];
+export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap(group => group.items);
+export { canAccess } from './permissions.js';
+
+export function findNavItem(pathname) {
+  if (workContext(pathname).length) return ALL_NAV_ITEMS.find(item=>item.path==='/production');
+  if (reportPages.has(pathname)) return ALL_NAV_ITEMS.find(item=>item.path==='/reports');
+  let root = Object.keys(sections).find(path => sections[path].some(([,href]) => href === pathname));
+  if (!root && pathname.startsWith(PLANNER_BASE)) {
+    const segment = pathname.slice(PLANNER_BASE.length + 1).split('/')[0];
+    root = Object.keys(sections).find(path => sections[path].some(([,href]) => href === plannerHref(segment))) || PLANNER_BASE;
+    if (['tracker','live'].includes(segment)) root = '/production';
+    if (['dashboard','downloads','compare'].includes(segment)) root = '/reports';
+    if (['users','system'].includes(segment)) root = '/administration';
+  }
+  if (pathname.startsWith('/orders/')) root = '/orders';
+  if (!root && pathname.startsWith('/production/')) root = '/production';
+  if (!root) root = ALL_NAV_ITEMS.find(item => item.path !== '/' && pathname.startsWith(item.path + '/'))?.path || pathname;
+  return ALL_NAV_ITEMS.find(item => item.path === root);
+}
+
+export function workspaceSections(path) {
+  return sections[path] || [];
+}

@@ -39,9 +39,8 @@ export function erpCalendarDate(value) {
 export function formatErpCalendarDate(value) {
   const iso = erpCalendarDate(value);
   if (!iso) return '—';
-  const [year, month, day] = iso.split('-').map(Number);
-  return new Intl.DateTimeFormat('en-GB', {day:'2-digit', month:'short', year:'numeric', timeZone:'UTC'})
-    .format(new Date(Date.UTC(year, month - 1, day)));
+  const [year, month, day] = iso.split('-');
+  return `${day}/${month}/${year}`;
 }
 
 export function formatErpOpening(row) {
@@ -60,7 +59,7 @@ export function formatRecordedEvent(value, { dateOnly = false } = {}) {
   const parsed = new Date(raw);
   if (!Number.isFinite(parsed.getTime())) return '—';
   return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit', hour12: true,
   }).format(parsed) + ' IST';
 }
@@ -85,6 +84,7 @@ export function getTimelineEvents(row) {
 
 /** Stage dates describe JOB-CARD activity, not per-order allocated output. */
 export function getLotStatus(row) {
+  if (row?.LIFECYCLE_STATUS) return row.LIFECYCLE_STATUS;
   if (eventStamp(row?.JOBCARDCLOSEDDATE, true) !== null) return 'Closed';
   if (PRODUCTION_STAGES.some(stage => eventStamp(row?.[stage.key]) !== null)) return 'In production';
   return 'Open';
@@ -95,13 +95,17 @@ export function getLatestActivity(row) {
   return events.length ? events[events.length - 1] : null;
 }
 
+const lastRecord = (row) => {
+  const event = Array.isArray(row?.EVENT_HISTORY) ? row.EVENT_HISTORY.at(-1) : null;
+  return event ? formatRecordedEvent(event.eventDate, { dateOnly: event.dateOnly }) : '';
+};
 export function formatTimelineRow(row) {
   const latest = getLatestActivity(row);
   return {
     ...row,
     OPENED_DISPLAY: formatErpOpening(row),
-    LATEST_STAGE: latest?.short || 'No activity recorded',
-    LATEST_STAGE_DATE: latest?.display || '',
+    LATEST_STAGE: row.LIFECYCLE || latest?.short || 'No activity recorded',
+    LATEST_STAGE_DATE: lastRecord(row) || latest?.display || '',
     STAGE_STATUS: getLotStatus(row),
     EVENT_COUNT: getTimelineEvents(row).length,
   };
