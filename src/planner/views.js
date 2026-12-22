@@ -23482,6 +23482,7 @@ function Or({ user: p, route }) {
   const [selected,selectMaterial]=Z(null);
   const materialAccess=(p.plannerRoles||[p.role]).some(role=>['planner','director','dyehouse','greige'].includes(role));
   const [query,setQuery]=Z(focus);
+  const [jwSel,setJwSel]=Z(new Set()),[jwNote,setJwNote]=Z(""),[jwBusy,setJwBusy]=Z(false);
   let a = u(),
     { data: o, reload: r, error } = B("/api/jobwork"),
     [c, d] = Z(focus?"all":"open"),
@@ -23493,6 +23494,18 @@ function Or({ user: p, route }) {
         (c === "all" || (!g.closed && (c === "open" || (c === "wait" && g.waiting)))),
     ),
     t = o.items.filter((g) => g.waiting && !g.closed).length;
+  const jwPick=(rows,on)=>setJwSel(old=>{const n=new Set(old);for(const g of rows)on?n.add(g.id):n.delete(g.id);return n;});
+  const jwChosen=o.items.filter(g=>jwSel.has(g.id)),jwOpen=jwChosen.filter(g=>!g.closed),jwManual=jwChosen.filter(g=>g.closedBy);
+  const jwAct=async close=>{
+    const ids=(close?jwOpen:jwManual).map(g=>g.id);
+    if(close&&!jwNote.trim())return a("Record why the Jobwork lines are closed.","err",7000);
+    setJwBusy(true);
+    const res=await L(close?"/api/jobwork/close":"/api/jobwork/reopen",{ids,note:jwNote.trim()});
+    setJwBusy(false);
+    if(!res.ok)return a(res.error||"Could not save.","err",9000);
+    setJwSel(new Set());setJwNote("");
+    a(`${res.changed||0} Jobwork line(s) ${close?"closed - they leave future plans":"reopened"}.`,"ok");r();
+  };
   return i(
     "div",
     {
@@ -23792,8 +23805,14 @@ function Or({ user: p, route }) {
               i(
                 "div",
                 {
-                  class: "bd",
-                  children: i(
+                  class: "bd col gap8",
+                  children: [h&&jwSel.size>0&&i("div",{class:"selbar",role:"region","aria-label":"Selected Jobwork lines",children:[
+                    i("span",{children:`${jwSel.size} selected`}),
+                    jwOpen.length>0&&i("input",{class:"input",style:{minWidth:"220px"},placeholder:"Why closed (required)",value:jwNote,disabled:jwBusy,"aria-label":"Why the Jobwork lines are closed",onInput:e=>setJwNote(e.target.value)}),
+                    jwOpen.length>0&&i(U,{size:"sm",kind:"danger",disabled:jwBusy,onClick:()=>jwAct(true),children:jwBusy?"Saving…":`Close ${jwOpen.length} line(s)`}),
+                    jwManual.length>0&&i(U,{size:"sm",disabled:jwBusy,onClick:()=>jwAct(false),children:`Reopen ${jwManual.length} closed here`}),
+                    i(U,{size:"sm",kind:"ghost",disabled:jwBusy,onClick:()=>setJwSel(new Set()),children:"Clear selection"})]}),
+                  i(
                     j,
                     {
                       rows: f,
@@ -23807,6 +23826,8 @@ function Or({ user: p, route }) {
                         this,
                       ),
                       cols: [
+                        ...(h?[{h:i("input",{type:"checkbox","aria-label":"Select the Jobwork lines shown",checked:f.length>0&&f.every(g=>jwSel.has(g.id)),onChange:e=>jwPick(f,e.target.checked)}),
+                          r:g=>i("input",{type:"checkbox","aria-label":"Select Jobwork "+g.id,checked:jwSel.has(g.id),onChange:e=>jwPick([g],e.target.checked)})}]:[]),
                         ...(materialAccess?[{h:"Customer stock",r:g=>i("button",{type:"button",class:"btn outline small",
                           onClick:()=>selectMaterial(g),children:"Material","aria-label":"Material for "+g.id})}]:[]),
                         {
@@ -24066,7 +24087,7 @@ function Or({ user: p, route }) {
                     !1,
                     void 0,
                     this,
-                  ),
+                  )],
                 },
                 void 0,
                 !1,
@@ -26346,7 +26367,7 @@ function FinishOrderLines({x,tol,onClose,onSaved}) {
   ]})});
 }
 function FixedDateTable({list,canEdit,onChanged,title}) {
-  const toast=u(),[busy,setBusy]=Z(""),[notes,setNotes]=Z({}),[find,setFind]=Z(""),[show,setShow]=Z("all"),[page,setPage]=Z(0);
+  const toast=u(),[busy,setBusy]=Z(""),[notes,setNotes]=Z({}),[find,setFind]=Z(""),[show,setShow]=Z("all"),[page,setPage]=Z(0),[picked,setPicked]=Z(new Set()),[bulkNote,setBulkNote]=Z("");
   if(!list?.length)return null;
   const key=f=>[f.id,f.fixed,f.proposed,f.ref].join("|"),size=25,term=find.trim().toUpperCase();
   const rows=list.filter(f=>(show==="all"||(show==="waiting")===!f.approved)&&(!term||[f.order,f.ref,f.reason].join(" ").toUpperCase().includes(term)));
@@ -26368,6 +26389,18 @@ function FixedDateTable({list,canEdit,onChanged,title}) {
     toast("Approval revoked.","ok");onChanged&&onChanged();
   };
   const pending=list.filter(f=>!f.approved),waiting=pending.length;
+  const chosen=pending.filter(f=>picked.has(key(f))),pick=(fs,on)=>setPicked(o=>{const n=new Set(o);for(const f of fs)on?n.add(key(f)):n.delete(key(f));return n;});
+  const shownWaiting=shown.filter(f=>!f.approved),allShown=shownWaiting.length>0&&shownWaiting.every(f=>picked.has(key(f)));
+  const approveMany=async()=>{
+    const note=bulkNote.trim();
+    if(!note)return toast("Record who agreed the new dates (customer / merchandiser).","err",7000);
+    setBusy("bulk");
+    const r=await L("/api/preplan/amend/bulk",{note,items:chosen.map(f=>({id:f.id,fixed:f.fixed,day:f.proposed}))});
+    setBusy("");
+    if(!r.ok)return toast(r.error||"Could not approve the dates.","err",9000);
+    setPicked(new Set());setBulkNote("");
+    toast(`${r.approved||0} new DYE ON date(s) approved.`,"ok");onChanged&&onChanged();
+  };
   return i("section",{class:"card pad mb12 col gap8",children:[
     i("h3",{children:title||(waiting?`${waiting} DYE ON conflicts across ${new Set(pending.map(f=>f.order)).size} order(s)`:"Fixed DYE ON date changes approved")}),
     i("p",{class:"small muted",children:"The plan shows the earliest eligible date. Work moved from a fixed date is issued only after planning approves the new date and records who agreed it. Otherwise hold the order or change the pre-plan and re-plan."}),
@@ -26376,9 +26409,17 @@ function FixedDateTable({list,canEdit,onChanged,title}) {
       i("select",{class:"input","aria-label":"Show date changes",value:show,onChange:e=>{setShow(e.target.value);setPage(0);},children:[["all","All"],["waiting","Waiting for approval"],["approved","Approved"]].map(([v,t])=>i("option",{value:v,children:t},v))}),
       i("span",{class:"small muted",role:"status",children:rows.length?`${at*size+1}–${at*size+shown.length} of ${rows.length}`:"No matching date changes"})
     ]}),
+    canEdit&&waiting>0&&i("div",{class:"row wrap gap8",role:"region","aria-label":"Approve several date changes",children:[
+      i("span",{class:"small bold",children:`${chosen.length} selected`}),
+      chosen.length<waiting&&i(U,{size:"sm",kind:"ghost",disabled:busy==="bulk",onClick:()=>pick(pending,true),children:`Select all ${waiting} waiting`}),
+      chosen.length>0&&i(U,{size:"sm",kind:"ghost",disabled:busy==="bulk",onClick:()=>setPicked(new Set()),children:"Clear selection"}),
+      chosen.length>0&&i("input",{class:"input",style:{minWidth:"200px"},placeholder:"Agreed by / note (for all selected)",value:bulkNote,disabled:busy==="bulk","aria-label":"Who agreed the selected new dates",onInput:e=>setBulkNote(e.target.value)}),
+      chosen.length>0&&i(U,{size:"sm",kind:"primary",disabled:busy==="bulk",onClick:approveMany,children:busy==="bulk"?"Saving…":`Approve ${chosen.length} date(s)`})
+    ]}),
     i("div",{class:"tablewrap",children:i("table",{class:"t",children:[
-      i("thead",{children:i("tr",{children:["Order","Lot","Fixed DYE ON","Proposed","Why","Planning approval"].map(h=>i("th",{children:h},h))})}),
-      i("tbody",{children:shown.map(f=>{const k=key(f),a=f.amendment;return i("tr",{children:[
+      i("thead",{children:i("tr",{children:[canEdit&&i("th",{children:shownWaiting.length>0&&i("input",{type:"checkbox","aria-label":"Select the waiting date changes on this page",checked:allShown,onChange:e=>pick(shownWaiting,e.target.checked)})},"pick"),...["Order","Lot","Fixed DYE ON","Proposed","Why","Planning approval"].map(h=>i("th",{children:h},h))]})}),
+      i("tbody",{children:shown.map(f=>{const k=key(f),a=f.amendment;return i("tr",{class:picked.has(k)&&!f.approved?"sel":"",children:[
+        canEdit&&i("td",{children:!f.approved&&i("input",{type:"checkbox","aria-label":`Select the date change of ${f.order} ${f.ref||""}`,checked:picked.has(k),onChange:e=>pick([f],e.target.checked)})}),
         i("td",{class:"nowrap bold",children:f.order}),i("td",{class:"nowrap",children:f.ref||""}),
         i("td",{class:"nowrap",children:I(f.fixed,"ddd dd-mmm")}),i("td",{class:"nowrap bold",children:I(f.proposed,"ddd dd-mmm")}),
         i("td",{class:"small",children:f.reason}),
