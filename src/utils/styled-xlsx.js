@@ -13,8 +13,9 @@ export function columnLetters(index) {
 const serial = (y, m, d, seconds = 0) => Date.UTC(y, m - 1, d) / 86400000 + 25569 + seconds / 86400;
 
 /** Value and style for one cell: 1 text, 2 whole number, 3 decimal, 4 date, 5 date and time. */
-export function excelCell(value, numeric = false) {
+export function excelCell(value, numeric = false, identifier = false) {
   if (value === null || value === undefined || value === '') return null;
+  if (identifier) return { text: String(value) };
   if (typeof value === 'boolean') return { text: value ? 'Yes' : 'No' };
   if (typeof value === 'object') return { text: JSON.stringify(value) };
   if (typeof value === 'number') return Number.isFinite(value) ? { number: value, style: Number.isInteger(value) ? 2 : 3 } : { text: String(value) };
@@ -41,12 +42,14 @@ export function excelCell(value, numeric = false) {
 /** One worksheet with a title, a fixed heading row, filters, real numbers and real dates. */
 export function buildWorkbook({ title, subtitle = '', sheetName = 'Data', columns, rows }) {
   const last = columnLetters(Math.max(0, columns.length - 1)), head = 3, end = head + rows.length;
+  const identifiers = columns.map(c => c.text || /^(?:id|oid|jobcard|(?:.*?)(?:id|number|no|code)|manualLot|refPo)$/i.test(
+    String(c.key).replace(/[ _.-]/g,'')) && !c.numeric);
   const widths = columns.map(c => String(c.label).length + 4);
   const cell = (ref, value, style) => value.number !== undefined
     ? `<c r="${ref}" s="${value.style}"><v>${value.number}</v></c>`
     : `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${esc(value.text)}</t></is></c>`;
   const body = rows.map((row, r) => `<row r="${head + 1 + r}">` + columns.map((c, i) => {
-    const value = excelCell(row[c.key], c.numeric);
+    const value = excelCell(row[c.key], c.numeric, identifiers[i]);
     if (!value) return `<c r="${columnLetters(i)}${head + 1 + r}" s="1"/>`;
     widths[i] = Math.max(widths[i], value.style === 5 ? 18 : value.style === 4 ? 13 : value.style ? String(Math.round(value.number * 100) / 100).length + 4 : Math.ceil(value.text.length * 1.15) + 2);
     return cell(columnLetters(i) + (head + 1 + r), value, 1);

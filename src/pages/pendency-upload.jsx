@@ -26,8 +26,9 @@ const reports = {
   jobwork:{
     accept:'.xls,.xlsx,.xlsm',
     preview:'/import?kind=W&preview=1',save:'/import?kind=W',
-    columns:[['id','Jobwork ID'],['party','Customer'],['fabric','Fabric'],['colour','Colour'],['qty','Quantity'],['uom','UOM']],
-    summary:result=>[result.items+' saved lines',result.reviewCount>0 && result.reviewCount+' rows need review'],
+    columns:[['action','Action'],['id','Jobwork ID'],['party','Party Name'],['fabric','Fabric / Quality'],['colour','Colour / Process'],
+      ['qty','Quantity'],['uom','UOM'],['weight','KG'],['status','Status'],['remarks','Remarks'],['review','Review']],
+    summary:result=>[result.added+' added',result.updated+' updated',result.closed+' closed',result.items+' saved lines',result.reviewCount>0 && result.reviewCount+' rows need review'],
     success:result=>result.unchanged?'Jobwork already up to date.':'Jobwork updated.',
   },
   colours:{
@@ -43,6 +44,7 @@ export default function PlannerReportUpload({kind='pendency'}) {
   const {can} = useAuth();
   const cache = useQueryClient();
   const config=reports[kind];
+  const downloadJobwork=kind==='jobwork' && can({permission:'export.reports'});
   const [file,setFile] = useState(null);
   const [full,setFull] = useState(false);
   const [progress,setProgress] = useState(null);
@@ -52,21 +54,30 @@ export default function PlannerReportUpload({kind='pendency'}) {
   const prepared=useRef();
   useEffect(() => () => currentPreview.current?.abort(), []);
   async function send(url,selected,extra={}) {
-    // Preview and activation validate the same bytes. Compress a selected file only once.
+    // Keep the original bytes available if the preview expires or the server restarts.
     if (prepared.current?.file !== selected) {
       prepared.current={file:selected, request:kind==='pendency' ? pendencyUploadBody(selected) : {body:selected,headers:{}}};
     }
     const {body, headers} = await prepared.current.request;
     extra.signal?.throwIfAborted();
-    const {data} = await plannerHttp.post(url,body,{timeout:600_000,signal:extra.signal,onUploadProgress:extra.progress,
+    const post = (payload, extraHeaders) => plannerHttp.post(url,payload,{timeout:600_000,signal:extra.signal,onUploadProgress:extra.progress,
       headers:{'x-jki':'1','content-type':'application/octet-stream','x-file-name':encodeURIComponent(selected.name),
-        'x-erp-pendency-scope':!extra.signal && full?'full':'auto',...headers}});
+        'x-erp-pendency-scope':!extra.signal && full?'full':'auto',...extraHeaders}});
+    let response;
+    if (kind==='pendency' && extra.token && prepared.current.file===selected) {
+      try { response=await post(null,{'x-pendency-preview':extra.token}); }
+      catch (error) {
+        // A missing handoff is the only automatic retry, before any save was attempted.
+        if (error.status!==410) throw error;
+      }
+    }
+    const {data} = response ?? await post(body,headers);
     if (!data.ok) throw new Error(data.error || 'Report could not be imported.');
     return data;
   }
   const preview = useMutation({mutationFn:({file,signal})=>send(config.preview,file,{signal})});
   const upload = useMutation({
-    mutationFn:() => send(config.save,file,{progress:event=>setProgress(event.progress==null ? null : Math.round(event.progress*100))}),
+    mutationFn:() => send(config.save,file,{token:preview.variables?.file===file ? preview.data?.previewToken : undefined,progress:event=>setProgress(event.progress==null ? null : Math.round(event.progress*100))}),
     onSuccess:() => {
       for (const key of ['unified-orders','source-report','import-catalog','planning-overview','workspace-order','dashboard-overview','job-cards','report','order-hold-eligibility'])
         void cache.invalidateQueries({queryKey:[key]});
@@ -107,14 +118,21 @@ export default function PlannerReportUpload({kind='pendency'}) {
     upload.isPending ? {done:progress ?? 0,total:100,indeterminate:progress==null || progress===100,
     label:progress===100?'Saving report…':progress==null?'Uploading report…':'Uploading report · '+progress+'%'} : null;
   return <>
-    <ReportImportHeader kind={kind} actions={kind==='colours' && can(SOURCE_REPORTS[kind]) &&
+    <ReportImportHeader kind={kind} actions={downloadJobwork ?
+      <a className="text-sm font-medium hover:text-primary" href="/api/export/jobwork.xlsx" download>Download Jobwork Excel</a> :
+      kind==='colours' && can(SOURCE_REPORTS[kind]) &&
       <a className="text-sm font-medium hover:text-primary" href="/jki-dyeing/colour-master-template.csv" download>Download template</a>}/>
     {can(SOURCE_REPORTS[kind]) && <>
       <ReportImportToolbar title={upload.isSuccess?'Import complete':preview.isPending?'Validating report…':validated?'Ready to import':'Choose a report'}
-        message={validated && [validated.total+' rows',validated.reportDate && 'ERP date '+formatDate(validated.reportDate),
+        uploadLabel={kind==='jobwork'?'Import Jobwork':undefined}
+        message={validated && [validated.total+' rows', kind==='jobwork' && !result && `${validated.added} new · ${validated.updated} to update · ${validated.closed} to close`,validated.reportDate && 'ERP date '+formatDate(validated.reportDate),
           (validated.review || validated.conflictCount)>0 && (validated.review || validated.conflictCount)+' rows need review'].filter(Boolean).join(' · ')}
         onImport={importReport} ready={preview.isSuccess && !upload.isSuccess && !upload.isPending} busy={upload.isPending} progress={progressInfo}/>
       <Panel className="p-4">
+        {kind==='jobwork' && <p className="mb-3 text-sm text-muted-foreground">
+          Keep existing IDs when editing the list. Leave IDs blank for new rows. Set Status to Closed to remove an order from future plans.
+          Blank cells keep saved values. Upload the same Excel file here.
+        </p>}
         <ReportFilePicker id={kind+'-file'} file={file} accept={config.accept} busy={upload.isPending} onSelect={select}/>
         {(fileError || preview.isError || upload.isError) && <div className="mt-3"><ErrorState message={fileError || errorMessage(preview.error || upload.error)}/></div>}
         {validated?.scope==='unconfirmed' && !result && <details className="mt-3 text-sm">
@@ -126,6 +144,10 @@ export default function PlannerReportUpload({kind='pendency'}) {
       {result && <Panel className="space-y-2 p-4 text-sm" role="status">
         <p className="font-semibold">{config.success(result)}</p>
         <p>{config.summary(result).filter(Boolean).join(' · ')}</p>
+        {kind==='jobwork' && <div className="flex flex-wrap gap-4">
+          <ContextLink className="font-medium hover:text-primary" to="/jobwork">View Jobwork</ContextLink>
+          {downloadJobwork && <a className="font-medium hover:text-primary" href="/api/export/jobwork.xlsx" download>Download list with IDs</a>}
+        </div>}
         {result.planError && <p>{result.planError}</p>}
         {kind==='pendency' && <div className="flex flex-wrap items-center gap-3">
           <ContextLink className="font-medium hover:text-primary" to="/orders/pendency">Open Pendency</ContextLink>
@@ -136,7 +158,7 @@ export default function PlannerReportUpload({kind='pendency'}) {
       </Panel>}
       {!!validated?.preview?.length && <Panel>
         <PanelHeader title="Report preview"/>
-        <DataTable rows={validated.preview} columns={config.columns.map(([key,label])=>({key,label}))} searchable={false}/>
+        <DataTable rows={kind==='jobwork' ? validated.preview.map(row=>({...row,weight:row.kg||'Unverified'})) : validated.preview} columns={config.columns.map(([key,label])=>({key,label}))} searchable={false}/>
       </Panel>}
       {conflicts.length>0 && <details className="rounded-xl border border-border bg-surface p-4 text-sm">
         <summary className="cursor-pointer font-medium">Conflicting shades</summary>

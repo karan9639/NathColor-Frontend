@@ -9,9 +9,9 @@ export async function exportRowsToXlsx(rows, columns, name, title = name) {
         subtitle: `${rows.length.toLocaleString('en-IN')} rows · Exported ${formatDate(stamp)} ${time}` });
     downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${name.replace(/[\\/:*?"<>|]+/g, '_')}-${stamp}.xlsx`);
 }
-export async function readWorkbook(file) {
+export async function readWorkbook(file, def) {
     const reader = await import('./excel-report.worker.js');
-    return reader.readWorkbook(file);
+    return reader.readWorkbook(file, def);
 }
 /** Parse a tab-separated clipboard paste (as copied from Excel) into a 2D string array. */
 export function parseClipboardTable(text) {
@@ -21,7 +21,7 @@ export function parseClipboardTable(text) {
         .filter((line) => line.trim() !== '')
         .map((line) => line.split('\t').map((c) => c.trim()));
 }
-async function yieldToBrowser(signal) {
+export async function yieldToBrowser(signal) {
     if (globalThis.scheduler?.postTask) await globalThis.scheduler.postTask(() => {}, { priority: 'background', signal });
     else await new Promise(resolve => setTimeout(resolve, 0));
     signal?.throwIfAborted();
@@ -56,10 +56,24 @@ async function readFlatExport(text, signal) {
             count++;
         }
         if (!count) return null;
-        const doc = new DOMParser().parseFromString('<table>' + text.slice(from, offset) + '</table>', 'text/html');
-        const rows = doc.querySelectorAll('tr');
-        if (rows.length !== count) return null;
-        for (const tr of rows) tables.at(-1).push(readCells(tr));
+        const chunk = text.slice(from, offset);
+        // The exact ERP markup was checked above. Keep the DOM reader for
+        // entities, control characters or text containing a literal '<'.
+        if (!/[&\0]/.test(chunk) && !/<(?!tr *>|td |FONT |\/FONT>|\/TD>|\/tr>)/.test(chunk)) {
+            const rows = chunk.split(/<tr *>/).slice(1);
+            if (rows.length !== count) return null;
+            for (const line of rows) {
+                const cells = Array.from(line.matchAll(/<FONT COLOR=BLACK SIZE=2 *>([^<]*)<\/FONT>/g),
+                    match => match[1].replace(/\s+/g, ' ').trim());
+                if (!cells.length) return null;
+                tables.at(-1).push(cells);
+            }
+        } else {
+            const doc = new DOMParser().parseFromString('<table>' + chunk + '</table>', 'text/html');
+            const rows = doc.querySelectorAll('tr');
+            if (rows.length !== count) return null;
+            for (const tr of rows) tables.at(-1).push(readCells(tr));
+        }
         if (text.length - offset < 256 && /^<\/FONT><\/table><\/body><\/html>\s*$/.test(text.slice(offset))) return tables;
         await yieldToBrowser(signal);
     }

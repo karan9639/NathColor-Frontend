@@ -32,8 +32,7 @@ export function findReportTable(tables, alternatives) {
 /** Stable ordinal of an EXACT duplicate row in the full ERP report, before batches are sliced.
  * Distinguishes repeated valid challan/invoice lines without using invoice number alone.
  */
-export function withErpOccurrences(rows) {
-  const seen = new Map();
+export function withErpOccurrences(rows, seen = new Map()) {
   let keys = [], columns = [];
   return rows.map(row => {
     const names = Object.keys(row);
@@ -95,7 +94,7 @@ export async function parseERPFile(file, def, { readWorkbook, readHtmlTables, pa
     names = tables.map((_,i)=>`HTML table ${i+1}`);
   } else {
     if (parseWorkbook) return parseWorkbook(file);
-    const book = await readWorkbook(file);
+    const book = await readWorkbook(file, def);
     const sheetNames = Array.isArray(book?.sheetNames) ? book.sheetNames : [];
     if (!sheetNames.length) throw new Error('The Excel workbook contains no readable worksheets.');
     if (def.knittingFormat && def.sheet && !sheetNames.some(x => x.trim().toUpperCase() === def.sheet.toUpperCase())) {

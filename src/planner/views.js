@@ -152,13 +152,19 @@ function hi(p) {
   if (a < 1440) return Math.round(a / 60) + " h ago";
   return gi(p);
 }
+const plannerNumberFormats = new Map();
+function plannerNumber(value, digits) {
+  let format = plannerNumberFormats.get(digits);
+  if (!format) {
+    format = new Intl.NumberFormat("en-IN", {minimumFractionDigits:0,maximumFractionDigits:digits});
+    if (Number.isInteger(digits)) plannerNumberFormats.set(digits, format);
+  }
+  return format.format(Number(value));
+}
 var P = (p, a = 0) =>
     p === null || p === void 0 || p === "" || isNaN(p)
       ? ""
-      : Number(p).toLocaleString("en-IN", {
-          minimumFractionDigits: 0,
-          maximumFractionDigits: a,
-        }),
+      : plannerNumber(p, a),
   R = (p) => P(p, p >= 100 ? 0 : 1),
   fi = (p) =>
     p === null || p === void 0 || isNaN(p) ? "" : Math.round(p * 100) + "%",
@@ -171,17 +177,21 @@ var P = (p, a = 0) =>
   Aa = () => {},
   Qa = (p) => (Aa = p);
 async function L(path, data, method) {
+  const writing = data !== undefined || (method && method !== "GET");
+  if (writing) sharedReads.clear();
   const result=await plannerRequest(path,{
     method:method || (data===undefined?"GET":"POST"),
     headers:{"x-jki":"1", ...(data===undefined?{}:{"content-type":"application/json"})},
     ...(data===undefined?{}:{body:JSON.stringify(data)})
   });
+  if (writing || result.status===401) sharedReads.clear();
   if(result.status===401 && !path.startsWith("/api/login") && !path.startsWith("/api/session")) Aa();
   return result;
 }
 async function zi(path, file, reportDate="", unit="", scope="") {
   const {body,headers} = path.startsWith("/api/nath/pendency/") ? await pendencyUploadBody(file) : {body:file,headers:{}};
-  return plannerRequest(path,{method:"POST",body,headers:{
+  sharedReads.clear();
+  const result = await plannerRequest(path,{method:"POST",body,headers:{
     ...headers,
     "x-jki":"1","x-file-name":encodeURIComponent(file.name),
     ...(reportDate?{"x-erp-report-date":reportDate}:{}),
@@ -190,6 +200,8 @@ async function zi(path, file, reportDate="", unit="", scope="") {
     "x-file-time":String(file.lastModified?file.lastModified/86400000+25569:0),
     "content-type":"application/octet-stream"
   }});
+  sharedReads.clear();
+  return result;
 }
 var kp = new Set(),
   xi = 0,
@@ -212,12 +224,15 @@ function Tp(p) {
     for (let a of Fp) a(p);
   }
 }
-function _r() {
+function _r(live) {
   let [p, a] = Z(xi);
   return (
     s(() => {
-      return kp.add(a), () => kp.delete(a);
-    }, []),
+      if (!live) return;
+      kp.add(a);
+      a(xi);
+      return () => kp.delete(a);
+    }, [live]),
     p
   );
 }
@@ -231,30 +246,36 @@ function Pa() {
   );
 }
 var C = () => {
+  sharedReads.clear();
   xi++;
   for (let p of kp) p(xi);
 };
 var sharedReads=new Map();
-function sharedRead(path) {
-  if(!sharedReads.has(path)){sharedReads.set(path,L(path));setTimeout(()=>sharedReads.delete(path),0);}
-  return sharedReads.get(path);
+function sharedRead(path, refresh) {
+  if(!refresh && sharedReads.has(path))return sharedReads.get(path);
+  const request=L(path).finally(()=>{
+    if(sharedReads.get(path)===request)sharedReads.delete(path);
+  });
+  sharedReads.set(path,request);
+  return request;
 }
 function B(p, a = [], { live: o = true } = {}) {
-  const revision=_r(), [state,setState]=Z({data:null,loading:true,error:"",requestKey:p});
+  const revision=_r(o), [state,setState]=Z({data:null,loading:true,error:"",requestKey:p});
   const sequence=Ki(0);
-  const reload=Ua(async () => {
+  const load=Ua(async (refresh) => {
     if(!p)return;
     const id=++sequence.current;
     setState(old=>old.requestKey===p?{...old,loading:!old.data,refreshing:!!old.data}
       :{data:null,loading:true,error:"",requestKey:p});
-    const result=await sharedRead(p);
+    const result=await sharedRead(p,refresh);
     if(id!==sequence.current)return;
     if(result.ok===false) {
       setState(old=>({data:old.requestKey===p?old.data:null,loading:false,refreshing:false,error:result.error,requestKey:p}));
     } else setState({data:result,loading:false,refreshing:false,error:"",requestKey:p});
     return result;
   },[p]);
-  s(()=>{reload();return ()=>{sequence.current++;};},[p,o?revision:0,...a]);
+  const reload=Ua(()=>load(true),[load]);
+  s(()=>{load(false);return ()=>{sequence.current++;};},[p,o?revision:0,...a]);
   return {...(state.requestKey===p?state:{data:null,loading:!!p,error:"",requestKey:p}),reload};
 }
 function Ra() { return Lp(PlannerRoute); }
@@ -15914,21 +15935,9 @@ function br() {
         i(
           Yi,
           {
-            title: "Jobwork list",
-            text: "The jobwork lines as imported - edit and import again.",
+            title: "Jobwork Excel",
+            text: "Add orders, edit the current list or mark orders Closed. Upload the same Excel file.",
             href: "/api/export/jobwork.xlsx",
-          },
-          void 0,
-          !1,
-          void 0,
-          this,
-        ),
-        i(
-          Yi,
-          {
-            title: "Jobwork template (blank)",
-            text: "Empty JOBWORK sheet with the headings and notes.",
-            href: "/api/export/jobwork.xlsx?blank=1",
           },
           void 0,
           !1,
@@ -23589,30 +23598,8 @@ function Or({ user: p, route }) {
                             {
                               class: "row wrap gap8",
                               children: [
-                                i(
-                                  x,
-                                  {
-                                    href: "/api/export/jobwork.xlsx?blank=1",
-                                    kind: "primary",
-                                    children: "Blank template",
-                                  },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                                o.file &&
-                                  i(
-                                    x,
-                                    {
-                                      href: "/api/export/jobwork.xlsx",
-                                      children: "Current list (to edit)",
-                                    },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
+                                i(x,{href:"/api/export/jobwork.xlsx",kind:"primary",children:"Download Jobwork Excel"}),
+                                h && i("a",{class:"btn outline",href:"/imports/jobwork",children:"Upload Excel / Fileback"}),
                               ],
                             },
                             void 0,
@@ -23620,7 +23607,6 @@ function Or({ user: p, route }) {
                             void 0,
                             this,
                           ),
-                          h && i("a",{class:"btn outline",href:"/imports/jobwork",children:"Upload Jobwork report"}),
                         ],
                       },
                       void 0,
@@ -23667,7 +23653,7 @@ function Or({ user: p, route }) {
                             "div",
                             {
                               children:
-                                "1. Enter one line per customer lot and fabric. Give the colour and quantity in its order unit. Enter Qty and UOM. GSM and width are optional.",
+                                "1. Download the list and add new rows with blank Jobwork IDs. The app assigns IDs and calculates KG when a verified conversion is available.",
                             },
                             void 0,
                             !1,
@@ -23681,7 +23667,7 @@ function Or({ user: p, route }) {
                                 "2. ",
                                 i(
                                   "b",
-                                  { children: "Greige received on" },
+                                  { children: "Greige Received Date" },
                                   void 0,
                                   !1,
                                   void 0,
@@ -23699,7 +23685,7 @@ function Or({ user: p, route }) {
                             "div",
                             {
                               children:
-                                "3. Use the current export for corrections. Keep each Jobwork ID so its lots and material history stay linked.",
+                                "3. Keep the ID when editing an existing order. Blank cells keep saved values. Upload the same file to preview and save changes.",
                             },
                             void 0,
                             !1,
@@ -23719,7 +23705,7 @@ function Or({ user: p, route }) {
                                   void 0,
                                   this,
                                 ),
-                                " stops a line. Dyed qty closed in the tracker is taken off by itself.",
+                                " removes an order from future plans. Issued lots and production history stay on record.",
                               ],
                             },
                             void 0,
@@ -23942,6 +23928,7 @@ function Or({ user: p, route }) {
                                     void 0,
                                     this,
                                   ),
+                                  g.uom!=="KGS" && i("div",{class:"small muted",children:g.kg>0?P(g.kg,4)+" KG":"KG unverified"}),
                                   g.plan?.pendQty > 0
                                     ? i("div",{class:"small muted",children:P(g.plan.pendQty,4)+" "+g.uom+" to dye"})
                                     : null,
@@ -27293,7 +27280,7 @@ export function PlannerRuntime({route,onNavigate,onNavigateHost,root}) {
     plannerRoot=root;navigatePlanner=onNavigate;navigateHost=onNavigateHost;
     return ()=>{ji();if(ti){ti.remove();ti=null;}for(const event of ['scroll','resize','blur','hashchange','pointercancel'])window.removeEventListener(event,ji,true),window.removeEventListener(event,ji,false);plannerRoot=null;navigatePlanner=()=>{};navigateHost=()=>{};};
   },[root,onNavigate,onNavigateHost]);
-  s(()=>{refresh();Qa(refresh);return()=>Qa(()=>{});},[refresh]);
+  s(()=>{refresh();Qa(refresh);return()=>{sharedReads.clear();Qa(()=>{});};},[refresh]);
   if(error)return i('div',{class:'planner-request card pad',children:[i('h2',{children:'Planner unavailable'}),i('p',{children:error}),i(U,{onClick:refresh,children:'Retry'})]});
   if(!session)return i(T,{text:'Loading dyeing planner…'});
   if(!session.user)return i('div',{class:'planner-request card pad',children:[i('h2',{children:session.nath?.blocked?'Planner access restricted':'Session expired'}),i('p',{children:session.nath?.blocked||'Sign in again with your NathColor account.'}),!session.nath?.blocked&&i('a',{href:'/login?next='+encodeURIComponent(PLANNER_BASE),class:'btn primary',children:'Sign in'})]});

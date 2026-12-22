@@ -18,7 +18,7 @@ import { importFileInSession } from '@/services/import-session.service';
 import { greigeStockService } from '@/services/greige-stock.service';
 import { importsService } from '@/services/imports.service';
 import { errorMessage } from '@/services/http/client';
-import { parseClipboardTable, readHtmlTables } from '@/utils/spreadsheet';
+import { parseClipboardTable, readHtmlTables, yieldToBrowser } from '@/utils/spreadsheet';
 import { dataTableRows } from '@/utils/import-mappers';
 import { formatDate, humanizeKey } from '@/utils/format';
 import { parseExcelReport } from '@/utils/parse-excel-report';
@@ -89,15 +89,25 @@ function ImportPage({ def, kind }) {
     const [duplicateRows, setDuplicateRows] = useState(0);
     const closingRows = useRef([]);
 
-    const finishParse = (sourceRows, warnings = []) => {
+    const finishParse = async (sourceRows, warnings = [], prepared, signal) => {
         setImportWarnings(warnings);
-        const normalized = normalizeRecords(def, sourceRows);
+        const normalized = prepared ?? normalizeRecords(def, sourceRows);
         if (!Array.isArray(normalized?.rows) || !Array.isArray(normalized?.errors)) {
             throw new Error('ERP validation returned invalid rows/errors. Check the selected report format.');
         }
         const { rows: rawClean, errors, duplicateRows: repeated = 0 } = normalized;
         if (def.endpoint === '/insertClosedJobCards') closingRows.current = sourceRows;
-        const clean = ['/insertDispatch','/upload-recipe'].includes(def.endpoint) ? withErpOccurrences(rawClean) : rawClean;
+        let clean = rawClean;
+        if (!prepared && ['/insertDispatch','/upload-recipe'].includes(def.endpoint)) {
+            // HTML and clipboard imports use the main thread. Count duplicates
+            // across the whole file while yielding between batches.
+            const seen = new Map();
+            clean = [];
+            for (let start = 0; start < rawClean.length; start += 800) {
+                if (start) await yieldToBrowser(signal);
+                clean.push(...withErpOccurrences(rawClean.slice(start, start + 800), seen));
+            }
+        }
         setDuplicateRows(repeated);
         setPreviewPage(1);
         setPreviewSearch('');
@@ -147,7 +157,7 @@ function ImportPage({ def, kind }) {
             }
             setPrintedDate(parsed.reportAsOf || '');
             setPrintedTime(parsed.reportTime || '');
-            finishParse(parsed.rows, parsed.warnings);
+            await finishParse(parsed.rows, parsed.warnings, parsed.normalized, controller.signal);
         } catch (e) {
             setRows([]);
             setIssues([]);
@@ -158,8 +168,10 @@ function ImportPage({ def, kind }) {
             setParsing(false);
         }
     };
-    const pasteData = () => {
+    const pasteData = async () => {
         if (parsingFile.current || savingReport.current) return;
+        parsingFile.current = true;
+        setParsing(true);
         setStockMode('complete'); setOpeningMode('complete'); setStockDetail(null);
         setFile(null);
         setReportUnit(''); setPrintedOpeningUnit('');
@@ -170,10 +182,11 @@ function ImportPage({ def, kind }) {
         setUploadError(null);
         try {
             const table = parseClipboardTable(paste);
-            if (def.backend === 'greige-u2') { const parsed = readU2StockTable([table], ['Pasted stock']); finishParse(parsed.rows, parsed.warnings); return; }
+            if (def.backend === 'greige-u2') { const parsed = readU2StockTable([table], ['Pasted stock']); await finishParse(parsed.rows, parsed.warnings); return; }
             const required = def.backend === 'dyeing' ? ['Dyeing Schedule Date', 'Dyeing Schedule No.', 'Order ID'] : [];
-            finishParse(dataTableRows(table, required, def.extra?.unit === 'U-2' ? 2 : 3));
+            await finishParse(dataTableRows(table, required, def.extra?.unit === 'U-2' ? 2 : 3));
         } catch (e) { setRows([]); setIssues([]); toast.error(errorMessage(e)); }
+        finally { parsingFile.current = false; setParsing(false); }
     };
     const sessionModule = SESSION_MODULE[def.backend] ?? SESSION_MODULE[def.endpoint];
     const allowSkippedRows = sessionModule && !def.knittingFormat;
