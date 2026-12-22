@@ -66,15 +66,28 @@ async function readFlatExport(text, signal) {
     return null;
 }
 
+// Legacy ERP exports contain single-byte spaces, plus/minus signs and punctuation.
+// Never silently substitute U+FFFD into an item, colour or line identity.
+export function decodeErpHtml(bytes) {
+    const bom = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' :
+        bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : null;
+    if (bom) return new TextDecoder(bom, {fatal:true}).decode(bytes);
+    try { return new TextDecoder('utf-8', {fatal:true}).decode(bytes); }
+    catch {
+        const head = new TextDecoder().decode(bytes.subarray(0,4096));
+        if (/charset\s*=\s*["']?utf-?8/i.test(head) ||
+            (bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191))
+            throw new Error('Invalid UTF-8 in the ERP report. Re-export the original file.');
+        return new TextDecoder('windows-1252').decode(bytes);
+    }
+}
+
 /** Extract tables from an ERP HTML export; returns each <tr> as an array of <td> texts. */
 export async function readHtmlTables(file, signal) {
     // ERP/WPS may save HTML spreadsheets in UTF-8, UTF-16LE or UTF-16BE.
     // File.text() always assumes UTF-8 and corrupts the two UTF-16 variants.
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const utf16le = bytes[0] === 0xff && bytes[1] === 0xfe;
-    const utf16be = bytes[0] === 0xfe && bytes[1] === 0xff;
-    const encoding = utf16le ? 'utf-16le' : utf16be ? 'utf-16be' : 'utf-8';
-    const text = new TextDecoder(encoding).decode(bytes);
+    const text = decodeErpHtml(bytes);
     signal?.throwIfAborted();
     if (text.length > 4_000_000) {
         const tables = await readFlatExport(text, signal);

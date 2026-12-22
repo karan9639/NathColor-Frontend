@@ -3,27 +3,39 @@ import { todayISO, nowLocalDateTime } from '../utils/plant-date.js';
 import { pendencyUploadBody } from '../utils/pendency-upload-body.js';
 import { useWorkspaceQuery } from '../hooks/use-workspace-query.js';
 import { machineStatusMetrics } from '../utils/machine-status.js';
-import { LiveBoard } from './live-board.jsx';
-import LotMakingCard from './lot-making-card.jsx';
-import ClosingBatch from "./closing-editor.jsx";
-import FinishingReport from "./finishing-report.jsx";
-import { HistoryPreview, MergedHistory, Reconciliation } from "./excel-history.jsx";
-import { RuleBuilder, RuleMatches, RuleSuggestions } from "./rule-builder.jsx";
-import PlannerWorkbook from "./planner-workbook.jsx";
 import { plannerRequest, plainMessage, readPlannerResponse } from "../services/http/http-errors.js";
-import IssuePlan from "./issue-plan.jsx";
-import { PlanCalendar } from './plan-calendar.jsx';
-import { PrePlanPage } from './preplan-page.jsx';
-import { QualityPage } from './quality-page.jsx';
 import { JobworkMaterial } from './jobwork-material.jsx';
-import { BackerRequirementEvidence, BrandClubPolicies, MachineProfiles, PlanningPolicyControls, SchedulingPolicyControls, EvidencePolicyControls, U2WeightEvidence } from "./policy-controls.js";
-import { MesPage } from './mes-page.js';
 // Generated from the maintained planner views by react_port.py; do not edit directly.
 // React 18 owns rendering, hooks and component lifecycle. No Preact renderer or iframe.
-import { createElement, cloneElement, isValidElement, Fragment, createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from 'react';
+import { lazy, Suspense, createElement, cloneElement, isValidElement, Fragment, createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from 'react';
 import { plannerDestination, plannerHref, PLANNER_BASE } from './navigation.js';
 import { compactStockMessage, issueStatus, uniqueMessages } from '../utils/planner-ui-status.js';
 import { liveStatus, watchLive, watchChanges } from '../services/live-connection.js';
+// Load specialized forms only when their screen needs them.
+const LiveBoard = lazy(() => import("./live-board.jsx").then(module => ({default:module.LiveBoard})));
+const LotMakingCard = lazy(() => import("./lot-making-card.jsx"));
+const ClosingBatch = lazy(() => import("./closing-editor.jsx"));
+const FinishingReport = lazy(() => import("./finishing-report.jsx"));
+const HistoryPreview = lazy(() => import("./excel-history.jsx").then(module => ({default:module.HistoryPreview})));
+const MergedHistory = lazy(() => import("./excel-history.jsx").then(module => ({default:module.MergedHistory})));
+const Reconciliation = lazy(() => import("./excel-history.jsx").then(module => ({default:module.Reconciliation})));
+const RuleBuilder = lazy(() => import("./rule-builder.jsx").then(module => ({default:module.RuleBuilder})));
+const RuleMatches = lazy(() => import("./rule-builder.jsx").then(module => ({default:module.RuleMatches})));
+const RuleSuggestions = lazy(() => import("./rule-builder.jsx").then(module => ({default:module.RuleSuggestions})));
+const PlannerWorkbook = lazy(() => import("./planner-workbook.jsx"));
+const IssuePlan = lazy(() => import("./issue-plan.jsx"));
+const PlanCalendar = lazy(() => import("./plan-calendar.jsx").then(module => ({default:module.PlanCalendar})));
+const PrePlanPage = lazy(() => import("./preplan-page.jsx").then(module => ({default:module.PrePlanPage})));
+const QualityPage = lazy(() => import("./quality-page.jsx").then(module => ({default:module.QualityPage})));
+const BackerRequirementEvidence = lazy(() => import("./policy-controls.js").then(module => ({default:module.BackerRequirementEvidence})));
+const BrandClubPolicies = lazy(() => import("./policy-controls.js").then(module => ({default:module.BrandClubPolicies})));
+const MachineProfiles = lazy(() => import("./policy-controls.js").then(module => ({default:module.MachineProfiles})));
+const PlanningPolicyControls = lazy(() => import("./policy-controls.js").then(module => ({default:module.PlanningPolicyControls})));
+const SchedulingPolicyControls = lazy(() => import("./policy-controls.js").then(module => ({default:module.SchedulingPolicyControls})));
+const EvidencePolicyControls = lazy(() => import("./policy-controls.js").then(module => ({default:module.EvidencePolicyControls})));
+const U2WeightEvidence = lazy(() => import("./policy-controls.js").then(module => ({default:module.U2WeightEvidence})));
+const MesPage = lazy(() => import("./mes-page.js").then(module => ({default:module.MesPage})));
+
 const Z=useState, s=useEffect, Ki=useRef, si=useMemo, Ua=useCallback, Rp=createContext, Lp=useContext, X=Fragment;
 const PlannerRoute=createContext({page:'',args:[],q:new URLSearchParams()});
 let nathSession=null, plannerRoot=null, navigatePlanner=()=>{}, navigateHost=()=>{};
@@ -9809,7 +9821,7 @@ function Ea({ user: p, route }) {
     canEdit&&i(DepartmentFileBack,{kind:"finishing",reload}),
     r.ready?.some(x=>x.historical)&&i(V,{kind:"warn",children:r.ready.filter(x=>x.historical).length+" workbook lots have no confirmed finishing entry. Check factory receipts before treating them as outstanding."}),
     r.review?.length?i("div",{class:"card pad mb12",children:[i("strong",{children:`${r.review.length} lots need closing review`}),i("details",{children:[i("summary",{children:"View lots"}),i("p",{children:"Check the reason for each lot in Dye-house Closing before recording finishing."}),...r.review.map(x=>i("div",{children:`${x.ref} — ${x.reason}`},`${x.day}:${x.ref}`))]})]}):null,
-    i(FinishingReport,{data:r,canEdit,find,onFind:setFind,tab,onTab:setTab,onByOrder:setOpen,onTakeBack:takeBack,formatDate:I,request:L,notify:toast,reload:async()=>{await reload();C();}}),
+    i(FinishingReport,{data:r,today:ii(),Modal:Xi,Shade:ri,Button:U,Tabs:pi,Table:j,Excel:x,canEdit,find,onFind:setFind,tab,onTab:setTab,onByOrder:setOpen,onTakeBack:takeBack,formatDate:I,request:L,notify:toast,reload:async()=>{await reload();C();}}),
     open&&i(FinishLotDialog,{x:open,tol:r.shortTol,onClose:()=>setOpen(null),onSaved:()=>{setOpen(null);reload();}})
   ]});
 }
@@ -11505,7 +11517,7 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
           (l === "lab" && O.labdip === "NEEDED")) &&
         (!brand || brandsOf(O).includes(brand)) &&
         (!A ||
-          [O.ref, O.ids, O.colour, O.cust, O.fabric, O.openLots,...(O.jobCards||[]),
+          [O.ref, O.ids, O.colour, O.cust, O.fabric, O.openLots,O.entry?.lots,...(O.jobCards||[]),
             ...(O.orderDetails||[]).flatMap(order=>[order.oid,order.brand,order.gsm,order.uom,order.refPo])]
             .join(" ")
             .toUpperCase()
@@ -15662,7 +15674,7 @@ function Go({ t: p, onClose: a }) {
               {
                 kind: "info",
                 children:
-                  "Rows you edit here are kept when the dye house sends closings again.",
+                  "Confirmed dyeing actuals replace unfinished tracker estimates. Correct recorded production in Dyeing Closing.",
               },
               void 0,
               !1,
@@ -26267,6 +26279,7 @@ function DepartmentFileBack({kind,day=0,reload}) {
       throw new Error(result.error||"Could not save the workbook.");
     }
     setMessage(`${result.entries} rows updated.`);
+    if(result.planError)setError("Planning needs review. "+result.planError);
   });
   const prepare=files=>work(files,async file=>{
     const response=await fetch(url+"/prepare",{method:"POST",credentials:"same-origin",body:file,headers:{"x-jki":"1","content-type":"application/octet-stream"}});
@@ -26279,12 +26292,12 @@ function DepartmentFileBack({kind,day=0,reload}) {
     setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
     setMessage("Review workbook downloaded. Check the copied actuals before uploading it.");
   });
-  return i("details",{class:"card pad mb12",children:[i("summary",{children:"Excel work offline / file back"}),i("div",{class:"col gap8 mt8",children:[i("p",{class:"small muted",children:"Download Excel, fill actual values and upload it here. Changed actuals are detected automatically. Original factory files are accepted when actual rows match safely. Unchanged rows and blank optional inputs leave existing data unchanged. Conflicts are rejected."}),(kind==="closing"||kind==="finishing")&&i(x,{href:url+"/format.xlsx",children:kind==="closing"?"Download DYEING HOUSE CLOSING FORMAT":"Download FINISHING REPORT"}),i(x,{href:url+".xlsx",children:"Download editable Excel"}),(kind==="closing"||kind==="finishing")&&i(x,{href:url+"/lines.xlsx",children:kind==="closing"?"Download Dyehouse Closing Excel (order lines: Done / Part done / Not done / Hold / Closed)":"Download order-line Excel (FINISHING: order-wise metres)"}),i(Ii,{label:"Upload completed Excel",accept:".xlsx",multiple:false,busy:busy?"Updating…":"",onFiles:upload}),i(Ii,{label:"Prepare existing factory Excel (review only)",accept:".xlsx",multiple:false,busy:busy?"Preparing…":"",onFiles:prepare}),error&&i(V,{kind:"warn",children:error}),message&&i("div",{role:"status",class:"small",children:message}),
+  return i("details",{class:"card pad mb12",children:[i("summary",{children:"Excel work offline / file back"}),i("div",{class:"col gap8 mt8",children:[i("p",{class:"small muted",children:"Download Excel, fill actual values and upload it here. Changed actuals are detected automatically. Original factory files are accepted when actual rows match safely. Unchanged rows and blank optional inputs leave existing data unchanged. Conflicts are rejected."}),(kind==="closing"||kind==="finishing")&&i(x,{href:url+"/format.xlsx",children:kind==="closing"?"Download DYEING HOUSE CLOSING FORMAT":"Download FINISHING REPORT"}),!["closing","finishing"].includes(kind)&&i(x,{href:url+".xlsx",children:"Download editable Excel"}),(kind==="closing"||kind==="finishing")&&i(x,{href:url+"/lines.xlsx",children:kind==="closing"?"Download Dyehouse Closing Excel (order lines: Done / Part done / Not done / Hold / Closed)":"Download order-line Excel (FINISHING: order-wise metres)"}),i(Ii,{label:"Upload completed Excel",accept:".xlsx",multiple:false,busy:busy?"Updating…":"",onFiles:upload}),i(Ii,{label:"Prepare existing factory Excel (review only)",accept:".xlsx",multiple:false,busy:busy?"Preparing…":"",onFiles:prepare}),error&&i(V,{kind:"warn",children:error}),message&&i("div",{role:"status",class:"small",children:message}),
     problems.length>0&&i("div",{class:"tablewrap fileback-errors",role:"region","aria-label":"Rows not saved",tabIndex:0,children:i("table",{class:"t small",children:[
       i("caption",{class:"small",children:`${problems.length} row${problems.length===1?"":"s"} not saved. Correct them and upload the same file again - rows already saved are not saved twice.`}),
       i("thead",{children:i("tr",{children:["Sheet","Row","Column","Value","Reason","Correction"].map(h=>i("th",{scope:"col",children:h},h))})}),
       i("tbody",{children:problems.slice(0,200).map((e,n)=>i("tr",{children:[e.sheet,e.row,e.column||"-",e.value===""||e.value==null?"(blank)":e.value,e.reason,e.correction].map((v,k)=>i("td",{children:String(v??"")},k))},n))})]})}),
-    (kind==="closing"||kind==="finishing")&&i("p",{class:"small muted",children:kind==="closing"?"Upload either Excel here. When every lot of the day has a status the day goes to planning automatically; otherwise Send to Planning sends the lots closed so far.":"Upload either Excel here. Lots shared by several orders are finished order by order (order-line Excel or Finished)."})]})]});
+    (kind==="closing"||kind==="finishing")&&i("p",{class:"small muted",children:kind==="closing"?"Enter STATUS on Closing. Use Lot actuals for measured KG, dyeing date and optional release date. Use the order-line file for partial dyeing.":"Enter cumulative receipts. For a shared shortage or partial shade rejection, enter each order’s metres on Order receipts. Use the order-line file for non-metre actuals."})]})]});
 }
 
 function FinishLotDialog(props) {
@@ -27190,7 +27203,7 @@ function TvWorkspace({root}) {
 }
 // One integrated React workspace, with the existing API role restrictions and routes.
 function PlannerShell({user,app,route,root}) {
-  const toast=u(), [counts,setCounts]=Z({});
+  const toast=u();
   const roles = user.plannerRoles || [user.role];
   const editRole = {greige:'greige',labdip:'lab',closings:'dyehouse',finishing:'finishing',quality:'quality',preplan:'merch'}[route.page];
   const role = editRole && roles.includes(editRole) ? editRole : user.role;
@@ -27212,10 +27225,8 @@ function PlannerShell({user,app,route,root}) {
   const page=route.page || yr[user.role];
   const title=id=>!user.globalView&&user.role==='merch'&&Gp[id]?Gp[id]:Op[id].t;
   s(()=>Ha(change=>{
-    if(change.what==='closing'&&user.role==='planner')setCounts(old=>({...old,closingPing:Date.now()}));
     if(change.what==='holdreq'&&user.role==='planner')toast('A merchandiser sent a hold request - see Holds.');
   }),[user.id,user.role]);
-  s(()=>{if(user.role==='planner' && page==='holds')L('/api/home').then(value=>{if(value.ok!==false)setCounts(old=>({...old,holds:value.holdRequests||0}));});},[page,user.role]);
   useLayoutEffect(()=>{ji();},[page,route.args.join('/'),route.q.toString()]);
   if(!page||!Object.hasOwn(Op,page))return i(S,{title:'Page not found'});
   if(!allowed.has(page))return i(S,{title:'Planner access restricted',children:'Contact your administrator.'});
@@ -27226,7 +27237,7 @@ function PlannerShell({user,app,route,root}) {
       i('div',{class:'planner-title',children:i('h1',{children:title(page)})}),
       null
     ]}),
-    i(route.embedded?'section':'main',{class:'content planner-content',children:i(Op[page].c,{user:viewUser,route:{...route,page},app,counts},page)})
+    i(route.embedded?'section':'main',{class:'content planner-content',children:i(Op[page].c,{user:viewUser,route:{...route,page},app},page)})
   ]})});
 }
 export function PlannerRuntime({route,onNavigate,onNavigateHost,root}) {
@@ -27245,5 +27256,5 @@ export function PlannerRuntime({route,onNavigate,onNavigateHost,root}) {
   if(error)return i('div',{class:'planner-request card pad',children:[i('h2',{children:'Planner unavailable'}),i('p',{children:error}),i(U,{onClick:refresh,children:'Retry'})]});
   if(!session)return i(T,{text:'Loading dyeing planner…'});
   if(!session.user)return i('div',{class:'planner-request card pad',children:[i('h2',{children:session.nath?.blocked?'Planner access restricted':'Session expired'}),i('p',{children:session.nath?.blocked||'Sign in again with your NathColor account.'}),!session.nath?.blocked&&i('a',{href:'/login?next='+encodeURIComponent(PLANNER_BASE),class:'btn primary',children:'Sign in'})]});
-  return i(PlannerRoute.Provider,{value:route,children:i(Ca,{children:i(PlannerShell,{user:session.user,app:session.app,route,root})})});
+  return i(PlannerRoute.Provider,{value:route,children:i(Ca,{children:i(Suspense,{fallback:i(T,{text:"Loading…"}),children:i(PlannerShell,{user:session.user,app:session.app,route,root})})})});
 }

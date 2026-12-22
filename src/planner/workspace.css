@@ -45,7 +45,7 @@
 }
 
 .closing-batches { grid-template-columns: repeat(auto-fill,minmax(min(100%, 310px),1fr)); align-items: start; }
-.closing-batch { display: grid; gap: .75rem; min-width: 0; overflow-wrap: anywhere; }
+.closing-batch { display: grid; gap: .5rem; min-width: 0; overflow-wrap: anywhere; }
 .closing-batch-head { align-items: start; }
 .closing-batch-facts { display: grid; gap: .2rem; }
 .closing-batch-order { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .25rem .75rem; margin: .3rem 0; font-size: .8rem; }
@@ -55,6 +55,20 @@
 .closing-batch-statuses { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .4rem; }
 .closing-batch-statuses .btn { padding-inline: .3rem; }
 .closing-batch-ref { border: 0; padding: .1rem 0; background: transparent; color: var(--accent-text); text-decoration: underline; cursor: pointer; font-size: .8rem; overflow-wrap: anywhere; }
+
+.finishing { container-type: inline-size; }
+.finishing table.t :is(th,td) { padding: .4rem .5rem; }
+.finishing table.t td.wrap { min-width: 7rem; }
+.finishing table.t td.finish-action { width: 1%; vertical-align: middle; }
+.finishing :is(.finish-action, .lotcard) > .btn.primary { white-space: nowrap; min-width: max-content; }
+.finishing table.t td, .finish-receipt { overflow-wrap: anywhere; }
+.finish-receipt .field { min-width: 0; }
+.finish-receipt .row .field { flex: 1 1 9rem; }
+@container (max-width: 830px) {
+  .finishing .hide-phone { display: none; }
+  .finishing .only-phone { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 310px),1fr)); }
+  .finishing .seg button { white-space: normal; height: auto; min-height: 36px; padding-inline: .5rem; }
+}
 
 .planner-view-only-export a[href*="/api/export/"],
 .planner-view-only-export a[href*=".xlsx"] {

@@ -4,8 +4,8 @@ import { useLocation, useNavigate } from 'react-router';
 import { PlannerRuntime } from '@/planner/views';
 import { plannerDestination, plannerRoute } from '@/planner/navigation';
 import { captureReturnState, useWorkspaceScroll } from '@/components/ui/workspace-navigation';
-import plannerStyles from '@/planner/views.css?raw';
-import workspaceStyles from '@/planner/workspace.css?raw';
+import plannerStyles from '@/planner/views.css?inline';
+import workspaceStyles from '@/planner/workspace.css?inline';
 import { Component } from 'react';
 
 class PlannerBoundary extends Component {

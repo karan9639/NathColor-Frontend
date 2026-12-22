@@ -32,7 +32,7 @@ export function ReportImportToolbar({title,message,onImport,onPreview,ready,busy
     {children}
     {progress && progress.total>0 && <div className="mt-2">
       <p className="pb-1 text-xs text-muted-foreground" role="status">{progress.label}</p>
-      <progress className="block h-2 w-full accent-primary" aria-label="ERP import progress" value={Math.min(progress.done,progress.total)} max={progress.total}/>
+      <progress className="block h-2 w-full accent-primary" aria-label="ERP import progress" value={progress.indeterminate ? undefined : Math.min(progress.done,progress.total)} max={progress.total}/>
     </div>}
   </Panel>;
 }

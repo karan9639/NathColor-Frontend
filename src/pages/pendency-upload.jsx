@@ -49,11 +49,16 @@ export default function PlannerReportUpload({kind='pendency'}) {
   const [fileError,setFileError] = useState('');
   const saving = useRef(false);
   const currentPreview=useRef();
+  const prepared=useRef();
   useEffect(() => () => currentPreview.current?.abort(), []);
   async function send(url,selected,extra={}) {
-    const {body, headers} = kind==='pendency' ? await pendencyUploadBody(selected) : {body:selected,headers:{}};
+    // Preview and activation validate the same bytes. Compress a selected file only once.
+    if (prepared.current?.file !== selected) {
+      prepared.current={file:selected, request:kind==='pendency' ? pendencyUploadBody(selected) : {body:selected,headers:{}}};
+    }
+    const {body, headers} = await prepared.current.request;
     extra.signal?.throwIfAborted();
-    const {data} = await plannerHttp.post(url,body,{timeout:120_000,signal:extra.signal,onUploadProgress:extra.progress,
+    const {data} = await plannerHttp.post(url,body,{timeout:600_000,signal:extra.signal,onUploadProgress:extra.progress,
       headers:{'x-jki':'1','content-type':'application/octet-stream','x-file-name':encodeURIComponent(selected.name),
         'x-erp-pendency-scope':!extra.signal && full?'full':'auto',...headers}});
     if (!data.ok) throw new Error(data.error || 'Report could not be imported.');
@@ -72,6 +77,7 @@ export default function PlannerReportUpload({kind='pendency'}) {
   function select(nextFile) {
     if (saving.current) return;
     currentPreview.current?.abort();
+    prepared.current=undefined;
     preview.reset();
     upload.reset();
     validation.reset();
@@ -97,7 +103,8 @@ export default function PlannerReportUpload({kind='pendency'}) {
   const validated=preview.data;
   const conflicts=validated?.conflicts || [];
   const result=upload.data;
-  const progressInfo=upload.isPending ? {done:progress ?? 0,total:100,
+  const progressInfo=preview.isPending ? {indeterminate:true,total:1,label:'Checking report…'} :
+    upload.isPending ? {done:progress ?? 0,total:100,indeterminate:progress==null || progress===100,
     label:progress===100?'Saving report…':progress==null?'Uploading report…':'Uploading report · '+progress+'%'} : null;
   return <>
     <ReportImportHeader kind={kind} actions={kind==='colours' && can(SOURCE_REPORTS[kind]) &&

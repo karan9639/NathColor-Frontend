@@ -9,7 +9,6 @@ export const IMPORTS = {
     allowPaste: true,
     backend: "dyeing",
     accept: ".html,.htm,.xls,.xlsx",
-    chunkSize: 100,
   },
   "job-cards-opening": {
     title: "Import Job Cards Opening",
@@ -18,7 +17,6 @@ export const IMPORTS = {
     endpoint: "/insertJobCards",
     fullOpeningSnapshot: true,
     accept: ".html,.htm,.xls,.xlsx",
-    chunkSize: 500,
   },
   "job-cards-closing": {
     title: "Import Job Cards Closing",
@@ -26,7 +24,6 @@ export const IMPORTS = {
     source: "html",
     endpoint: "/insertClosedJobCards",
     accept: ".html,.htm,.xls,.xlsx",
-    chunkSize: 300,
   },
   "greige-stock-u2": {
     title: "Import Greige Stock U-2",
@@ -53,7 +50,6 @@ export const IMPORTS = {
     source: "html",
     backend: "yarn",
     accept: ".html,.htm,.xls,.xlsx",
-    chunkSize: 2000,
   },
   dispatch: {
     title: "Import Dispatch / Billing",
@@ -61,7 +57,6 @@ export const IMPORTS = {
     source: "html",
     endpoint: "/insertDispatch",
     accept: ".html,.htm,.xls,.xlsx",
-    chunkSize: 300,
   },
   "orders-book": {
     title: "Import Orders Book",
@@ -69,7 +64,6 @@ export const IMPORTS = {
     source: "orderbook",
     backend: "orderbook",
     accept: ".html,.htm,.xls,.xlsx",
-    chunkSize: 500,
   },
   recipes: {
     title: "Import Recipes",
@@ -79,7 +73,6 @@ export const IMPORTS = {
     endpoint: "/upload-recipe",
     accept: ".html,.htm,.xls,.xlsx",
     sheet: "MIX",
-    chunkSize: 250,
   },
   "knitting-po-planning": {
     title: "Import Knitting PO Planner",
@@ -91,6 +84,5 @@ export const IMPORTS = {
     sheet: "PO",
     requiredSheet: true,
     knittingFormat: "planning",
-    chunkSize: 200,
   },
 };

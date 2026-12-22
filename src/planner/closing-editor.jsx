@@ -113,7 +113,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
   const shares = original.allocations || [];
   const byLine = mode==='lines';
   const clear = mode==='clear';
-  const [word,setWord] = useState(byLine || clear ? '' : mode);
+  const [word,setWord] = useState(byLine || clear || mode==='NOT DONE' ? '' : mode);
   const status = statusOf(word);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
@@ -289,6 +289,7 @@ export default function ClosingBatch({ lot, day, canEdit, formatDate, ...editor 
   const [mode,setMode] = useState(null);
   const entry=lot.entry;
   const editable=canEdit && !lot.correctionLocked;
+  const manualLot=entry?.lots||lot.openLots;
   const preparation=lot.greige==='SHORT'?'Resolve the greige shortage in Lot Making.':
     (Number(lot.greigeKg)>0 || lot.requiresLotMaking) && lot.greige!=='MADE'?'Complete Lot Making first.':
     lot.lab==='NOTOK' || lot.labdip==='NEEDED' && lot.lab!=='OK'?'Record Lab Dip approval first.':'';
@@ -304,11 +305,12 @@ export default function ClosingBatch({ lot, day, canEdit, formatDate, ...editor 
     <div className="closing-batch-facts">
       <strong>{lot.colour}</strong>
       <span>{lot.fabric}</span>
-      <span className="small muted">{lot.cust}{lot.openLots?' · '+lot.openLots:''}</span>
+      <span className="small muted">{lot.cust}{manualLot?' · '+manualLot:''}</span>
       <dl className="closing-batch-order">{FACTS.map(([label,key])=><div key={key}><dt>{label}</dt><dd className={lot.facts?.[key]?'':'muted'}>{factText(lot.facts?.[key])}</dd></div>)}</dl>
       <div className="row wrap small"><span>{value(lot.kg)} KG planned</span>{lot.loadedMachine&&lot.loadedMachine!==lot.mc&&<span>Loaded in {lot.loadedMachine}</span>}{entry?.kg_done!=null&&<span>{value(entry.kg_done)} KG dyed</span>}
         {lot.kgBal>0&&entry?.status!=='Done'&&<span>{value(lot.kgBal)} KG remaining</span>}</div>
       {entry?.reason&&wordOf(entry)==='OTHER REASON'&&<p className="small">{entry.reason}</p>}
+      {HELD.has(wordOf(entry))&&<a className="small" href={plannerHref('/holds')}>Plan Hold list</a>}
       {entry?.release_on>0&&<p className="small">Release date {formatDate(entry.release_on)}</p>}
       {entry?.remarks&&<p className="small muted">{entry.remarks}</p>}
       {lot.correctionLocked&&<p className="small muted">{lot.carryForward?.to_day?
@@ -316,9 +318,10 @@ export default function ClosingBatch({ lot, day, canEdit, formatDate, ...editor 
       {editable&&preparation&&<p className="small muted">{preparation}</p>}
     </div>
     <footer className="col gap8">
-      {editable&&<select className="input" aria-label={'Status of '+lot.ref} value={wordOf(entry)} onChange={event=>event.target.value&&setMode(event.target.value)}>
-        <option value="">STATUS</option><StatusOptions blocked={!!preparation}/>
-      </select>}
+      {editable&&<div className="closing-batch-statuses" aria-label="Batch actions">
+        {batchStatuses.map(([key,label])=><button type="button" className="btn outline sm" key={key} disabled={!!preparation&&hasOutput(key)}
+          onClick={()=>setMode(key.toUpperCase())}>{label}</button>)}
+      </div>}
       <div className="row wrap gap4">
         {editable&&entry?.status&&<button type="button" className="btn ghost sm" onClick={()=>setMode(wordOf(entry))}>Edit</button>}
         {lines.length>0&&<button type="button" className="btn ghost sm" onClick={()=>setMode('lines')}>Order Lines ({lines.length})</button>}

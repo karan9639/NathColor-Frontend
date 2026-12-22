@@ -30,6 +30,9 @@ function makeClient(baseURL) {
 
     client.interceptors.request.use((cfg) => {
         if (cfg.data instanceof FormData) cfg.headers.delete('Content-Type');
+        // Complete snapshots are single transactions. Never automatically replay a timed-out write.
+        if (cfg.method === 'post' && ['/u2greige/create-stock','/u3greige/create-stock','/yarn/create-yarnstock','/insertJobCards'].includes(cfg.url))
+            cfg.timeout = Math.max(cfg.timeout, 600000);
         return cfg;
     });
     client.interceptors.response.use((res) => {
@@ -58,7 +61,7 @@ function makeClient(baseURL) {
         const serverMessage = data?.message ?? data?.error ?? data?.detail;
         const message = httpFailureMessage({status, url, method:error.config?.method, serverMessage,
             code:data?.code || error.code, diagnosticId:data?.diagnosticId || data?.requestId});
-        return Promise.reject(new ApiError(message, status, data?.code, data?.errors, data?.requestId));
+        return Promise.reject(new ApiError(message, status, data?.code || error.code, data?.errors, data?.requestId));
     });
     return client;
 }

@@ -60,7 +60,8 @@ export async function readPlannerResponse(response, context = {}) {
 
 export async function plannerRequest(url, options = {}) {
     const method=options.method || 'GET';
-    const signal=options.signal || AbortSignal.timeout(60000);
+    const fileUpload=options.body instanceof Blob || !!options.headers?.['x-file-name'];
+    const signal=options.signal || AbortSignal.timeout(fileUpload ? 600000 : 60000);
     try {
         const response=await fetch(url,{credentials:'same-origin',...options,signal});
         return readPlannerResponse(response,{url,method});

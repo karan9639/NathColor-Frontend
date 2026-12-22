@@ -1,4 +1,4 @@
-import { useDeferredValue, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
@@ -138,13 +138,25 @@ export default function Unit3POPlannerPage() {
 
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(50);
-  const deferredFilters = useDeferredValue(filters);
-  const { data, isLoading, isFetching, error, refetch } = useQuery({
-    queryKey: ['knitting-po-lines', page, limit, deferredFilters],
-    queryFn: ({signal}) => productionService.knittingPOLines({page,limit,filters:deferredFilters,signal}),
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    if (!search) {
+      setFilters(previous => previous.search ? {...previous, search: ""} : previous);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setPage(1);
+      setFilters(previous => ({...previous, search}));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const { data, isLoading, isFetching: fetchingRows, error, refetch } = useQuery({
+    queryKey: ['knitting-po-lines', page, limit, filters],
+    queryFn: ({signal}) => productionService.knittingPOLines({page,limit,filters,signal}),
     retry: false,
     placeholderData: (previous) => previous,
   });
+  const isFetching = fetchingRows || search !== filters.search;
   const filteredLines = Array.isArray(data?.rows) ? data.rows : [];
   const rawStats = data?.summary ?? {};
   const stats = {
@@ -176,6 +188,7 @@ export default function Unit3POPlannerPage() {
   };
 
   const clearFilters = () => {
+    setSearch("");
     setFilters({ ...INITIAL_FILTERS });
     setPage(1);
   };
@@ -183,7 +196,7 @@ export default function Unit3POPlannerPage() {
   const hasActiveFilters = Boolean(
     filters.from ||
     filters.to ||
-    filters.search.trim() ||
+    search.trim() ||
     filters.status !== "ALL",
   );
 
@@ -254,10 +267,10 @@ export default function Unit3POPlannerPage() {
 
               <Input
                 id="po-search"
-                value={filters.search}
+                value={search}
                 placeholder="Search PO or fabric"
                 className="pl-9"
-                onChange={(event) => updateFilter("search", event.target.value)}
+                onChange={(event) => { setSearch(event.target.value); if (!event.target.value) setPage(1); }}
               />
             </div>
           </Field>

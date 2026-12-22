@@ -41,46 +41,141 @@ export async function sha256Hex(text) {
     return sha256Fallback(bytes);
 }
 
-const unwrap = res => res?.data?.data ?? {};
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const transient = error => [408,502,503,504].includes(error?.status) ||
+    (!error?.status && error?.name === 'ApiError');
+const MAX_PART_BYTES = 900 * 1024;
+async function partRequest(json, gzip) {
+    const payload = '{"rows":' + json + '}';
+    const config = { timeout: 120000 };
+    if (gzip && payload.length > 32768 && typeof CompressionStream === 'function') {
+        const blob = new Blob([payload], {type:'application/json'});
+        const body = await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+        if (body.size < blob.size) return {body:await body.arrayBuffer(), config:{...config, headers:{'Content-Encoding':'gzip'}}};
+    }
+    return {body:payload,config};
+}
 
-/**
- * Upload rows of one ERP file as a single import.
- * Returns { duplicate, session } — session.result holds created/updated/unchanged/stale/archived.
- * onProgress({ phase: 'upload'|'commit', done, total })
- */
-export async function importFileInSession({ module, rows, chunkSize = 500, fileName = '', options = {}, force = false, onProgress = () => {} }) {
-    if (!Array.isArray(rows) || !rows.length) throw new Error('No valid rows to upload.');
-    const size = Math.max(1, Math.min(2000, chunkSize));
-    const chunks = [];
-    for (let i = 0; i < rows.length; i += size) chunks.push(rows.slice(i, i + size));
-    const fileHash = await sha256Hex(JSON.stringify([module, rows]));
-    const created = unwrap(await http.post('/imports/sessions', { module, fileName, fileHash, totalRows: rows.length, chunkCount: chunks.length, options, force }));
-    if (created.duplicate) return { duplicate: true, session: created.session };
-    const id = created.session.id;
-    const already = new Set(created.receivedChunks ?? []);
-    onProgress({ phase: 'upload', done: already.size, total: chunks.length });
-    let done = already.size;
-    for (const [index, part] of chunks.entries()) {
-        if (already.has(index)) continue;
-        await http.put(`/imports/sessions/${id}/chunks/${index}`, { rows: part });
-        onProgress({ phase: 'upload', done: ++done, total: chunks.length });
-    }
-    onProgress({ phase: 'commit', done: chunks.length, total: chunks.length });
-    try {
-        const committed = unwrap(await http.post(`/imports/sessions/${id}/commit`, {}, { timeout: COMMIT_TIMEOUT_MS }));
-        // The server also says `duplicate` when this same upload was already saved (a repeated request).
-        // Its counts are the real result of this upload.
-        return { duplicate: false, session: committed.session };
-    } catch (error) {
-        // A dropped connection does not mean the save failed: ask the server.
-        if (error?.status) throw error;
-        for (let i = 0; i < 200; i++) {
-            const state = unwrap(await http.get(`/imports/sessions/${id}`)).session;
-            if (state?.status === 'committed') return { duplicate: false, session: state };
-            if (state?.status !== 'committing') throw new Error(state?.error || 'Saving did not finish. Upload the file again; already saved lines are not duplicated.');
-            await wait(3000);
+async function retryPart(send, retrying) {
+    for (let attempt = 0; ; attempt++) {
+        try { return await send(); }
+        catch (error) {
+            if (!transient(error) || attempt >= 2) throw error;
+            retrying();
+            await wait(500 * 2 ** attempt);
         }
-        throw new Error('Saving is taking unusually long. Check ERP Imports later before uploading again.');
     }
+}
+
+function dataOf(response) {
+    const data = response?.data?.data;
+    if (!data?.session?.id) throw new Error('Missing import confirmation. Check Import history before retrying.');
+    return data;
+}
+
+async function publish(path, onProgress, total) {
+    const deadline = Date.now() + COMMIT_TIMEOUT_MS;
+    let send = true, attempts = 0, lastAttempt;
+    while (Date.now() < deadline) {
+        if (send) {
+            onProgress({ phase:'commit', total, indeterminate:true, label:'Validating and saving report…' });
+            lastAttempt = Date.now();
+            attempts++;
+            try {
+                const {session} = dataOf(await http.post(path + '/commit', {}, {timeout:COMMIT_TIMEOUT_MS}));
+                if (session.status === 'committed') return session;
+            } catch (error) {
+                if (!transient(error) && !['IMPORT_COMMIT_UNCONFIRMED','IMPORT_IN_PROGRESS'].includes(error?.code)) throw error;
+            }
+        }
+        onProgress({ phase:'check', total, indeterminate:true, label:'Checking whether the report was saved…' });
+        let session;
+        try {
+            session = dataOf(await retryPart(() => http.get(path), () => {})).session;
+        } catch (error) {
+            if (!transient(error)) throw error;
+            break;
+        }
+        if (session.status === 'committed') return session;
+        if (!['staging','committing'].includes(session.status))
+            throw new Error(session.error || 'Upload stopped. Check Import history before retrying.');
+        // Only the original session can be retried. Give the server lease time to expire after a crash.
+        send = (session.status === 'staging' && attempts < 3) ||
+            (session.status === 'committing' && attempts < 3 && Date.now() - lastAttempt >= 32000);
+        if (!send && session.status === 'staging') break;
+        await wait(send ? 1000 : 3000);
+    }
+    throw new Error('Save unconfirmed. Check Import history when connected. Retry with the same file to resume.');
+}
+
+// Serialize in bounded slices, preserving the original whole-file fingerprint across chunk sizes.
+async function prepare(module, rows, chunkSize) {
+    const parts = [];
+    const add = slice => {
+        const json = JSON.stringify(slice);
+        if (new Blob([json]).size + 9 <= MAX_PART_BYTES) {
+            parts.push({json, count:slice.length});
+        } else {
+            if (slice.length === 1) throw new Error('A report row exceeds the upload limit. Check the source file.');
+            const mid = Math.floor(slice.length / 2);
+            add(slice.slice(0, mid));
+            add(slice.slice(mid));
+        }
+    };
+    for (let i = 0; i < rows.length; i += chunkSize) {
+        add(rows.slice(i, i + chunkSize));
+        await wait(0);
+    }
+    const content = parts.map(p => p.json.slice(1,-1)).join(',');
+    const fileHash = await sha256Hex(`[${JSON.stringify(module)},[${content}]]`);
+    return {parts, fileHash};
+}
+
+export async function importFileInSession({ module, rows, chunkSize = 2000, fileName = '', options = {}, force = false, onProgress = () => {} }) {
+    if (!Array.isArray(rows) || !rows.length) throw new Error('No valid rows to upload.');
+    const total = rows.length;
+    const preparing = label => onProgress({phase:'prepare', total, indeterminate:true, label});
+    preparing('Preparing report…');
+    const {parts, fileHash} = await prepare(module, rows, Math.max(1,Math.min(2000,chunkSize)));
+    const body = {module, fileName, fileHash, totalRows:total, chunkCount:parts.length, options, force, layout:'bounded-v1'};
+    let created;
+    try {
+        created = dataOf(await retryPart(() => http.post('/imports/sessions', body), () => preparing('Reconnecting…')));
+    } catch (error) {
+        if (!transient(error)) throw error;
+        throw new Error('Could not start the upload. Check your connection and retry the same file.');
+    }
+    if (created.duplicate) return created;
+    const path = '/imports/sessions/' + created.session.id;
+    if (created.session.status !== 'committing') {
+        const received = new Set(created.receivedChunks ?? []);
+        let done = parts.reduce((n,p,i) => n + (received.has(i) ? p.count : 0), 0);
+        const progress = (prefix = 'Uploaded') => onProgress({phase:'upload', done, total,
+            label:`${prefix} ${done.toLocaleString('en-IN')} of ${total.toLocaleString('en-IN')} rows`});
+        progress();
+        let next = 0, failure;
+        async function upload() {
+            while (!failure && next < parts.length) {
+                const index = next++;
+                if (received.has(index)) continue;
+                const {json,count} = parts[index];
+                try {
+                    const {body,config} = await partRequest(json, created.gzip);
+                    const response = await retryPart(() => http.put(path + '/chunks/' + index, body, config),
+                        () => progress('Reconnecting. Uploaded'));
+                    const ack = response?.data?.data;
+                    if (ack?.index !== index || ack.received !== count) throw new Error('Upload part unconfirmed. Retry the same file.');
+                    done += count;
+                    progress();
+                } catch (error) { failure ??= error; }
+            }
+        }
+        await Promise.all([upload(),upload()]);
+        if (failure) {
+            if (!transient(failure)) throw failure;
+            throw new Error(`Connection interrupted after ${done} of ${total} rows were confirmed. Retry the same file to resume.`);
+        }
+    }
+    const session = await publish(path, onProgress, total);
+    return {duplicate:!!session.result?.duplicateReport, session};
 }

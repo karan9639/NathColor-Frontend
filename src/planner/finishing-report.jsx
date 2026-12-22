@@ -1,103 +1,143 @@
 import { useRef, useState } from 'react';
 import { todayISO } from '../utils/plant-date.js';
 
-const number = value => value == null || value === '' ? '' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 1 });
+const number = value => value == null || value === '' ? '' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 4 });
 const signed = value => value == null ? '' : (value > 0 ? '+' : '') + number(value);
 const round1 = value => Math.round(value * 10) / 10;
-const HEADS = ['Dyed on', 'Lot ref', 'Order IDs', 'MANUAL LOT NO.', 'Customer', 'Fabric / Article', 'Colour', 'Kg dyed', 'Planned metres', 'Target', 'Days waiting', 'RECD METRES', 'SHORT / EXTRA MTR', 'Remarks'];
-const ids = lot => [...new Set((lot.lines || []).map(line => line.oid).filter(Boolean))].join(', ') || lot.ids;
 
-// One lot of the FINISHING REPORT. RECD METRES is the total received so far.
-function Row({ lot, remarks, canEdit, formatDate, request, notify, reload, onByOrder, onTakeBack }) {
+function Receipt({ lot, remarks, formatDate, request, notify, reload, onByOrder, onClose, Modal, Button }) {
+  const [receivedOn, setReceivedOn] = useState(lot.finishedOn ? formatDate(lot.finishedOn, 'iso') : todayISO());
   const [recd, setRecd] = useState(lot.recd == null ? '' : String(lot.recd));
   const [remark, setRemark] = useState(lot.remark || '');
-  const [orders, setOrders] = useState({});
+  const [orders, setOrders] = useState(() => Object.fromEntries((lot.lines || []).map(line => [line.id, line.finMtr ?? ''])));
   const [note, setNote] = useState(lot.finNote || '');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const saving = useRef(false);
   const planned = lot.plannedMtr > 0 ? lot.plannedMtr : 0;
-  const diff = planned && recd !== '' ? round1(Number(recd) - planned) : null;
+  const diff = planned && recd !== '' ? Math.round((Number(recd) - planned) * 10000) / 10000 : null;
   const metreLines = (lot.lines || []).filter(line => line.plannedMtr > 0);
-  const split = remark === 'SHORT QUANTITY' && metreLines.length > 1;
-  const changed = recd !== (lot.recd == null ? '' : String(lot.recd)) || remark !== (lot.remark || '') || note !== (lot.finNote || '');
-  const old = !!lot.finishedOn && !lot.remark || lot.byLine; // finished on the older screen or order by order
-  const editable = canEdit && !old;
+  const rejected = remark === 'SHADE NOT OK-REDYE';
+  const split = metreLines.length > 1 && (remark === 'SHORT QUANTITY' || rejected && Number(recd) > 0 && Number(recd) < planned);
+  const changed = split && metreLines.some(line => String(orders[line.id] ?? '') !== String(line.finMtr ?? '')) || recd !== (lot.recd == null ? '' : String(lot.recd)) || remark !== (lot.remark || '') || note !== (lot.finNote || '');
   const label = name => `${name} of lot ${lot.manualLot || lot.ref}`;
   async function save() {
     if (saving.current) return;
     saving.current = true; setBusy(true); setError('');
     try {
-      const result = await request('/api/finishing/report', { day: lot.day, ref: lot.ref, rev: lot.rev, recd, remark, note, receivedOn: '',
+      const result = await request('/api/finishing/report', { day: lot.day, ref: lot.ref, rev: lot.rev, recd, remark, note, receivedOn,
         orders: split ? metreLines.map(line => ({ id: line.id, mtr: orders[line.id] ?? '' })) : [] });
       if (!result.ok) return setError(result.error || 'Could not save.');
       const done = result.remark === 'CLOSED' ? 'Lot finished.' : result.remark === 'SHORT QUANTITY'
-        ? result.redyes.length ? 'Lot finished. The short metres are in the next plan.' : 'Lot finished. Nothing more is planned.'
+        ? result.redyes?.length ? 'Lot finished. The short metres are in the next plan.' : 'Lot finished. Nothing more is planned.'
         : result.remark ? 'The lot is first in the next plan for re-dye.' : 'Received metres saved.';
       notify([done, ...(result.covered || []), result.customerShort ? `${number(result.customerShort)} m short on customer fabric: not planned from our stock.` : '', result.planError ? 'The plan was not changed: ' + result.planError : ''].filter(Boolean).join(' '), result.planError ? 'warn' : 'ok');
+      onClose();
       await reload();
     } catch { setError('Could not check the save. Refresh before trying again.'); }
     finally { saving.current = false; setBusy(false); }
   }
-  return <>
-    <tr>
-      <td className="nowrap">{formatDate(lot.dyedOn, 'dd-mmm-yyyy')}</td>
-      <td className="nowrap">{lot.ref}{lot.status === 'Part done' && <div className="small muted">Part dyed</div>}</td>
-      <td className="wrap">{ids(lot)}</td>
-      <td className="nowrap"><b>{lot.manualLot || '-'}</b></td>
-      <td className="wrap">{lot.cust}</td>
-      <td className="wrap">{lot.fabric}</td>
-      <td className="wrap">{lot.colour}</td>
-      <td className="num">{number(lot.kg)}</td>
-      <td className="num">{planned ? number(planned) : '-'}</td>
-      <td className="nowrap"><span className={lot.late ? 'badge crit' : ''}>{formatDate(lot.target, 'dd-mmm-yyyy')}</span></td>
-      <td className="num">{lot.waiting ?? '-'}</td>
-      <td className="num">{editable ? <input className="input" style={{ width: '90px' }} inputMode="decimal" aria-label={label('Received metres')} value={recd} disabled={busy}
-        onChange={event => { setError(''); setRecd(event.target.value.replace(/[^\d.]/g, '')); }}/> : number(lot.recd)}</td>
-      <td className="num"><span className={diff < 0 ? 'badge crit' : diff > 0 ? 'badge good' : ''}>{signed(diff)}</span></td>
-      <td>{editable ? <div className="col gap4">
-        <select className="input" style={{ minWidth: '190px' }} aria-label={label('Remarks')} value={remark} disabled={busy} onChange={event => { setError(''); setRemark(event.target.value); }}>
-          <option value="">{lot.remark ? 'Reopen (pending)' : ''}</option>
-          {remarks.map(word => <option key={word}>{word}</option>)}
-        </select>
-        {changed && <button type="button" className="btn primary sm" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>}
-        {!changed && !lot.remark && lot.recd == null && metreLines.length !== 1 && <button type="button" className="btn ghost sm" onClick={() => onByOrder(lot)}>By order</button>}
-      </div> : <div className="col gap4"><span>{lot.remark || (lot.byLine && !lot.finishedOn ? 'Entered by order' : lot.finishedOn ? 'Finished' : '')}</span>
-        {canEdit && lot.byLine && <button type="button" className="btn ghost sm" onClick={() => onByOrder(lot)}>By order</button>}
-        {canEdit && lot.finishedOn > 0 && !lot.byLine && <button type="button" className="btn ghost sm" onClick={() => onTakeBack(lot)}>Take back</button>}</div>}</td>
-    </tr>
-    {(error || editable && changed) && <tr><td colSpan={HEADS.length}><div className="row wrap gap12">
-      {split && metreLines.map(line => <label key={line.id} className="small">Order {line.oid || line.order}: received of {number(line.plannedMtr)} m{' '}
-        <input className="input" style={{ width: '90px' }} inputMode="decimal" value={orders[line.id] ?? ''} disabled={busy}
-          onChange={event => { setError(''); setOrders(old => ({ ...old, [line.id]: event.target.value.replace(/[^\d.]/g, '') })); }}/></label>)}
-      <label className="small">Note (optional) <input className="input" value={note} maxLength={500} disabled={busy} onChange={event => setNote(event.target.value)}/></label>
-      {error && <span role="alert" className="badge crit" style={{ whiteSpace: 'normal' }}>{error}</span>}
-    </div></td></tr>}
-  </>;
+  const byOrder = !lot.remark && lot.recd == null && lot.lines?.length > 0 && (lot.lines.length > 1 || !planned);
+  return <Modal title={'Finished · ' + (lot.manualLot || lot.ref)} onClose={() => !saving.current && onClose()}
+    footer={<>
+      <Button disabled={busy} onClick={onClose}>Cancel</Button>
+      <Button kind="primary" icon="check" disabled={busy || !changed} onClick={save}>{busy ? 'Saving…' : 'Save'}</Button>
+    </>}>
+    <div className="col gap12 finish-receipt">
+      <div><b>{lot.colour} · {lot.fabric}</b><div className="small muted">{lot.cust} · {lot.ids} · {number(lot.kg)} kg dyed</div></div>
+      <div className="row wrap gap12">
+        <label className="field grow">Received on<input className="input" type="date" min={formatDate(lot.dyedOn,'iso')} max={todayISO()} value={receivedOn} disabled={busy} onChange={e=>setReceivedOn(e.target.value)}/></label>
+        <label className="field grow">Received metres{!planned && " (optional)"}<input className="input" type="number" min="0" step="any" inputMode="decimal" aria-label={label('Received metres')} value={recd} disabled={busy}
+          onChange={event => { setError(''); setRecd(event.target.value); }}/></label>
+      </div>
+      {planned > 0 && <div>Planned {number(planned)} m{diff != null && <> · Short / extra <output className={diff < 0 ? 'badge crit' : 'badge good'}>{signed(diff)} m</output></>}</div>}
+      <label className="field">Remarks<select className="input" aria-label={label('Remarks')} value={remark} disabled={busy} onChange={event => { setError(''); setRemark(event.target.value); }}>
+        <option value="">{lot.remark ? 'Reopen (pending)' : 'Receipt only'}</option>
+        {remarks.filter(word => planned || word !== 'SHORT QUANTITY').map(word => <option key={word}>{word}</option>)}
+      </select></label>
+      {rejected && planned > 0 && <span className="small">Enter the rejected metres for a partial rejection. A full or blank receipt rejects the entire lot.</span>}
+      {split && metreLines.map(line => <label key={line.id} className="field small">Order {line.oid || line.order} · {rejected ? 'rejected' : 'received'} of {number(line.plannedMtr)} m
+        <input className="input" type="number" min="0" step="any" inputMode="decimal" value={orders[line.id] ?? ''} disabled={busy}
+          onChange={event => { const value = event.target.value; setError(''); setOrders(old => ({ ...old, [line.id]: value })); }}/></label>)}
+      <label className="field">Note (optional)<input className="input" value={note} maxLength={500} disabled={busy} onChange={event => setNote(event.target.value)}/></label>
+      {byOrder && <Button size="sm" disabled={busy || changed} onClick={() => { onClose(); onByOrder(lot); }}>By order</Button>}
+      {error && <div role="alert" className="badge crit" style={{whiteSpace:'normal'}}>{error}</div>}
+    </div>
+  </Modal>;
 }
 
-export default function FinishingReport({ data, canEdit, find, onFind, tab, onTab, onByOrder, onTakeBack, formatDate, request, notify, reload }) {
-  const term = find.trim().toUpperCase();
-  const [limit, setLimit] = useState(100);
-  const rows = (tab === 'done' ? data.done : data.ready).filter(lot => !term || [lot.ref, lot.manualLot, lot.colour, lot.fabric, lot.cust, lot.ids].join(' ').toUpperCase().includes(term));
+const lotKey = lot => lot.day + '|' + lot.ref;
+const kg = rows => number(round1(rows.reduce((sum, lot) => sum + lot.kg, 0)));
+export default function FinishingReport(props) {
+  const { data, canEdit, find, onFind, tab, onTab, onByOrder, onTakeBack, formatDate, today, Shade, Tabs, Table, Button, Excel } = props;
+  const term = find.trim().toUpperCase(), done = tab === 'done';
+  const [limit, setLimit] = useState(100), [editing, setEditing] = useState(null);
+  const rows = (done ? data.done : data.ready).filter(lot => !term || [lot.ref, lot.manualLot, lot.colour, lot.fabric, lot.cust, lot.ids].join(' ').toUpperCase().includes(term));
+  const visible = rows.slice(0, limit);
   const late = data.ready.filter(lot => lot.late).length;
-  return <section className="card pad mb12" aria-label="Finishing report">
-    <div className="row wrap gap12 mb12">
-      <div className="grow"><h2 style={{ margin: 0 }}>FINISHING REPORT</h2>
-        <p className="small muted" style={{ margin: 0 }}>{data.ready.length} lots waiting, {late} past the target (dyed + {data.finishDays} days). Up to {round1(data.shortTol * 100)}% short is accepted.</p></div>
-      <a className="btn outline sm" href="/api/file-back/finishing/format.xlsx">Excel ({todayISO()})</a>
+  const finished = data.done.filter(lot => lot.finishedOn === today && lot.remark !== 'SHADE NOT OK-REDYE');
+  const short = data.done.filter(lot => (!lot.remark || lot.remark === 'SHORT QUANTITY') && lot.plannedMtr > 0 && lot.recd != null && lot.recd < lot.plannedMtr * (1 - data.shortTol));
+  const empty = term ? 'No matching lots.' : done ? 'Nothing finished in the last 14 days.' : 'No lots waiting for finishing.';
+  const action = lot => {
+    if (!canEdit) return null;
+    if (lot.byLine) return <Button size="sm" onClick={() => onByOrder(lot)}>By order</Button>;
+    if (done && !lot.remark) return <Button size="sm" onClick={() => onTakeBack(lot)}>Take back</Button>;
+    return <Button kind={done ? '' : 'primary'} size="sm" icon={done ? undefined : 'check'} onClick={() => setEditing(lot)}>{done ? 'Edit' : 'Finished'}</Button>;
+  };
+  const date = day => formatDate(day, 'dd-mmm');
+  const target = lot => <span className={lot.late ? 'badge crit' : ''}>{date(lot.target)}</span>;
+  const lotNo = lot => <><b>{lot.manualLot || '–'}</b><div className="small muted">{lot.ref}</div></>;
+  const colour = lot => <div className="row wrap gap4"><Shade name={lot.shade} seq={lot.seq}/><span>{lot.colour}</span></div>;
+  const weight = lot => <>{number(lot.kg)} {lot.status === 'Part done' && <span className="badge warn">Part</span>}</>;
+  const planned = lot => lot.plannedMtr > 0 ? number(lot.plannedMtr) : '–';
+  const diff = lot => <span className={lot.shortExtra < 0 ? 'badge crit' : ''}>{signed(lot.shortExtra)}</span>;
+  const common = [
+    {h:'Lot no.',r:lotNo}, {h:done?'Colour':'Colour / customer',r:lot=><>{colour(lot)}{!done && <div className="small muted">{lot.cust}</div>}</>},
+    {h:'Fabric',cls:'wrap',r:lot=>lot.fabric}, {h:'Kg',n:true,r:weight},
+    {h:'Planned m',n:true,r:lot=><>{planned(lot)}{!done && lot.recd != null && <div className="small muted">{number(lot.recd)} received</div>}</>},
+  ];
+  const columns = done ? [
+    {h:'Finished',r:lot=><>{date(lot.finishedOn)}<div className="small muted">Dyed {date(lot.dyedOn)}</div></>}, ...common,
+    {h:'Got m',n:true,r:lot=>number(lot.recd)}, {h:'Diff',n:true,r:diff},
+    {h:'Note',r:lot=><span className="small">{[lot.remark,lot.finNote].filter(Boolean).join(' · ')}</span>},
+    {h:'By',r:lot=><span className="small muted">{lot.fBy}</span>}, {h:'',r:action}
+  ] : [
+    {h:'',cls:'finish-action',r:action}, ...common,
+    {h:'Dyed on',cls:'nowrap',r:lot=><>{date(lot.dyedOn)}<div className="small muted">{lot.waiting} days</div></>}, {h:'Target',r:target}
+  ];
+  return <section className="finishing" aria-label="Finishing">
+    <div className="grid g4 tiles mb12">
+      {[
+        ['Ready for finishing',data.ready.length,kg(data.ready)+' kg dyed, awaiting finishing'],
+        ['Past the target',late,'Target = dyed + '+data.finishDays+' days'],
+        ['Finished today',finished.length,kg(finished)+' kg'],
+        ['Metres short (14 days)',short.length,'Over '+round1(data.shortTol*100)+'% short, excluding accepted closures']
+      ].map(([label,value,sub])=><div className="card tile" key={label}>
+        <div className="lbl">{label}</div><div className="val" style={value && label==='Past the target'?{color:'var(--crit-text)'}:undefined}>{value}</div><div className="sub">{sub}</div>
+      </div>)}
     </div>
     <div className="toolbar">
-      <div className="row gap8" role="group" aria-label="Lots shown">
-        {[['ready', `Waiting (${data.ready.length})`], ['done', `Last 14 days (${data.done.length})`]].map(([key, text]) =>
-          <button type="button" key={key} className={'btn sm ' + (tab === key ? 'primary' : 'outline')} aria-pressed={tab === key} onClick={() => onTab(key)}>{text}</button>)}
-      </div>
-      <input className="input" type="search" style={{ width: '240px' }} aria-label="Find a lot" placeholder="Lot, order, colour or fabric" value={find} onChange={event => onFind(event.target.value)}/>
+      <Tabs value={tab} options={ [['ready','Ready ('+data.ready.length+')'],['done','Finished - last 14 days']] } onChange={onTab}/>
+      <input className="input" type="search" style={{width:'220px'}} aria-label="Find a lot" placeholder="Find lot no. / colour / fabric" value={find} onChange={event=>onFind(event.target.value)}/>
+      <div className="grow"/><Excel href="/api/export/finishing.xlsx">Excel for the finishing dept.</Excel>
     </div>
-    <div className="tablewrap"><table className="t">
-      <thead><tr>{HEADS.map(head => <th key={head} scope="col">{head}</th>)}</tr></thead>
-      <tbody>{rows.slice(0, limit).map(lot => <Row key={`${lot.day}|${lot.ref}|${lot.rev}`} {...{ lot, canEdit, formatDate, request, notify, reload, onByOrder, onTakeBack }} remarks={data.remarks}/>)}
-        {!rows.length && <tr><td colSpan={HEADS.length} className="muted">{tab === 'done' ? 'Nothing finished in the last 14 days.' : 'Nothing is waiting. Lots appear here when the dye house closes them DONE.'}</td></tr>}</tbody>
-    </table></div>
-    {rows.length > limit && <button type="button" className="btn outline sm mt8" onClick={() => setLimit(limit + 100)}>Show more ({rows.length - limit})</button>}
+    <div className="card hide-phone"><Table rows={visible} keyOf={lotKey} cols={columns} empty={empty}/></div>
+    <div className="only-phone col gap8">
+      {!visible.length && <p className="muted">{empty}</p>}
+      {visible.map(lot=><article key={lotKey(lot)} className={'card lotcard '+(lot.late?'st-short':'')}>
+        <div className="row"><div className="grow ref">{lotNo(lot)}</div><b className="num">{weight(lot)} kg</b></div>
+        {colour(lot)}
+        <div className="kv">
+          <span className="k">Fabric</span><span>{lot.fabric}</span>
+          <span className="k">Customer</span><span>{lot.cust}</span>
+          <span className="k">Dyed on</span><span>{date(lot.dyedOn)}{!done && ' · '+lot.waiting+' days'}</span>
+          {lot.plannedMtr>0 && <><span className="k">Planned</span><span>{planned(lot)} m</span></>}
+          {lot.recd!=null && <><span className="k">Received</span><span>{number(lot.recd)} m {diff(lot)}</span></>}
+          {done ? <><span className="k">Finished</span><span>{date(lot.finishedOn)} {lot.remark} {lot.finNote} {lot.fBy}</span></> : <><span className="k">Target</span>{target(lot)}</>}
+        </div>
+        {action(lot)}
+      </article>)}
+    </div>
+    {rows.length > limit && <Button size="sm" onClick={() => setLimit(limit + 100)}>Show more ({rows.length - limit})</Button>}
+    {editing && <Receipt {...props} lot={editing} remarks={data.remarks} onClose={()=>setEditing(null)}/>}
   </section>;
 }

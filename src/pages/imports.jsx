@@ -18,7 +18,7 @@ import { importFileInSession } from '@/services/import-session.service';
 import { greigeStockService } from '@/services/greige-stock.service';
 import { importsService } from '@/services/imports.service';
 import { errorMessage } from '@/services/http/client';
-import { chunk, parseClipboardTable, readHtmlTables } from '@/utils/spreadsheet';
+import { parseClipboardTable, readHtmlTables } from '@/utils/spreadsheet';
 import { dataTableRows } from '@/utils/import-mappers';
 import { formatDate, humanizeKey } from '@/utils/format';
 import { parseExcelReport } from '@/utils/parse-excel-report';
@@ -33,12 +33,12 @@ import { EmptyState, Panel, PanelHeader, Stat } from '@/components/ui/panel';
 
 
 // Multi-part line reports are uploaded as ONE server-side import (validated and published together).
-const SESSION_MODULE = { orderbook: 'orders', dyeing: 'dyeing', '/insertDispatch': 'dispatch', '/insertClosedJobCards': 'closing', '/upload-recipe': 'recipe' };
+const SESSION_MODULE = { orderbook: 'orders', dyeing: 'dyeing', '/insertDispatch': 'dispatch', '/insertClosedJobCards': 'closing', '/upload-recipe': 'recipe', '/knitting/po/import': 'knitting-planner' };
 // Every row of the file is accounted for: file = saved + invalid + repeated; saved = new + updated + unchanged + older.
 const sessionResult = (r, { message, invalid = 0, repeated = 0 }) => Object.fromEntries(Object.entries({
     'Rows in file': (r?.received ?? 0) + (r?.skippedInvalid === undefined ? invalid : 0) + repeated, 'Invalid rows not imported': invalid, 'Repeated rows skipped': repeated, 'New lines': r?.created, 'Updated lines': r?.updated, 'Unchanged lines': r?.unchanged,
     'Older report — not applied': r?.stale, 'Older closures replaced in file': r?.collapsed, 'Old duplicate copies archived': r?.archived,
-    message,
+    statusCounts: r?.statusCounts, message,
 }).filter(([k, v]) => v !== undefined && v !== null && (v !== 0 || ['New lines', 'Updated lines', 'Unchanged lines'].includes(k))));
 
 export default function ImportsRouter() {
@@ -176,16 +176,19 @@ function ImportPage({ def, kind }) {
         } catch (e) { setRows([]); setIssues([]); toast.error(errorMessage(e)); }
     };
     const sessionModule = SESSION_MODULE[def.backend] ?? SESSION_MODULE[def.endpoint];
+    const allowSkippedRows = sessionModule && !def.knittingFormat;
     const upload = useMutation({
         mutationFn: async () => {
             const { reportAsOf, baseline } = snapshotUploadMetadata({ datedSnapshot, printedDate, operatorDate });
             if (def.fullOpeningSnapshot && !openingMetadata.allowed) throw new Error('Enter the report date and unit.');
+            setUploadError(null);
+            if (!allowSkippedRows && issues.length) throw new Error('Correct invalid rows before uploading.');
             if (sessionModule) {
                 if (!rows.length) throw new Error('This file has no valid rows. Correct the file and choose it again.');
                 const payload = sessionModule === 'orders' ? normalizeOrderBookRows(rows)
                     : sessionModule === 'closing' ? closingRows.current : rows;
                 const out = await importFileInSession({
-                    module: sessionModule, rows: payload, chunkSize: def.chunkSize ?? 500, fileName: file?.name ?? 'Pasted data',
+                    module: sessionModule, rows: payload, fileName: file?.name ?? 'Pasted data',
                     options: (printedDate || operatorDate) ? { reportAsOf: printedDate || operatorDate, ...(printedDate && printedTime ? { reportTime: printedTime } : {}) } : {}, onProgress: setProgress,
                 });
                 const invalid = out.session?.result?.skippedInvalid ?? issues.length;
@@ -202,41 +205,18 @@ function ImportPage({ def, kind }) {
                 throw new Error('A stock report must contain at most 10,000 records and be uploaded as one complete snapshot.');
             }
             if(def.fullOpeningSnapshot && rows.length>10000) throw new Error('The Open Job Cards report can have at most 10,000 rows. Ask your administrator before splitting the file.');
-            const batches = (def.fullOpeningSnapshot || ['yarn', 'greige-u2', 'greige-u3'].includes(def.backend)) ? [rows] : chunk(rows, def.chunkSize ?? rows.length);
-            const totals = {};
-            setProgress({ done: 0, total: batches.length });
-            for (const [i, batch] of batches.entries()) {
-                let res;
-                try {
-                    if (['yarn', 'greige-u2', 'greige-u3'].includes(def.backend)) {
-                        const source = { reportUnit:reportUnit||undefined, stockTime:printedDate&&printedTime||undefined,
-                            ...(def.backend === 'greige-u3' && stockDetail ? { stockDetail } : {}) };
-                        const send = mode => def.backend === 'yarn' ? yarnService.createImportedYarnStock(batch, period, false)
-                            : def.backend === 'greige-u2' ? greigeStockService.createU2(batch, reportAsOf, baseline, false, mode, source)
-                            : greigeStockService.createU3(batch, reportAsOf, baseline, false, mode, source);
-                        res = await saveStockAutomatically(send, stockMode, isGreige);
-                    }
-                    else {
-                        const send = metadata => importsService.postRows(def.endpoint, batch, { ...def.extra, ...(def.fullOpeningSnapshot ? {...metadata,reportFrom:openingFrom||undefined,reportTime:printedDate&&printedTime||undefined,confirmShrink:false,sourceFile:file?.name || ''} : {}), ...(def.knittingFormat ? { source: 'excel', source_filename: file?.name ?? '' } : {}) });
-                        res = await saveOpeningAutomatically(send, openingMetadata.payload, def.fullOpeningSnapshot);
-                    }
-                } catch (error) {
-                    // import upserts use stable ERP identifiers. Keep only the NOT-YET-UPLOADED
-                    // rows in the preview so retrying won't resubmit successful batches.
-                    if (i > 0) {
-                        throw new Error(`${i} batch(es) were uploaded before this request failed. Only the remaining ${rows.length - i * (def.chunkSize ?? rows.length)} rows are kept for retry. ${errorMessage(error)}`);
-                    }
-                    throw error;
-                }
-                for (const [k, v] of Object.entries(res ?? {})) {
-                    totals[k] = k === 'statusCounts' && v && typeof v === 'object'
-                        ? Object.fromEntries([...new Set([...Object.keys(totals[k] ?? {}), ...Object.keys(v)])].map(name => [name, Number(totals[k]?.[name] ?? 0) + Number(v[name] ?? 0)]))
-                        : typeof v === 'number' ? Number(totals[k] ?? 0) + v : Array.isArray(v) ? [...(totals[k] ?? []), ...v] : v;
-                }
-                setRows(rows.slice(Math.min(rows.length, (i + 1) * (def.chunkSize ?? rows.length))));
-                setProgress({ done: i + 1, total: batches.length });
+            setProgress({ total: rows.length, indeterminate: true, label: 'Validating and saving report…' });
+            if (['yarn', 'greige-u2', 'greige-u3'].includes(def.backend)) {
+                const source = { reportUnit:reportUnit||undefined, stockTime:printedDate&&printedTime||undefined,
+                    ...(def.backend === 'greige-u3' && stockDetail ? { stockDetail } : {}) };
+                const send = mode => def.backend === 'yarn' ? yarnService.createImportedYarnStock(rows, period, false)
+                    : def.backend === 'greige-u2' ? greigeStockService.createU2(rows, reportAsOf, baseline, false, mode, source)
+                    : greigeStockService.createU3(rows, reportAsOf, baseline, false, mode, source);
+                return saveStockAutomatically(send, stockMode, isGreige);
             }
-            return totals;
+            const send = metadata => importsService.postRows(def.endpoint, rows, { ...def.extra, ...(def.fullOpeningSnapshot ?
+                {...metadata,reportFrom:openingFrom||undefined,reportTime:printedDate&&printedTime||undefined,confirmShrink:false,sourceFile:file?.name || ''} : {}) });
+            return saveOpeningAutomatically(send, openingMetadata.payload, def.fullOpeningSnapshot);
         },
         onSuccess: (res) => {
             setUploadError(null);
@@ -285,7 +265,7 @@ function ImportPage({ def, kind }) {
     const today = todayISO();
     const reportDatesValid = [printedDate || operatorDate, openingFrom, period.fromDate, period.toDate].every(date=>!date || (isCalendarDate(date) && date<=today));
     const completeSnapshot = (def.fullOpeningSnapshot && openingMode==='complete') || (isGreige && stockMode==='complete');
-    const canUpload = rows.length > 0 && (!issues.length || !!sessionModule) && !parsing && reportDatesValid &&
+    const canUpload = rows.length > 0 && (!issues.length || !!allowSkippedRows) && !parsing && reportDatesValid &&
         (def.fullOpeningSnapshot ? openingMetadata.allowed : (!completeSnapshot || !!(printedDate||operatorDate))) &&
         !unitMismatch &&
         (def.backend !== 'yarn' || (!!period.fromDate && !!period.toDate && period.fromDate <= period.toDate));
@@ -311,7 +291,7 @@ function ImportPage({ def, kind }) {
         onImport={()=>{
           if(canUpload && !savingReport.current){savingReport.current=true;upload.mutate();}
         }}
-        progress={progress && {...progress,label:progress.phase==='commit'?'Saving report…':`Part ${progress.done} of ${progress.total}`}}>
+        progress={parsing ? {total:1,indeterminate:true,label:'Reading and checking report…'} : progress}>
         {rows.length > 0 && (def.fullOpeningSnapshot || isGreige) && <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
           <Field label={isGreige ? 'Stock type' : 'Report type'} htmlFor="import-mode">
             <Select id="import-mode" value={isGreige ? stockMode : openingMode} disabled={upload.isPending} onChange={e=>{(isGreige?setStockMode:setOpeningMode)(e.target.value);setUploadError(null);}}>
@@ -354,9 +334,9 @@ function ImportPage({ def, kind }) {
       </Panel>
       {duplicateRows > 0 && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{duplicateRows} repeated identical job-card row(s) skipped during preview. Distinct orders sharing the same Job Card No. are retained.</p>}
       {def.backend === 'greige-u2' && rows.length > 0 && <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground"><span>{rows.filter(r=>r.erpFabricName).length} mapping names in file</span><span>{rows.filter(r=>!r.erpFabricName).length} without mapping in file</span><span>{rows.filter(r=>r.currentStock<0).length} negative adjustments retained</span></div>}
-      {uploadError && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800"><strong>Could not import. </strong><span>{uploadError.code==='REPLICA_SET_REQUIRED'?'Database is not ready. Contact your administrator.':uploadError.code==='JOBCARD_LEGACY_INDEX'?'Job Card database needs an index update. Contact your administrator.':uploadError.message}</span><p className="mt-1 text-xs">The file is still selected, so you can try again.</p>{['REPLICA_SET_REQUIRED','JOBCARD_LEGACY_INDEX'].includes(uploadError.code)&&<details className="mt-2"><summary>Technical details</summary><p>{uploadError.message}</p><p>Back up MongoDB before running the documented database setup or migration.</p></details>}</div>}
-      {!!issues.length && <details className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" open={!sessionModule || (!rows.length && !result)}>
-          <summary className="cursor-pointer font-medium">{issues.length} invalid {issues.length===1?'row':'rows'} {sessionModule ? (result?'skipped':'will be skipped') : '— correct the file'}</summary>
+      {uploadError && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800"><strong>Could not import. </strong><span>{uploadError.code==='REPLICA_SET_REQUIRED'?'Database is not ready. Contact your administrator.':uploadError.code==='JOBCARD_LEGACY_INDEX'?'Job Card database needs an index update. Contact your administrator.':uploadError.message}</span>{file && rows.length>0 && <p className="mt-1 text-xs">The file is still selected.</p>}{['REPLICA_SET_REQUIRED','JOBCARD_LEGACY_INDEX'].includes(uploadError.code)&&<details className="mt-2"><summary>Technical details</summary><p>{uploadError.message}</p><p>Back up MongoDB before running the documented database setup or migration.</p></details>}</div>}
+      {!!issues.length && <details className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" open={!allowSkippedRows || (!rows.length && !result)}>
+          <summary className="cursor-pointer font-medium">{issues.length} invalid {issues.length===1?'row':'rows'} {allowSkippedRows ? (result?'skipped':'will be skipped') : '— correct the file'}</summary>
           <ul className="mt-2 max-h-40 list-disc space-y-1 overflow-auto pl-5">{issues.slice(0,30).map((issue,index)=><li key={index}>{issue}</li>)}</ul>
           <button type="button" className="mt-2 underline" onClick={() => { const url=URL.createObjectURL(new Blob([issues.join('\n')],{type:'text/plain'})); const link=document.createElement('a');link.href=url;link.download='ERP-import-validation-errors.txt';link.click();URL.revokeObjectURL(url); }}>Download errors</button>
       </details>}

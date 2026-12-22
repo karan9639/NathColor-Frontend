@@ -45,7 +45,7 @@ export function ImportReportFilters({ kind, onApply, onRefresh, loading = false,
             <Input id={`${kind}-to`} type="date" max={max} min={draft.fromDate || undefined} value={draft.toDate} onChange={(e) => change('toDate', e.target.value)}/>
           </Field>
         </>}
-        {(kind === 'dyeing' || kind === 'yarn') && <Field label="Search schedules" htmlFor={`${kind}-remote-search`} className="min-w-0 flex-1 sm:min-w-56">
+        {(kind === 'dyeing' || kind === 'yarn') && <Field label={kind === 'yarn' ? 'Search yarn' : 'Search schedules'} htmlFor={`${kind}-remote-search`} className="min-w-0 flex-1 sm:min-w-56">
           <Input id={`${kind}-remote-search`} value={draft.search} onChange={(e) => change('search', e.target.value)} placeholder={kind === 'yarn' ? 'Search yarn name, item code, colour…' : 'Order, customer, fabric, colour…'}/>
         </Field>}
         <div className="flex flex-wrap gap-2">

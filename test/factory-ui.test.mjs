@@ -41,3 +41,12 @@ test('missing machine readings and navigation preserve actual state',()=>{
   assert.equal(plannerDestination('stages/3'),plannerHref('greige/make/3'));
   assert.equal(plannerDestination('orders?view=legacy&q=100'),plannerHref('orders?q=100'));
 });
+
+test('ERP HTML retains legacy punctuation and valid Unicode and rejects damaged declared UTF-8', async()=>{
+  const {decodeErpHtml}=await import('../src/utils/spreadsheet.js');
+  assert.equal(decodeErpHtml(Uint8Array.of(65,177,53,37,160,150)), 'A±5%\u00a0–');
+  const utf8=new TextEncoder();
+  assert.equal(decodeErpHtml(utf8.encode('नमस्ते ±5%')), 'नमस्ते ±5%');
+  assert.equal(decodeErpHtml(Uint8Array.of(255,254,65,0)), 'A');
+  assert.throws(()=>decodeErpHtml(Uint8Array.of(...utf8.encode('<meta charset="utf-8">'),177)),/Invalid UTF-8/);
+});
