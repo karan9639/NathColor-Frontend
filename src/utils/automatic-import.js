@@ -1,13 +1,3 @@
-// The server decides whether replacing a snapshot is safe. When a complete
-// replacement would drop records, fall back to a non-destructive update.
-export async function saveStockAutomatically(send, mode, isGreige) {
-  try { return await send(mode); }
-  catch (error) {
-    if (!isGreige || mode !== 'complete' || error?.code !== 'STOCK_SHRINK_CONFIRM') throw error;
-    const result = await send('merge');
-    return {...result, message:'Stock updated. Missing balances retained for review.'};
-  }
-}
 export async function saveOpeningAutomatically(send, metadata, isOpening) {
   try { return await send(metadata); }
   catch (error) {

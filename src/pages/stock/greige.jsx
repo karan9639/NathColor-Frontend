@@ -5,14 +5,15 @@ import { useAuth } from '@/hooks/useAuth';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { greigeStockService } from '@/services/greige-stock.service';
-import { errorMessage, plannerHttp } from '@/services/http/client';
+import { errorMessage, http, plannerHttp } from '@/services/http/client';
 import { formatDate, formatNumber } from '@/utils/format';
 import { unifiedGreigeRows, filterGreigeRows, summarizeGreige } from '@/utils/unified-greige';
 import { DataTable } from '@/components/ui/data-table';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/field';
-import { Badge, PageHeader, Stat } from '@/components/ui/panel';
+import { Badge, PageHeader, Panel, Stat } from '@/components/ui/panel';
+import { GreigeWorkbook } from './greige-workbook.jsx';
 
 const columns = [
   {key:'fabricName',label:'Fabric Name',render:r=><span className="font-medium">{r.fabricName}</span>},
@@ -109,6 +110,16 @@ function StoreMovement({fabric,identity}) {
     </details>}
   </section>;
 }
+function UnitStock({unit,source,note,figures}) {
+  return <Panel className="min-w-0 p-4">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <h2 className="font-semibold">{unit}</h2>
+      <p className="text-xs text-muted-foreground">Report {source?.reportAsOf?formatDate(source.reportAsOf):'date not recorded'} · Uploaded {source?.lastUpdatedAt?formatDate(source.lastUpdatedAt,true):'—'}</p>
+    </div>
+    <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">{figures.map(([label,value])=><div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="tabular font-semibold">{value}</dd></div>)}</dl>
+    {note&&<p className="mt-2 text-xs text-muted-foreground">{note}</p>}
+  </Panel>;
+}
 function ReportedStock() {
   const [params,update]=useWorkspaceQuery();
   const unit=params.get('unit')||'all',filter=params.get('status')||'all';
@@ -119,29 +130,34 @@ function ReportedStock() {
   },staleTime:30_000,refetchOnWindowFocus:true});
   const rows=useMemo(()=>filterGreigeRows(query.data||[],unit,filter),[query.data,unit,filter]);
   const summary=useMemo(()=>summarizeGreige(filterGreigeRows(query.data||[],unit,'all')),[query.data,unit]);
+  const retained=useMemo(()=>filterGreigeRows(query.data||[],unit,'retained').length,[query.data,unit]);
   const unit2=useMemo(()=>summarizeGreige(filterGreigeRows(query.data||[],"U-2","all")),[query.data]);
   const unit3=useMemo(()=>summarizeGreige(filterGreigeRows(query.data||[],"U-3","all")),[query.data]);
   const unavailable=query.isPending||query.isError;
+  const sources=useQuery({queryKey:['greige-stock','sources'],queryFn:({signal})=>greigeStockService.stockSnapshots({signal}),staleTime:30_000});
+  const planning=useQuery({queryKey:['stock-commitments','totals'],staleTime:30_000,retry:false,
+    queryFn:async({signal})=>(await http.get('/workspaces/stock-commitments',{signal,params:{page:1,limit:1}})).data.data.totals});
+  const source=module=>sources.data?.find(row=>row.module===module);
+  const show=(value,digits=3)=>unavailable?'—':formatNumber(value,digits);
+  const reserved=key=>planning.data?formatNumber(planning.data[key],3):'—';
   return <div className="flex min-w-0 flex-col gap-4">
-    <div><Button variant="outline" size="sm" disabled={query.isFetching} onClick={()=>query.refetch()}><RefreshCw aria-hidden="true"/>Refresh stock</Button></div>
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-      <Stat label="Reported KG" value={unavailable?'—':formatNumber(summary.total,3)} tone="primary"/>
+    <div className="flex flex-wrap items-start gap-2"><Button variant="outline" size="sm" disabled={query.isFetching} onClick={()=>query.refetch()}><RefreshCw aria-hidden="true"/>Refresh stock</Button><GreigeWorkbook/></div>
+    <div className="grid gap-3 lg:grid-cols-2">
+      <UnitStock unit="U-2" source={source('u2-stock')} figures={[['Actual KG',show(unit2.total)],['Reserved KG',reserved('reservedKg')],['Available KG',reserved('availableKg')],...(unit2.metreRows?[['Actual MTR',show(unit2.metres)]]:[])]}/>
+      <UnitStock unit="U-3" source={source('u3-stock')} figures={[['Actual KG',show(unit3.total)]]} note="For reference. Stock is planned after it is received in U-2."/>
+    </div>
+    <div className="grid grid-cols-3 gap-3">
       <Stat label="Fabric records" value={unavailable?'—':formatNumber(summary.count,0)}/>
       <Stat label="In stock" value={unavailable?'—':formatNumber(summary.positive,0)}/>
       <Stat label="Mapping review" value={unavailable?'—':formatNumber(summary.unmapped,0)} tone="accent"/>
     </div>
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      <Stat label="U2 reported KG" value={unavailable?'—':formatNumber(unit2.total,3)}/>
-      <Stat label="U2 reported MTR" value={unavailable?'—':formatNumber(unit2.metres,3)}/>
-      <Stat label="U3 reported KG" value={unavailable?'—':formatNumber(unit3.total,3)}/>
-    </div>
     <details className="text-xs text-muted-foreground"><summary>How stock is counted</summary>
-      <p>Balances come from each unit’s stock report, before reservations. Planning uses U-2 stock. The KG total excludes records without a unit of measure and balances carried from earlier reports.</p>
+      <p>Actual KG is the balance in each unit’s latest report. Reserved KG is held by issued lots that are not yet made. Available KG covers fabrics whose weight is verified for planning, so it can be lower than actual less reserved. Records without a unit of measure are not in the KG totals.</p>
     </details>
-    {summary.retained>0 && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{summary.retained} earlier balances are excluded from planning. Upload a full stock report to update them.</div>}
+    {retained>0 && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{retained} {retained===1?'item was':'items were'} missing from the latest stock update and {retained===1?'is':'are'} not counted as stock. <button type="button" className="underline" onClick={()=>update({status:'retained'})}>Show</button></div>}
     <DataTable title="Greige stock records" rows={rows} columns={columns} isLoading={query.isPending} isFetching={query.isFetching} error={query.isError?errorMessage(query.error):null} onRetry={()=>query.refetch()} exportName="greige-stock" onRowClick={setSelected} mobileRow={r=><button type="button" onClick={()=>setSelected(r)} className="w-full p-3 text-left"><div className="flex items-start justify-between gap-2"><span className="min-w-0 break-words font-medium">{[r.fabricName,r.fabricId].filter(Boolean).join(' · ')}</span><span className="shrink-0 font-semibold tabular">{formatNumber(r.reportedBalance,3)} {r.uom}</span></div><p className="mt-1 break-words text-xs text-muted-foreground">{r.erpFabricName||'No ERP name'}</p><div className="mt-2 flex items-center justify-between text-xs"><span>{r.unit}{r.retainedStock?' · Kept from earlier report':''}</span><Badge tone={r.mapping==='Unmapped'||r.mapping==='Review'?'warning':'success'}>{r.mapping}</Badge></div></button>} emptyTitle={query.data?.length?'No matching stock records':'No current stock report. Upload U-2 or view Workbook history.'} toolbar={<>
       <Select aria-label="Stock unit" className="h-9 w-full sm:w-36" value={unit} onChange={e=>update({unit:e.target.value})}><option value="all">All units</option><option value="U-2">Unit 2</option><option value="U-3">Unit 3</option></Select>
-      <Select aria-label="Stock filter" className="h-9 w-full sm:w-40" value={filter} onChange={e=>update({status:e.target.value})}><option value="all">All rows</option><option value="positive">In stock</option><option value="short">Zero / negative</option><option value="unmapped">Unmapped</option><option value="review">Mapping conflicts</option><option value="retained">Kept from earlier report</option></Select>
+      <Select aria-label="Stock filter" className="h-9 w-full sm:w-40" value={filter} onChange={e=>update({status:e.target.value})}><option value="all">Current stock</option><option value="positive">In stock</option><option value="short">Zero / negative</option><option value="unmapped">Unmapped</option><option value="review">Mapping conflicts</option><option value="retained">Kept from earlier report</option></Select>
     </>}/>
     <Dialog open={!!selected} onOpenChange={open=>!open&&setSelected(null)} title={selected?.fabricName||'Stock details'} description={selected?.unit}>
       {selected&&<dl className="grid grid-cols-2 gap-3 text-sm">

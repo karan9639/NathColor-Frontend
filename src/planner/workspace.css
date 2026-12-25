@@ -24,29 +24,50 @@
 .planner-root .integrated-tv .lv-card2 { min-height:0; }
 @media(max-width:700px){.planner-root .tv-controls { padding:8px; }.planner-root .tv-control-actions{width:100%;}.planner-root .tv-control-actions button{flex:1 1 auto;min-height:44px;}.planner-root .integrated-tv{padding:8px;}.planner-root .integrated-tv .lv-grid2{grid-template-columns:minmax(0,1fr)!important;}}
 
+.issue-stock { container: issue-plan / inline-size; }
 .issue-stock .issue-stock-table { max-width: 100%; overflow-x: auto; }
-.issue-stock .issue-stock-table small { display: block; color: var(--muted); }
-.issue-stock .issue-stock-table tbody th { text-align: left; vertical-align: top; }
+.issue-stock .issue-stock-table table { width: 100%; table-layout: fixed; }
+.issue-stock .issue-col-pick { width: 2.4rem; }
+.issue-stock .issue-col-lot { width: 13%; }
+.issue-stock .issue-col-fabric { width: 15%; }
+.issue-stock .issue-col-status { width: 8.6rem; }
+.issue-stock .issue-col-action { width: 17%; }
+.issue-stock .issue-stock-table small { display: block; color: var(--muted); white-space: normal; }
+.issue-stock .issue-stock-table :is(th, td) { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
+.issue-stock .issue-stock-table :is(th, td).n { padding-inline: .3rem; overflow-wrap: break-word; }
+.issue-stock .issue-stock-table tbody th { text-align: left; background: transparent; text-transform: none; letter-spacing: normal; }
+.planner-root .issue-stock .issue-stock-table table.t thead th { vertical-align: bottom; white-space: normal; overflow-wrap: normal; overflow: visible; text-overflow: clip; }
+.issue-stock .issue-stock-table .badge, .issue-stock .issue-stock-table .btn { max-width: 100%; height: auto; white-space: normal; text-align: left; }
 .issue-stock .issue-fabric-list { list-style: none; margin: 0; padding: 0; }
 .issue-stock .issue-fabric-list li { padding-block: .45rem; }
 .issue-stock .issue-fabric-list li + li { border-top: 1px solid var(--hair); }
 
-@media (max-width: 700px) {
+@container issue-plan (max-width: 960px) {
+  .issue-stock .issue-stock-table colgroup { display: none; }
   .issue-stock .issue-stock-table table, .issue-stock .issue-stock-table tbody { display: block; }
   .issue-stock .issue-stock-table thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .issue-stock .issue-stock-table tr {
-    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .25rem .5rem;
+    position: relative; display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 0 .5rem;
     padding-block: .65rem; border-top: 1px solid var(--hair);
   }
   .issue-stock .issue-stock-table tbody th, .issue-stock .issue-stock-table td { min-width: 0; overflow-wrap: anywhere; border: 0; }
   .issue-stock .issue-stock-table [data-label] { text-align: left; }
   .issue-stock .issue-stock-table [data-label]::before { content: attr(data-label); display: block; font-size: .75rem; color: var(--muted); }
-  .issue-stock .issue-stock-table td:nth-child(3), .issue-stock .issue-stock-table td:last-child { grid-column: 1 / -1; }
+  .issue-stock .issue-stock-table .issue-wide, .issue-stock .issue-stock-table tbody th { grid-column: 1 / -1; }
+  .issue-stock .issue-stock-table :is(tbody th, td, td.n) { padding: .2rem .3rem; }
+  .issue-stock .issue-stock-table .issue-pick { position: absolute; top: .6rem; right: .2rem; }
+}
+@container issue-plan (max-width: 560px) {
+  .issue-stock .issue-stock-table tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 
 .closing-batches { grid-template-columns: repeat(auto-fill,minmax(min(100%, 310px),1fr)); align-items: start; }
 .closing-batch { display: grid; gap: .5rem; min-width: 0; overflow-wrap: anywhere; }
-.closing-batch-head { align-items: start; }
+.closing-batch-head { align-items: start; flex-wrap: nowrap; }
+.closing-batch-head > .badge { flex: 0 0 auto; }
+.closing-batch-title { flex: 1 1 auto; min-width: 0; }
+.closing-batch-title h3 { margin: 0; font-size: 1.1rem; line-height: 1.25; overflow-wrap: anywhere; }
+.closing-batch-label { display: block; color: var(--ink-2); font-size: .72rem; }
 .closing-batch-facts { display: grid; gap: .2rem; }
 .closing-batch-order { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .25rem .75rem; margin: .3rem 0; font-size: .8rem; }
 .closing-batch-order dt { color: var(--ink-2); font-size: .72rem; }
@@ -200,3 +221,7 @@
 @media(max-width:420px) {
   .lot-making-facts { grid-template-columns:minmax(0,1fr); }
 }
+
+.issue-facts { margin: 0; }
+.issue-facts > div { min-width: 96px; }
+.issue-facts dd { margin: 0; font-size: 1.1rem; }

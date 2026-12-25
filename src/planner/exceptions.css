@@ -1,0 +1,45 @@
+/* Planning exceptions: used inside the planner (its own style root) and on the Planning Overview. */
+.pex { --pex-line:var(--hair,#e2e8f0); --pex-red:var(--accent,#be1e3c); --pex-soft:#fdf0f2; display:grid; gap:12px; margin-bottom:12px; padding:14px; border:1px solid var(--pex-line); border-radius:12px; background:#fff; color:#1f2430; font-size:14px; line-height:1.4; min-width:0; }
+.pex * { box-sizing:border-box; }
+.pex h2 { margin:0 6px 0 0; font-size:15px; font-weight:600; }
+.pex p { margin:0; }
+.pex-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.pex-list,.pex-decision { display:grid; gap:10px; min-width:0; }
+.pex-decision { gap:6px; padding:10px; border:1px solid var(--pex-line); border-radius:8px; background:#f7f8fa; }
+.pex-tab,.pex-group,.pex-control { min-height:36px; border:1px solid var(--pex-line); border-radius:8px; background:#fff; padding:6px 12px; color:inherit; font:inherit; text-decoration:none; }
+button.pex-tab,button.pex-group,button.pex-control { cursor:pointer; }
+.pex-tab:hover,.pex-group:hover { background:#f7f8fa; }
+.pex-tab[aria-expanded=true],.pex-group[aria-pressed=true] { border-color:var(--pex-red); background:var(--pex-soft); }
+.pex-group { min-height:30px; border-radius:999px; padding:3px 11px; font-size:12.5px; }
+.pex-primary { border-color:var(--pex-red); background:var(--pex-red); color:#fff; font-weight:600; }
+.pex-control:disabled { opacity:.5; cursor:default; }
+.pex :focus-visible { outline:2px solid var(--pex-red); outline-offset:1px; }
+.pex-count { margin-right:3px; font-variant-numeric:tabular-nums; }
+.pex-count.approval { color:#1d5fa8; } .pex-count.error { color:#b42318; } .pex-count.warning { color:#a35200; } .pex-count.info { color:#5b6472; }
+.pex-short { width:9.5rem; } .pex-grow { flex:1 1 15rem; min-width:0; } .pex-search { width:15rem; max-width:100%; margin-left:auto; }
+.pex-note { color:#5b6472; font-size:12.5px; }
+.pex-table { overflow-x:auto; max-width:100%; border:1px solid var(--pex-line); border-radius:8px; }
+.pex-table table { width:100%; border-collapse:collapse; text-align:left; font-size:13.5px; }
+.pex-table th { padding:8px 10px; background:#f3f4f7; font-size:12px; font-weight:600; white-space:nowrap; text-align:left; }
+.pex-table td { min-width:5.2rem; max-width:15rem; padding:8px 10px; border-top:1px solid var(--pex-line); vertical-align:top; overflow-wrap:break-word; }
+.pex-table td.pex-reason { min-width:17rem; max-width:none; overflow-wrap:break-word; }
+.pex-reason .pex-note { display:block; margin-top:2px; }
+.pex-table .pex-number { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.pex-table td.pex-check,.pex-table th.pex-check { width:34px; min-width:0; }
+.pex-check input { width:16px; height:16px; accent-color:var(--pex-red); }
+.pex-link,.pex-links a { color:var(--pex-red); font-weight:500; }
+.pex-links { gap:16px; }
+@media (max-width:640px) {
+  .pex-search { width:100%; margin-left:0; }
+  .pex-table thead { display:none; }
+  .pex-table table,.pex-table tbody,.pex-table tr { display:block; }
+  .pex-table tr { position:relative; padding:8px 10px; border-top:1px solid var(--pex-line); }
+  .pex-table tr:first-child { border-top:0; }
+  .pex-table td { display:flex; gap:8px; max-width:none; padding:2px 0; border:0; }
+  .pex-table td.pex-number { text-align:left; white-space:normal; }
+  .pex-table td[data-label]::before { content:attr(data-label); flex:0 0 6.5rem; color:#5b6472; font-size:12px; }
+  .pex-table td.pex-reason { display:block; min-width:0; }
+  .pex-table td.pex-reason::before { content:none; }
+  .pex-table td.pex-check { position:absolute; right:10px; top:8px; width:auto; }
+}
+@media print { .pex { display:none; } }

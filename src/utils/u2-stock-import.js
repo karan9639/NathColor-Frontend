@@ -29,7 +29,17 @@ export function normalizeU2Rows(records) {
     const printedUom = clean(fields.uom || fields.unitofmeasure || fields.unitofmeasurement).toUpperCase();
     if (kgField && printedUom && !/^(KGS?\.?|KILOGRAMS?)$/.test(printedUom)) { errors.push(`Data row ${index + 1}: KG stock heading conflicts with UOM ${printedUom}.`); return; }
     const uom = printedUom || (kgField ? 'KGS' : '');
-    rows.push({ fabricName, ...(fabricId ? {fabricId} : {}), currentStock, ...(uom ? {uom} : {}), erpFabricName: cleanMappingName(fields.erpfabricname ?? fields.erpname), unit3Name: cleanMappingName(fields.unit3name) });
+    const dimensions={};
+    for(const [field,raw] of [['gsm',fields.gsm || fields.fabricgsm],['width',fields.widthmm || fields.fabricwidthmm || fields.width || fields.fabricwidth]]) {
+      const printed=clean(raw);
+      if(!printed || printed==='0') continue;
+      const number=numeric(printed.replace(field==='gsm'?/\s*G\.?\s*S\.?\s*M\.?$/i:/\s*MM$/i,''));
+      if(!Number.isFinite(number) || number<=0) {
+        errors.push('Data row '+(index+1)+': invalid '+(field==='gsm'?'GSM':'width in mm')+'.');return;
+      }
+      dimensions[field]=number;
+    }
+    rows.push({ fabricName, ...dimensions, ...(fabricId ? {fabricId} : {}), currentStock, ...(uom ? {uom} : {}), erpFabricName: cleanMappingName(fields.erpfabricname ?? fields.erpname), unit3Name: cleanMappingName(fields.unit3name) });
   });
   return {rows, errors};
 }
@@ -49,7 +59,7 @@ export function readU2StockTable(tables, names = [], sheetInfo = []) {
   const column = field => headings.indexOf(field);
   const stockKey=stockField(headings);
   const fabricIdKey = ['fabricid','itemid','itemcode','fabriccode'].find(k => headings.includes(k));
-  const cols = ['fabricname',stockKey,'erpfabricname','unit3name','uom','unitofmeasure','unitofmeasurement',...(fabricIdKey ? [fabricIdKey] : [])];
+  const cols = ['fabricname',stockKey,'gsm','fabricgsm','widthmm','fabricwidthmm','width','fabricwidth','erpfabricname','unit3name','uom','unitofmeasure','unitofmeasurement',...(fabricIdKey ? [fabricIdKey] : [])];
   const records = [], sourceRows = [], warnings = [], detail = [];
   let declaredTotal = null, totalIndex = -1;
   const rowNumber = i => i + (info?.startRow ?? 0) + 1;

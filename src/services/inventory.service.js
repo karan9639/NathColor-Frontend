@@ -11,13 +11,14 @@ export const inventoryService = {
         return asRows(data);
     },
     async erpGreigeNames({signal} = {}) {
-        const { data } = await legacyHttp.get('/greigeslist', {signal});
-        if (Array.isArray(data) && data.every((v) => typeof v === 'string')) return data;
+        const { data } = await legacyHttp.get('/greigeslist', {params:{records:1},signal});
+        if (Array.isArray(data)) return data;
         return asRows(data).map((r) => String(r.ItemName ?? r.ERP_Name ?? r.FABRICNAME ?? '')).filter(Boolean);
     },
-    async saveFabricMapping(source, ERP_Name, reason, addAlias=false, aliases=[], erpFabricId) {
+    // addAlias=true (default) keeps every saved ERP name and adds this one; false replaces the mapping.
+    async saveFabricMapping(source, ERP_Name, reason, addAlias=true, aliases=[], erpFabricId, specToken, verifySpecs=false) {
         const { FabricName, sourceUnit, reviewToken } = source;
-        const { data } = await legacyHttp.post('/greigestock', { FabricId:source.FabricId, erpFabricId, FabricName, ERP_Name, sourceUnit, reviewToken, confirmed:true, reason, addAlias, aliases });
+        const { data } = await legacyHttp.post('/greigestock', { FabricId:source.FabricId, erpFabricId, specToken, FabricName, ERP_Name, sourceUnit, reviewToken, confirmed:true, verifySpecs, reason, addAlias, replace:!addAlias, aliases });
         return data;
     },
 };

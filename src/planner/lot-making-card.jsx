@@ -42,7 +42,9 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,onSa
   const savedCards = (lot.selectedJobCards || []).join(',');
   const savedMatch = options.some(option=>option.lot===lot.manualLot && option.jobCards.join(',')===savedCards);
   const showChoices = !done && options.length>0 && (!savedMatch || editing);
-  const identityFixed = !!lot.manualLot &&
+  // Mixed bath: the existing lot stays; Lot Making records one new lot for the fresh orders.
+  const mixedPending = lot.mixedFresh?.length>0 && !done;
+  const identityFixed = !mixedPending && !!lot.manualLot &&
     (lot.kind==='combined' || lot.kind==='carry' && lot.jobCards?.length>0 || done && !!savedCards);
   const canSaveLink = !lot.greige && !identityFixed && selected &&
     (manual!==lot.manualLot || cardKey!==savedCards);
@@ -50,7 +52,7 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,onSa
   const state = done ? carried ? 'Made · carried' : 'Made' : short ? 'Greige short' : 'Pending';
 
   function restore() {
-    setManual(lot.manualLot || '');
+    setManual(mixedPending ? '' : lot.manualLot || '');
     setCards(lot.selectedJobCards || []);
     setDate(lot.greigeDate || '');
     setEditing(false);
@@ -158,10 +160,10 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,onSa
       </p>}
       {dateNeeded && done && <p className="lot-making-warning">Greige date needs verification.</p>}
       <footer className="lot-making-actions">
-        <Button size="sm" variant="outline" onClick={()=>setDialog('details')}>Details</Button>
-        {editable && <Button size="sm" variant={done?'outline':'primary'} onClick={openEdit}>
+        <button type="button" className="btn outline sm" onClick={()=>setDialog('details')}>Details</button>
+        {editable && <button type="button" className={"btn sm "+(done?"outline":"primary")} onClick={openEdit}>
           {done ? 'Correct Lot' : short ? 'Review Shortage' : 'Complete Lot Making'}
-        </Button>}
+        </button>}
       </footer>
     </article>
 
@@ -191,7 +193,8 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,onSa
           </p>}
         </> : showForm && <>
           <div className="lot-making-edit-grid">
-            <Field label="Lot No." htmlFor={`${id}-lot`}>
+            <Field label={mixedPending ? 'New lot No. (fresh orders)' : 'Lot No.'} htmlFor={`${id}-lot`}
+              hint={mixedPending ? `Existing lot ${lot.existingLots || lot.openLots} stays. New lot for ${lot.mixedFresh.map(m=>m.oid).join(', ')}.` : undefined}>
               <Input id={`${id}-lot`} disabled={busy || identityFixed} value={manual}
                 onChange={event=>{setManual(event.target.value);setCards([]);setError('');}}/>
             </Field>

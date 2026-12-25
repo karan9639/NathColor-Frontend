@@ -810,6 +810,8 @@ table.gs-t tr.gs-tot td{background:var(--surface-2);border-top:2px solid var(--h
 .plan-off td{background:var(--surface-2)}
 .preplan-table td{vertical-align:top}
 .preplan-details{min-width:150px;max-width:320px;white-space:normal;overflow-wrap:anywhere}
+.preplan-actions{margin-top:6px}
+.preplan-lots{margin:0;padding:0;list-style:none;display:grid;gap:4px;min-width:170px}
 
 /* Rule builder */
 .rule-builder{display:flex;flex-direction:column;gap:16px;margin-top:12px}

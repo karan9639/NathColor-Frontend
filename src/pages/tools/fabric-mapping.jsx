@@ -1,8 +1,8 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Check, Search } from 'lucide-react';
-import { requiredFabricRows, mappingCandidates, matchesFabricMappingSearch, matchesFabricMappingStatus, erpFabricRecords, searchErpFabricRecords, reviewKey } from '@/utils/planner-fabric-review';
+import { ArrowRight } from 'lucide-react';
+import { requirementKey, requiredPlanFabrics, requiredFabricRows, mappingCandidates, matchesFabricMappingSearch, matchesFabricMappingStatus, erpFabricRecords, searchErpFabricRecords, reviewKey, stockMatchKey } from '@/utils/planner-fabric-review';
 import { inventoryService } from '@/services/inventory.service';
 import { errorMessage, plannerHttp } from '@/services/http/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -34,49 +34,68 @@ function StockBalance({ row }) {
     if(row.currentStock<=0)return <span className="text-accent">Stock short · {kg(row.currentStock)}</span>;
     return <span className="tabular">{kg(row.currentStock)} <span className="text-xs text-muted-foreground">reported</span></span>;
 }
+function specText(spec) {
+    return [spec?.gsm && spec.gsm+' GSM',spec?.width && spec.width+' mm',spec?.construction].filter(Boolean).join(' · ');
+}
 function SaveMappingDialog({ row, target, targetId, onClose, onSaved }) {
     const qc = useQueryClient();
-    const { isAdmin, can } = useAuth();
-    const [name, setName] = useState(target || row.ERP_Name || '');
+
+    const [input, setName] = useState();
     const [bulk,setBulk]=useState([]);
     const [addAlias,setAddAlias]=useState(true);
-    const [selectedId,setSelectedId] = useState(targetId||'');
-    const [reason, setReason] = useState('');
-    const typed = useDeferredValue(name);
+    const [selectedId,setSelectedId] = useState(targetId);
     const erpNames = useQuery({queryKey:['erp-names'],queryFn:({signal})=>inventoryService.erpGreigeNames({signal})});
     const mappingRows = useQuery({queryKey:mappingQuery,staleTime:15000,queryFn:inventoryService.fabricMappings});
     const requirements = useQuery({queryKey:[...deferredQuery,'plan'],staleTime:15000,queryFn:({signal})=>readReview('plan',signal),enabled:row.sourceUnit==='U-2'});
     const erpRecords = useMemo(()=>erpFabricRecords([...(targetId?[{FabricName:target,FabricId:targetId}]:[]),
         ...(requirements.data?.byFabric||[]).filter(r=>r.fabricId).map(r=>({FabricName:r.fabric,FabricId:r.fabricId})),
         ...(requirements.data?.unmatched||[]),...(erpNames.data||[])],mappingRows.data||[]),[target,targetId,requirements.data,erpNames.data,mappingRows.data]);
+    const exact=useMemo(()=>{
+        if(target || row.ERP_Name || row.sourceUnit!=='U-2' || !row.FabricId) return;
+        const candidates=erpRecords.filter(r=>r.specToken && reviewKey(r.FabricId)===reviewKey(row.FabricId));
+        return candidates.length===1 ? candidates[0] : undefined;
+    },[target,row,erpRecords]);
+    const name=input ?? target ?? (row.ERP_Name || exact?.FabricName || '');
+    const typed=useDeferredValue(name);
     const erpResults = useMemo(()=>searchErpFabricRecords(erpRecords,typed).slice(0,12),[erpRecords,typed]);
-    const ids = erpRecords.filter(record=>record.FabricId&&reviewKey(record.FabricName)===reviewKey(name));
-    const erpId = targetId || (ids.length===1 ? ids[0].FabricId : ids.find(record=>record.FabricId===selectedId)?.FabricId);
+    const matching=useMemo(()=>erpRecords.filter(r=>stockMatchKey(r.FabricName)===stockMatchKey(name)),[erpRecords,name]);
+    const ids=matching.filter(r=>r.FabricId);
+    const erpId = target ? (targetId || '') : selectedId ?? (input===undefined && exact ? exact.FabricId : matching.length===1 ? matching[0].FabricId : undefined);
+    const record=(!target && erpId===undefined) ? undefined : matching.find(r=>reviewKey(r.FabricId)===reviewKey(erpId));
+    const specs=[record?.spec,...(record?.measurements||[])].filter(Boolean);
+    const approvals=(row.specApprovals||[]).filter(a=>stockMatchKey(a.name)===stockMatchKey(name) && a.erpId===reviewKey(erpId));
+    const verified=approvals.length && (record?.measurements||[{gsm:0,width:0}]).every(m=>
+        approvals.some(a=>a.gsm===m.gsm && a.width===m.width &&
+          (a.stockGsm==null || a.stockGsm===row.spec?.gsm) && (a.stockWidth==null || a.stockWidth===row.spec?.width)));
+    const differs=row.sourceUnit==='U-2' && !verified && (!!approvals.length || ['gsm','width','construction'].some(k=>
+        new Set([row.spec?.[k],row.referenceSpec?.[k],...specs.map(spec=>spec[k])].filter(Boolean)).size>1));
+    const details=[...new Set(specs.map(specText).filter(Boolean))];
     const aliasOption=row.sourceUnit==='U-2' && row.ERP_Name && !row.mappingConflict && reviewKey(row.ERP_Name)!==reviewKey(name);
     const correction = row.mappingConflict || (!addAlias || !aliasOption) && (!!row.ERP_Name && reviewKey(row.ERP_Name) !== reviewKey(name));
-    const canBulk=row.sourceUnit==='U-2' && !correction && (!row.ERP_Name || aliasOption && addAlias);
+    const canBulk=row.sourceUnit==='U-2' && !row.mappingConflict && (!row.ERP_Name || aliasOption && addAlias);
     const save = useMutation({
-        mutationFn: () => inventoryService.saveFabricMapping(row, name.trim(), reason.trim(),!!aliasOption && addAlias,canBulk?bulk:[],erpId),
+        mutationFn: () => inventoryService.saveFabricMapping(row, name.trim(), '', !(aliasOption && !addAlias),canBulk?bulk:[],erpId,record?.specToken,!!differs),
         onSuccess: () => {
-            for (const queryKey of [mappingQuery, ['erp-names'], ['greige-stock'], deferredQuery]) void qc.invalidateQueries({ queryKey });
+            for (const queryKey of [mappingQuery, ['erp-names'], ['greige-stock'], ['stock-commitments'], deferredQuery]) void qc.invalidateQueries({ queryKey });
             onSaved(name.trim());
         },
     });
-    const knownName = row.sourceUnit !== 'U-2' || !!target || erpRecords.some(record => reviewKey(record.FabricName) === reviewKey(name));
-    const valid = knownName && !!name.trim() && (!ids.length || !!erpId) && (!correction || (isAdmin && reason.trim().length >= 5));
+    const knownName = row.sourceUnit !== 'U-2' || !!target || !!matching.length;
+    const valid = knownName && !!name.trim() && (!!target || !ids.length || !!erpId || !!record?.specToken) &&
+        (row.sourceUnit!=='U-2'||erpNames.isSuccess);
     const close = () => { if (!save.isPending) onClose(); };
     return <Dialog open onOpenChange={open => { if (!open) close(); }} title={target ? 'Verify fabric match' : 'Map fabric'}
         description={row.sourceUnit + ' · ' + row.FabricName + (row.FabricId ? ' · '+row.FabricId : '')}
-        footer={<><Button variant="outline" onClick={close} disabled={save.isPending}>Back</Button><Button form="save-fabric" type="submit" disabled={!valid} loading={save.isPending}>Verify and save</Button></>}>
+        footer={<><Button variant="outline" onClick={close} disabled={save.isPending}>Back</Button><Button form="save-fabric" type="submit" disabled={!valid} loading={save.isPending}>Save</Button></>}>
         <form id="save-fabric" className="space-y-4" onSubmit={event => { event.preventDefault(); if (valid && !save.isPending) save.mutate(); }}>
             <div className="rounded-lg bg-muted px-4 py-3 text-sm"><StockBalance row={row}/>{row.stockAsOf && <span className="ml-1 text-xs text-muted-foreground"> · {row.stockAsOf}</span>}</div>
             {target ? <div><p className="text-xs font-medium text-muted-foreground">Required ERP fabric</p><p className="font-semibold break-words">{target}{targetId?' · '+targetId:''}</p></div> :
                 <div className="space-y-2">
-                    <Field label="Search ERP fabrics" htmlFor="mapping-erp"><Input id="mapping-erp" value={name} maxLength={500} onChange={e => {setSelectedId('');setName(e.target.value)}} placeholder="Fabric ID, ERP name, or alias"/></Field>
+                    <Field label="Search ERP fabrics" htmlFor="mapping-erp"><Input id="mapping-erp" value={name} maxLength={500} onChange={e => {setSelectedId(undefined);setName(e.target.value)}} placeholder="Fabric ID, ERP name, or alias"/></Field>
                     {erpNames.isPending||mappingRows.isPending ? <p role="status" className="text-xs text-muted-foreground">Loading ERP fabric records…</p> :
                         erpNames.isError||mappingRows.isError ? <p role="alert" className="text-sm text-danger">{errorMessage(erpNames.error||mappingRows.error)}</p> :
                         typed.trim() ? erpResults.length ? <div className="max-h-56 divide-y divide-border overflow-auto rounded-lg border border-border" aria-label="ERP fabric search results">
-                            {erpResults.map(record=><button type="button" key={stockKey(record)} aria-pressed={reviewKey(name)===reviewKey(record.FabricName) && (!record.FabricId || erpId===record.FabricId)}
+                            {erpResults.map(record=><button type="button" key={stockKey(record)} aria-pressed={reviewKey(name)===reviewKey(record.FabricName) && erpId===record.FabricId}
                                 onClick={()=>{setSelectedId(record.FabricId);setName(record.FabricName)}} className="block w-full px-3 py-2 text-left hover:bg-muted aria-pressed:bg-muted">
                                 <span className="block break-words text-sm font-medium">{record.FabricName}</span>
                                 {record.FabricId&&<span className="block text-xs text-muted-foreground">Fabric ID · {record.FabricId}</span>}
@@ -85,10 +104,17 @@ function SaveMappingDialog({ row, target, targetId, onClose, onSaved }) {
                         </div> : <p className="text-xs text-muted-foreground">No ERP records match. {row.sourceUnit === 'U-2' ? 'Select an existing ERP name or map the order from Required fabrics.' : 'You can still enter a verified fabric name.'}</p> :
                         <p className="text-xs text-muted-foreground">Type an ID, fabric name, or alias to find ERP records.</p>}
                 </div>}
+            {row.sourceUnit==='U-2' && <div className="space-y-1 text-sm">
+                {specText(row.spec) && <p>U-2 · {specText(row.spec)}</p>}
+                {specText(row.referenceSpec) && <p>Existing ERP names · {specText(row.referenceSpec)}</p>}
+                {!!details.length && <p>ERP · {details.join(' / ')}</p>}
+                {target && erpNames.isError && <p role="alert" className="text-danger">{errorMessage(erpNames.error)}</p>}
+                {differs && <p role="status" className="text-accent">GSM, width or construction differs. Saving records that you confirmed these fabrics are the same.</p>}
+            </div>}
             {aliasOption && <Field label="Existing ERP name" htmlFor="alias-mode">
               <Select id="alias-mode" value={addAlias?'add':'replace'} onChange={e=>setAddAlias(e.target.value==='add')}>
                 <option value="add">Add alias · keep {row.ERP_Name}</option>
-                {isAdmin && <option value="replace">Replace mapping and clear previous aliases</option>}
+                <option value="replace">Replace mapping and clear previous aliases</option>
               </Select>
             </Field>}
             {canBulk && !!erpResults.length && <details><summary>Apply to more ERP names ({bulk.length})</summary>
@@ -100,15 +126,11 @@ function SaveMappingDialog({ row, target, targetId, onClose, onSaved }) {
             {correction && <div className="space-y-2">
                 <p className="text-sm text-accent">Current mapping · {row.ERP_Name || row.workbookERPName || 'conflicting workbook names'}</p>
                 {row.workbookERPName && row.workbookERPName !== row.ERP_Name && <p className="text-xs text-muted-foreground">Workbook · {row.workbookERPName}</p>}
-                {isAdmin ? <Field label="Correction evidence" htmlFor="mapping-reason"><Input id="mapping-reason" value={reason} maxLength={300} onChange={e => setReason(e.target.value)} placeholder="Store reference or verified specification"/></Field> :
-                    <p className="text-sm">Ask an administrator to record this correction.</p>}
+                <p className="text-sm">Saving replaces it. The change is kept in the mapping history.</p>
             </div>}
-            {!targetId && ids.length>1 && <Field label="ERP Fabric ID" htmlFor="erp-id"><Select id="erp-id" value={selectedId} onChange={e=>setSelectedId(e.target.value)}>
+            {!target && ids.length>1 && ids.length===matching.length && <Field label="ERP Fabric ID" htmlFor="erp-id"><Select id="erp-id" value={selectedId||''} onChange={e=>setSelectedId(e.target.value)}>
                 <option value="">Select Fabric ID</option>{ids.map(r=><option key={r.FabricId}>{r.FabricId}</option>)}
             </Select></Field>}
-            {!correction && row.sourceUnit==='U-2' && can({allowedRoles:['master']}) &&
-              <details><summary>Verify a label difference</summary><Input aria-label="Specification reference" value={reason} maxLength={300} onChange={e=>setReason(e.target.value)} placeholder="Specification reference"/></details>}
-            <p className="text-sm">Check GSM, width and construction before saving.</p>
             {save.isError && <p role="alert" className="rounded-lg bg-danger-soft p-3 text-sm text-danger">{errorMessage(save.error)}</p>}
         </form>
     </Dialog>;
@@ -156,7 +178,7 @@ function CandidateDialog({ target, targetId, onClose, onSaved }) {
     const mappings = useQuery({queryKey:mappingQuery,staleTime:15000,queryFn:inventoryService.fabricMappings});
     const candidates = useMemo(() => mappingCandidates((mappings.data ?? []).filter(row => row.sourceUnit === 'U-2'), target, typed,targetId), [mappings.data, target, typed,targetId]);
     if (selected) return <SaveMappingDialog key={stockKey(selected)} row={selected} target={target} targetId={targetId} onClose={() => setSelected(null)} onSaved={onSaved}/>;
-    return <Dialog open onOpenChange={open => { if (!open) onClose(); }} title="Match fabric" description={target} className="sm:max-w-2xl">
+    return <Dialog open onOpenChange={open => { if (!open) onClose(); }} title="Match fabric" description={[target,targetId].filter(Boolean).join(' · ')} className="sm:max-w-2xl">
         <div className="space-y-4">
             {!can({allowedRoles:['unit2','master']}) && <p>Ask a U-2 stock user or administrator to save the match.</p>}
             <Field label="Search U-2 IDs, names, and aliases" htmlFor="match-search"><Input id="match-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Fabric ID, name, or alias"/></Field>
@@ -167,6 +189,7 @@ function CandidateDialog({ target, targetId, onClose, onSaved }) {
                         className="flex w-full items-center justify-between gap-4 p-3 text-left hover:bg-muted focus-visible:-outline-offset-2 disabled:opacity-60">
                         <span className="min-w-0"><span className="block break-words text-sm font-medium">{row.FabricName}</span>
                             {row.FabricId&&<span className="block text-xs text-muted-foreground">Fabric ID · {row.FabricId}</span>}
+                            {specText(row.spec)&&<span className="block text-xs text-muted-foreground">{specText(row.spec)}</span>}
                             <span className="block text-xs text-muted-foreground">{row.sourceUnit} · <StockBalance row={row}/></span>
                             {row.aliases?.length>0&&<span className="block break-words text-xs text-muted-foreground">{row.aliases.slice(0,3).join(' · ')}</span>}</span>
                         <span className="shrink-0"><MappingStatus row={row}/></span>
@@ -182,37 +205,32 @@ async function readReview(scope, signal) {
     if (data?.ok !== true) throw new Error(data?.error || 'Unable to read the saved plan.');
     return data;
 }
-const requirementKey = row => JSON.stringify([reviewKey(row.fabric),reviewKey(row.fabricId)]);
 const requiredColumns = [
     { key:'fabric', label:'Required fabric',render:r=>[r.fabric,r.fabricId].filter(Boolean).join(' · '), className:'whitespace-normal' },
     { key:'suggested', label:'Suggested U-2 fabric', render:r=>r.suggested||'—' },
     { key:'lots', label:'Lots', align:'right' },
     { key:'kg', label:'Required KG', align:'right', render:row => kg(row.kg) },
 ];
-function PlannerFabricReview({ scope, requestedFabric }) {
+function PlannerFabricReview({ scope, requestedFabric, requestedId }) {
     const {can}=useAuth();
     const allowed=can({allowedRoles:['unit2','master']});
     const issueScope = scope === 'issue';
     const review = useQuery({queryKey:[...deferredQuery,scope],queryFn:({signal}) => readReview(scope,signal),staleTime:0,refetchInterval:({state:{data:d}})=>d?.issue?.stale || d?.stockSynced===false || d?.issue?.stockSynced===false ? 10000 : false});
-    const [selection, setSelection] = useState(allowed&&requestedFabric?{fabric:requestedFabric}:null);
+    const [selection, setSelection] = useState(allowed&&requestedFabric?{fabric:requestedFabric,fabricId:requestedId}:null);
     const [saved, setSaved] = useState(new Set());
     const data = review.data;
     const report = issueScope ? data?.issue?.greigeReport : data?.report;
     const required = useMemo(() => {
         if (issueScope) return requiredFabricRows(data?.issue).map(row=>({...row,suggested:row.mappingConflict?'Check mapping':data?.issue?.suggest?.[row.fabric]}));
-        if (!report?.ok) return [];
-        const rows=(data?.byFabric||[]).filter(r=>String(r.key).startsWith('unmatched:') && r.stock==null);
-        if(rows.length)return rows.map(r=>({...r,kg:r.need,suggested:data?.suggest?.[r.fabric]}));
-        return (data?.unmatched||[]).map(fabric=>({fabric,suggested:data?.suggest?.[fabric]}));
-    }, [data, issueScope, report?.ok]);
-    const matches=selection?required.filter(r=>reviewKey(r.fabric)===reviewKey(selection.fabric) &&
+        return requiredPlanFabrics(data);
+    }, [data, issueScope]);
+    const matches=selection?required.filter(r=>stockMatchKey(r.fabric)===stockMatchKey(selection.fabric) &&
         (!selection.fabricId||reviewKey(r.fabricId)===reviewKey(selection.fabricId))):[];
-    const target=matches.length===1?matches[0]:null;
+    const target=matches.length===1 ? matches[0] : matches.find(row=>requirementKey(row)===requirementKey(selection));
     const back = issueScope ? '/planning/jki-dyeing/issue' : '/planning/jki-dyeing/greige/short';
     const stale = data?.issue?.stale || data?.issue?.stockSynced === false || data?.stockSynced === false;
     function actionFor(row) {
-        return stale && saved.has(requirementKey(row)) ? <span className="inline-flex items-center gap-1 text-xs font-medium text-success"><Check aria-hidden="true" size={14}/>Saved</span> :
-            <Button size="sm" variant="outline" onClick={() => setSelection(row)}>Map</Button>;
+        return <Button size="sm" variant="outline" onClick={() => setSelection(row)}>Map</Button>;
     }
     return <>
         <PageHeader title="Fabric Mapping" description={issueScope ? 'Unresolved fabrics on the selected issue day.' : 'Unresolved fabrics in the displayed shortage horizon.'}
@@ -220,10 +238,10 @@ function PlannerFabricReview({ scope, requestedFabric }) {
         {review.isPending ? <LoadingState label="Loading required fabrics…"/> : review.isError ? <ErrorState message={errorMessage(review.error)} onRetry={() => review.refetch()}/> :
             !report?.ok ? <Panel><EmptyState title="Verify greige stock" description={report?.error || 'Open Planning Data to review the stock reports.'} action={<Link className={linkButton} to="/planning/jki-dyeing/nath">Planning Data</Link>}/></Panel> : <>
                 {(saved.size > 0 || stale) && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
-                    <p>{saved.size > 0 ? 'Mapping saved for all matching orders. Stock updates after the planner refreshes.' : 'Saved stock review. Generate a current plan before issuing.'}</p>
+                    <p>{saved.size > 0 ? 'Mapping saved. Stock availability is checked separately.' : 'Saved stock review. Generate a current plan before issuing.'}</p>
                     <Link className={linkButton} to="/planning/jki-dyeing/nath">Re-plan<ArrowRight aria-hidden="true" size={16}/></Link>
                 </div>}
-                <DataTable title="Unmatched Fabrics" rows={required} columns={allowed?[...requiredColumns,{key:'action',label:'',sortable:false,render:actionFor}]:requiredColumns}
+                <DataTable title="Unmatched Fabrics" rows={required.filter(row=>!(review.isFetching || stale) || !saved.has(requirementKey(row)))} columns={allowed?[...requiredColumns,{key:'action',label:'',sortable:false,render:actionFor}]:requiredColumns}
                     emptyTitle="All required fabrics matched" mobileRow={row => <div className="flex flex-wrap items-center justify-between gap-3 p-4">
                         <div className="min-w-0 flex-1"><p className="break-words font-medium">{[row.fabric,row.fabricId].filter(Boolean).join(' · ')}</p><p className="mt-1 text-xs text-muted-foreground">{row.lots ?? '—'} lots · {kg(row.kg)}</p></div>{allowed&&actionFor(row)}
                     </div>}/>
@@ -237,7 +255,8 @@ export default function FabricMappingPage() {
     const [params] = useSearchParams();
     const scope = params.get('scope');
     const fabric = params.get('fabric') || params.get('q') || '';
+    const fabricId=params.get('fabricId')||'';
     return scope === 'issue' || scope === 'plan'
-        ? <PlannerFabricReview key={scope + fabric} scope={scope} requestedFabric={fabric}/>
+        ? <PlannerFabricReview key={JSON.stringify([scope,fabric,fabricId])} scope={scope} requestedFabric={fabric} requestedId={fabricId}/>
         : <AllFabricMappings/>;
 }

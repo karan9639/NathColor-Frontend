@@ -1,14 +1,43 @@
 // Read-only review helpers. Similar names are suggestions, never stock aliases.
 export const reviewKey = value => String(value??'').normalize('NFC').trim().replace(/\s+/g,' ').replace(/(\d)\s*(?:''|[“”])/g, '$1"').toUpperCase();
+// Normalize display variations only. Keep numeric boundaries, ratios and article codes.
+export function fabricLabel(value) {
+  return reviewKey(value)
+    .replace(/[()[\]{}]/g,' ').replace(/[‐‑–]/g,'-')
+    .replace(/([A-Z])-(?=[A-Z])/g,'$1 ')
+    .replace(/\s*([/×])\s*/g,'$1')
+    .replace(/(\d)\s*[X×]\s*(?=\d)/g,'$1X')
+    .replace(/(\d+(?:\.\d+)?)\s*(?:G\s*\.?\s*S\s*\.?\s*M\.?|G\/M[²2]|G)(?![A-Z0-9])/g,(_,n)=>Number(n)+'GSM')
+    .replace(/\bG\s*\.?\s*S\s*\.?\s*M\.?\s*[:=-]?\s*(\d+(?:\.\d+)?)\b/g,(_,n)=>Number(n)+'GSM')
+    .replace(/(\d+(?:\.\d+)?)\s*MM\b/g,(_,n)=>Number(n)+'MM')
+    .replace(/\s+/g,' ').trim();
+}
+export const stockMatchKey = name => fabricLabel(name).replace(/(?<!\d) | (?!\d)/g,'');
+
+export const requirementKey = row => JSON.stringify([stockMatchKey(row.fabric),reviewKey(row.fabricId)]);
+export function requiredPlanFabrics(data) {
+  if (!data?.report?.ok) return [];
+  const groups=new Map();
+  for (const row of data.byFabric || []) {
+    if (!String(row.key).startsWith('unmatched:') || row.stock!=null) continue;
+    const key=requirementKey(row);
+    const group=groups.get(key) || {fabric:row.fabric,fabricId:row.fabricId,kg:0,lots:0,suggested:data.suggest?.[row.fabric]};
+    group.kg+=row.need || 0;
+    group.lots+=row.lots || 0;
+    groups.set(key,group);
+  }
+  if (groups.size) return [...groups.values()];
+  return (data.unmatched || []).map(fabric=>({fabric,suggested:data.suggest?.[fabric]}));
+}
 export function issueMappingRequired(row) {
   return row?.mappingRequired===true && row.mark!=='OK' && row.tick!=='NO';
 }
 export function requiredFabricRows(issue) {
   if (!issue || issue.issued || !issue.greigeReport?.ok) return [];
   const groups=new Map();
-  for (const row of issue.rows||[]) {
+  for (const row of [...(issue.rows||[]),...(issue.pending||[])]) {
     if (!issueMappingRequired(row)) continue;
-    const fabric=row.greigeFabric||row.fabric, key=row.fabricId ? JSON.stringify([reviewKey(row.fabricId),reviewKey(fabric)]) : reviewKey(fabric); if(!fabric||!key)continue;
+    const fabric=row.greigeFabric||row.fabric, key=requirementKey({fabric,fabricId:row.fabricId}); if(!fabric)continue;
     const group=groups.get(key)||{fabric,...(row.fabricId?{fabricId:row.fabricId}:{}),lots:0,kg:0,refs:[]};
     if (row.mappingConflict) group.mappingConflict=true;
     group.lots++; group.kg+=Number(row.greigeRequiredKg)||0; group.refs.push(row.ref); groups.set(key,group);
@@ -30,7 +59,10 @@ export function fabricMappingSearchValues(row) {
 export function matchesFabricMappingSearch(row,search='') {
   const terms=search.trim().toUpperCase().split(/\s+/).filter(Boolean);
   if(!terms.length)return true;
-  const hay=fabricMappingSearchValues(row).join(' ').toUpperCase();
+  const labels=fabricMappingSearchValues(row);
+  const normalized=stockMatchKey(search);
+  if(normalized && labels.some(value=>stockMatchKey(value).includes(normalized)))return true;
+  const hay=labels.join(' ').toUpperCase();
   return terms.every(term=>hay.includes(term) || (/^[A-Z0-9-]+$/.test(term) && term.replace(/-/g,'').length>1 &&
     hay.replace(/[^A-Z0-9]/g,'').includes(term.replace(/-/g,''))));
 }
@@ -42,18 +74,20 @@ export function matchesFabricMappingStatus(row,status='all') {
 }
 export function erpFabricRecords(names=[],rows=[]) {
   const records=new Map();
-  const add=(name,id='',aliases=[])=>{
+  const add=(name,id='',aliases=[],details)=>{
     if(typeof name!=='string'||!reviewKey(name))return;
-    const key=JSON.stringify([reviewKey(name),reviewKey(id)]),record=records.get(key)||{FabricName:name,ERP_Name:name,FabricId:'',aliases:[]};
+    const key=JSON.stringify([stockMatchKey(name),reviewKey(id)]),record=records.get(key)||{FabricName:name,ERP_Name:name,FabricId:'',aliases:[]};
     if(!record.FabricId&&(typeof id==='string'||typeof id==='number'))record.FabricId=String(id).trim();
     for(const alias of aliases)if(typeof alias==='string'&&alias.trim()&&reviewKey(alias)!==reviewKey(name)&&!record.aliases.includes(alias.trim()))record.aliases.push(alias.trim());
+    if(details?.specToken) Object.assign(record,{FabricName:name,measurements:details.measurements,specToken:details.specToken});
+    if(details?.spec) record.spec=details.spec;
     records.set(key,record);
   };
   for(const item of names||[]) {
     if(typeof item==='string')add(item);
     else if(item&&typeof item==='object')add(item.ERP_Name||item.FabricName||item.ItemName||item.name,
       idFields.map(field=>item[field]).find(value=>typeof value==='string'||typeof value==='number')||'',
-      fabricMappingSearchValues(item));
+      fabricMappingSearchValues(item),item);
   }
   for(const row of rows||[]) {
     const id=idFields.map(field=>row?.[field]).find(value=>typeof value==='string'||typeof value==='number')||'';
@@ -66,11 +100,13 @@ export function erpFabricRecords(names=[],rows=[]) {
   }
   const identified=new Set();
   for(const row of records.values())if(row.FabricId){
-    const name=reviewKey(row.FabricName);
+    const name=stockMatchKey(row.FabricName);
     identified.add(name);
-    row.aliases.push(...(records.get(JSON.stringify([name,'']))?.aliases||[]));
+    const unnumbered=records.get(JSON.stringify([name,'']));
+    row.aliases.push(...(unnumbered?.aliases||[]));
+    if(unnumbered?.spec && !row.spec)row.spec=unnumbered.spec;
   }
-  return [...records.values()].filter(r=>r.FabricId||!identified.has(reviewKey(r.FabricName))).map(row=>({...row,aliases:[...new Set(row.aliases)]}))
+  return [...records.values()].filter(r=>r.FabricId||r.specToken||!identified.has(stockMatchKey(r.FabricName))).map(row=>({...row,aliases:[...new Set(row.aliases)]}))
     .sort((a,b)=>a.FabricName.localeCompare(b.FabricName));
 }
 export function searchErpFabricRecords(records,search='') {
@@ -82,7 +118,7 @@ export function searchErpFabricRecords(records,search='') {
 }
 function similarity(a,b){
   if(!reviewKey(a)||!reviewKey(b))return 0;
-  if(reviewKey(a)===reviewKey(b))return 1;
+  if(stockMatchKey(a)===stockMatchKey(b))return 1;
   const x=words(a),y=words(b),common=[...x].filter(t=>y.has(t));
   if(!common.some(t=>/[A-Z]/.test(t)))return 0;
   const nx=[...x].filter(t=>/^\d+$/.test(t)),ny=[...y].filter(t=>/^\d+$/.test(t));

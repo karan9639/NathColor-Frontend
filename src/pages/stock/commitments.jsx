@@ -13,7 +13,8 @@ const day=value=>typeof value==='number'?formatDate(new Date(Date.UTC(1899,11,30
 const lot=({ref,day,date})=><ContextLink className="text-primary hover:underline" to={plannerHref('mes')+'?'+new URLSearchParams({day:day||date,ref})}>{ref}</ContextLink>;
 const columns=[{key:'fabric',label:'Fabric',render:row=>[row.fabric,row.fabricId].filter(Boolean).join(' · ')},
   number('reportedKg','Verified stock KG'),number('reservedKg','Reserved KG'),number('withheldKg','Check reservation KG'),number('availableKg','Available KG'),
-  number('requiredKg','Plan requirement KG'),number('shortageKg','Shortage KG'),number('afterPlanKg','After planned work KG')];
+  number('requiredKg','Plan requirement KG'),number('shortageKg','Shortage KG'),number('afterPlanKg','After planned work KG'),
+  {key:'u3AvailableKg',label:'U-3 available KG',render:row=>row.transferMessage ? <span>{formatNumber(row.u3AvailableKg,4)} · {row.transferMessage}</span> : '—'}];
 export default function StockCommitments() {
   const {draft,setDraft,search,page,setPage,params,update}=useUrlSearch();
   const status=params.get('status')||'all';
@@ -39,6 +40,8 @@ export default function StockCommitments() {
       <DataTable title="U-2 availability" columns={columns} rows={data.rows} searchable={false} isLoading={query.isPending}
         serverPagination={{pagination:{totalEntries:data.total,totalPages:pages,currentPage:page,limit},allowAll:false,onPageChange:setPage,
           onPageSizeChange:size=>update({limit:size,page:null})}} emptyTitle="No matching stock balances"/>
+      {data.transfers?.length>0&&status!=='reserved'&&<DataTable title="U-3 transfer review" searchable={false} rows={data.transfers}
+        columns={columns.filter(c=>['fabric','availableKg','shortageKg','u3AvailableKg'].includes(c.key))}/>}
       {data.unmatched.length>0&&<Panel className="space-y-2 p-3">
         <h2 className="font-semibold">Fabrics to match</h2>
         <ul className="flex flex-wrap gap-3 text-sm">{data.unmatched.map((row,i)=>{

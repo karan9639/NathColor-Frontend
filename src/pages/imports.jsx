@@ -1,6 +1,6 @@
 import { useAuth } from '@/hooks/useAuth';
 import { SOURCE_REPORTS } from '@/constants/navigation';
-import { saveStockAutomatically, saveOpeningAutomatically } from '@/utils/automatic-import';
+import { saveOpeningAutomatically } from '@/utils/automatic-import';
 import { readU2StockTable } from '@/utils/u2-stock-import';
 import { localPageSize } from '@/utils/all-page-size';
 import { isCalendarDate, todayISO } from '@/utils/plant-date';
@@ -90,11 +90,11 @@ function ImportPage({ def, kind }) {
     const closingRows = useRef([]);
 
     const finishParse = async (sourceRows, warnings = [], prepared, signal) => {
-        setImportWarnings(warnings);
         const normalized = prepared ?? normalizeRecords(def, sourceRows);
         if (!Array.isArray(normalized?.rows) || !Array.isArray(normalized?.errors)) {
             throw new Error('ERP validation returned invalid rows/errors. Check the selected report format.');
         }
+        setImportWarnings([...warnings,...(normalized.warnings||[])]);
         const { rows: rawClean, errors, duplicateRows: repeated = 0 } = normalized;
         if (def.endpoint === '/insertClosedJobCards') closingRows.current = sourceRows;
         let clean = rawClean;
@@ -191,7 +191,7 @@ function ImportPage({ def, kind }) {
     const sessionModule = SESSION_MODULE[def.backend] ?? SESSION_MODULE[def.endpoint];
     const allowSkippedRows = sessionModule && !def.knittingFormat;
     const upload = useMutation({
-        mutationFn: async () => {
+        mutationFn: async ({ stockChoice } = {}) => {
             const { reportAsOf, baseline } = snapshotUploadMetadata({ datedSnapshot, printedDate, operatorDate });
             if (def.fullOpeningSnapshot && !openingMetadata.allowed) throw new Error('Enter the report date and unit.');
             setUploadError(null);
@@ -223,9 +223,9 @@ function ImportPage({ def, kind }) {
                 const source = { reportUnit:reportUnit||undefined, stockTime:printedDate&&printedTime||undefined,
                     ...(def.backend === 'greige-u3' && stockDetail ? { stockDetail } : {}) };
                 const send = mode => def.backend === 'yarn' ? yarnService.createImportedYarnStock(rows, period, false)
-                    : def.backend === 'greige-u2' ? greigeStockService.createU2(rows, reportAsOf, baseline, false, mode, source)
-                    : greigeStockService.createU3(rows, reportAsOf, baseline, false, mode, source);
-                return saveStockAutomatically(send, stockMode, isGreige);
+                    : def.backend === 'greige-u2' ? greigeStockService.createU2(rows, reportAsOf, baseline, stockChoice === 'replace', mode, source)
+                    : greigeStockService.createU3(rows, reportAsOf, baseline, stockChoice === 'replace', mode, source);
+                return await send(stockChoice === 'merge' ? 'merge' : stockMode);
             }
             const send = metadata => importsService.postRows(def.endpoint, rows, { ...def.extra, ...(def.fullOpeningSnapshot ?
                 {...metadata,reportFrom:openingFrom||undefined,reportTime:printedDate&&printedTime||undefined,confirmShrink:false,sourceFile:file?.name || ''} : {}) });
@@ -238,6 +238,7 @@ function ImportPage({ def, kind }) {
             setFile(null);
             setPaste('');
             if (res?.archivedReferenceRows > 0) toast.warning('Reference archived only — no active Job Cards were saved.');
+            else if (res?.skippedRows?.length) toast.warning('Job Cards report saved with exceptions. Review the skipped rows below.');
             else toast.success(String(res?.message ?? 'Import complete'));
             // New ERP data can change any page (dashboard, trackers, stock, reports), so every cached page is refreshed.
             void queryClient.invalidateQueries();
@@ -302,7 +303,7 @@ function ImportPage({ def, kind }) {
           if(reviewRef.current){reviewRef.current.open=true;reviewRef.current.scrollIntoView({block:'start'});}
         } : undefined}
         onImport={()=>{
-          if(canUpload && !savingReport.current){savingReport.current=true;upload.mutate();}
+          if(canUpload && !savingReport.current){savingReport.current=true;upload.mutate({});}
         }}
         progress={parsing ? {total:1,indeterminate:true,label:'Reading and checking report…'} : progress}>
         {rows.length > 0 && (def.fullOpeningSnapshot || isGreige) && <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
@@ -347,7 +348,7 @@ function ImportPage({ def, kind }) {
       </Panel>
       {duplicateRows > 0 && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{duplicateRows} repeated identical job-card row(s) skipped during preview. Distinct orders sharing the same Job Card No. are retained.</p>}
       {def.backend === 'greige-u2' && rows.length > 0 && <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground"><span>{rows.filter(r=>r.erpFabricName).length} mapping names in file</span><span>{rows.filter(r=>!r.erpFabricName).length} without mapping in file</span><span>{rows.filter(r=>r.currentStock<0).length} negative adjustments retained</span></div>}
-      {uploadError && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800"><strong>Could not import. </strong><span>{uploadError.code==='REPLICA_SET_REQUIRED'?'Database is not ready. Contact your administrator.':uploadError.code==='JOBCARD_LEGACY_INDEX'?'Job Card database needs an index update. Contact your administrator.':uploadError.message}</span>{file && rows.length>0 && <p className="mt-1 text-xs">The file is still selected.</p>}{['REPLICA_SET_REQUIRED','JOBCARD_LEGACY_INDEX'].includes(uploadError.code)&&<details className="mt-2"><summary>Technical details</summary><p>{uploadError.message}</p><p>Back up MongoDB before running the documented database setup or migration.</p></details>}</div>}
+      {uploadError && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800"><strong>Could not import. </strong><span>{uploadError.code==='REPLICA_SET_REQUIRED'?'Database is not ready. Contact your administrator.':uploadError.code==='JOBCARD_LEGACY_INDEX'?'Job Card database needs an index update. Contact your administrator.':uploadError.message}</span>{isGreige && uploadError.code==='STOCK_SHRINK_CONFIRM' && <div className="mt-2 flex flex-wrap gap-2">{[['replace','Replace stock'],['merge','Save as stock update']].map(([stockChoice,label])=><Button key={stockChoice} size="sm" variant="outline" disabled={upload.isPending||!canUpload} onClick={()=>{if(!savingReport.current){savingReport.current=true;upload.mutate({stockChoice});}}}>{label}</Button>)}</div>}{file && rows.length>0 && <p className="mt-1 text-xs">The file is still selected.</p>}{['REPLICA_SET_REQUIRED','JOBCARD_LEGACY_INDEX'].includes(uploadError.code)&&<details className="mt-2"><summary>Technical details</summary><p>{uploadError.message}</p><p>Back up MongoDB before running the documented database setup or migration.</p></details>}</div>}
       {!!issues.length && <details className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" open={!allowSkippedRows || (!rows.length && !result)}>
           <summary className="cursor-pointer font-medium">{issues.length} invalid {issues.length===1?'row':'rows'} {allowSkippedRows ? (result?'skipped':'will be skipped') : '— correct the file'}</summary>
           <ul className="mt-2 max-h-40 list-disc space-y-1 overflow-auto pl-5">{issues.slice(0,30).map((issue,index)=><li key={index}>{issue}</li>)}</ul>
@@ -372,13 +373,17 @@ function ImportPage({ def, kind }) {
       /></div></details>}
       {result && <>
           {def.fullOpeningSnapshot && <div role="status" className="rounded-lg border border-border bg-surface p-4 text-sm">
-            <p className="font-semibold">{result.archivedReferenceRows > 0 ? 'Saved for reference' : result.duplicate ? 'Job Cards report already saved' : result.completeSnapshot ? 'All open Job Cards saved' : 'Job Cards update saved'}</p>
+            <p className="font-semibold">{result.archivedReferenceRows > 0 ? 'Saved for reference' : result.duplicate ? 'Job Cards report already saved' : result.skippedRows?.length ? 'Job Cards report saved with exceptions' : result.completeSnapshot ? 'All open Job Cards saved' : 'Job Cards update saved'}</p>
             <p className="mt-1 text-muted-foreground">{result.archivedReferenceRows > 0 ? 'For planning, export a current Job Cards report for the same unit.' : `${result.created ?? 0} added · ${result.updated ?? 0} updated · ${result.unchanged ?? 0} unchanged. Open Planning Overview and click Generate Plan.`}</p>
+            {!!result.skippedRows?.length && <details className="mt-2 text-amber-900">
+              <summary className="cursor-pointer">{result.skippedRows.length} Job Card issues · Correct the ERP rows and upload the complete report again</summary>
+              <ul className="max-h-64 overflow-auto">{result.skippedRows.map((x,i)=><li key={i}>{x.orderId && 'Order '+x.orderId+' · '}{x.reason}</li>)}</ul>
+            </details>}
             <div className="mt-2"><Link className="font-medium text-primary hover:underline" to="/planning/jki-dyeing">Open Planning Overview</Link></div>
           </div>}
           {isGreige && <div role="status" className="rounded-lg border border-border bg-surface p-4 text-sm">
             <p className="font-semibold">{result.duplicateReport ? 'This stock report was already imported' : result.stockComplete ? 'Full stock report saved' : 'Stock updated. Items not in this report were kept'}</p>
-            <p className="mt-1 text-muted-foreground">{result.totalItems} current records · {result.created} added · {result.updated} updated · {result.unchanged} unchanged · {result.retained} kept from earlier reports.</p>
+            <p className="mt-1 text-muted-foreground">{result.totalItems} current records · {result.created} added · {result.updated} updated · {result.unchanged} unchanged{result.stockComplete ? '' : ` · ${result.retained} kept from earlier reports`}.</p>
             <p className="mt-1 text-muted-foreground">{result.note}</p>
             <div className="mt-2"><Link className="font-medium text-primary hover:underline" to="/planning/jki-dyeing">Open Planning Overview</Link></div>
           </div>}

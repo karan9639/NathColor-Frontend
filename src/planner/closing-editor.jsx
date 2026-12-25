@@ -1,9 +1,11 @@
+import { MachineHold } from './machine-hold.jsx';
 import { nowLocalDateTime, todayISO } from '../utils/plant-date.js';
 import { useId, useRef, useState } from 'react';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select, Textarea } from '@/components/ui/field';
 import { plannerHref } from './navigation.js';
+import { compactIds } from './issue-plan.jsx';
 
 const batchStatuses = [['Done','Done'], ['Part done','Part'], ['Not done','Not Done']];
 const lineStatuses = [...batchStatuses, ['Hold','Hold'], ['Closed','Closed']];
@@ -16,7 +18,7 @@ const FACTORY = [
   ['GREIGE NOT READY',{status:'Not done',reason:'Greige not ready'},'Goes to the Plan Hold List until the greige is ready or the release date.'],
   ['LAB DIP NOT OK',{status:'Not done',reason:'Lab dip not OK'},'Goes to the Plan Hold List until the lab dip is OK or the release date.'],
   ['SHADE NOT OK-RE DYE',{status:'Not done',reason:'Shade not OK - re-dye'},'The same lot is planned again first, with its own fabric.'],
-  ['HOLD',{status:'Not done',reason:'Hold'},'Goes to the Plan Hold List until it is released or the release date.'],
+  ['HOLD',{status:'Not done',reason:'Hold'},'Stays on the Plan Hold List until manually released.'],
 ];
 const MORE = [['PART DONE',{status:'Part done'},'The dyed KG goes to Finishing. The balance is planned again.'],
   ['OTHER REASON',{status:'Not done',reason:''},'The lot is planned again.']];
@@ -46,8 +48,11 @@ function Reason({reasons, current, onChange}) {
   </Select></Field>;
 }
 
-const FACTS = [['Brand','brand'],['GSM','gsm'],['UOM','uom'],['Ref PO No.','refPo']];
+// Ref PO No. is shown in Batch details and exported to Excel; the cards do not repeat it.
+const CARD_FACTS = [['Brand','brand'],['GSM','gsm'],['UOM','uom']];
+const FACTS = [...CARD_FACTS,['Ref PO No.','refPo']];
 const factText = text => text || 'Not available';
+const erpNote = erp => !erp ? '' : [erp.linked<erp.orders?erp.linked+' of '+erp.orders+' orders have an ERP card':'',erp.possible?.length?(erp.linked?'Other ERP lots of these orders: ':'ERP lots of this order, batch not stated: ')+compactIds(erp.possible.join(', '),4):'',erp.closedKg>0?'ERP closed '+value(erp.closedKg)+' KG':''].filter(Boolean).join(' · ');
 
 // Each order with its own values. KG is recorded once for the batch, so it is not repeated here.
 function OrderDetails({orders}) {
@@ -67,9 +72,9 @@ function OrderDetails({orders}) {
 function BatchDetails({lot, formatDate, onClose}) {
   const entry = lot.entry;
   const values = [
-    ['Order IDs',lot.ids],['Job Cards',(lot.jobCards || []).join(', ')],
+    ['Manual Lot No.',entry?.lots||lot.openLots],['Job Card No.',(lot.jobCards || []).join(', ')],['Order IDs',lot.ids],
     ...FACTS.map(([label,key])=>[label,factText(lot.facts?.[key])]),
-    ['Planned metres',lot.planMtr>0?value(lot.planMtr):''],['Physical lot',entry?.lots||lot.openLots],
+    ['Planned metres',lot.planMtr>0?value(lot.planMtr):''],
     ['Shade reference',lot.swatch],['Dyeing date',formatDate(entry?.dyed_on)],['Dyeing time',entry?.dyed_time],
     ['Actual machine',entry?.actual_mc],['Handed to',entry?.bunch_to],['Handover date',formatDate(entry?.bunch_on)],
     ['Finishing date',formatDate(lot.finishedOn)],['Saved by',entry?.by],
@@ -118,8 +123,8 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const [draft,setDraft] = useState(()=>({
-    kg:entry.kg_done ?? '', reason:wordOf(entry)==='OTHER REASON' ? entry.reason || '' : '', remarks:entry.remarks || '', releaseOn:formatDate(entry.release_on) || '',
-    lots:entry.lots || original.openLots || '', dyedOn:formatDate(entry.dyed_on) || String(original.batchEnd||'').slice(0,10),
+    kg:entry.kg_done ?? original.erpLot?.closedKg ?? '', reason:wordOf(entry)==='OTHER REASON' ? entry.reason || '' : '', remarks:entry.remarks || '', releaseOn:formatDate(entry.release_on) || '',
+    lots:entry.lots || original.openLots || '', dyedOn:formatDate(entry.dyed_on) || String(original.batchEnd||'').slice(0,10) || formatDate(original.erpLot?.closedOn) || '',
     actualMachine:entry.actual_mc || original.loadedMachine || '', dyedTime:entry.dyed_time || (entry.dyed_on ? '' : String(original.batchEnd||'').slice(11,16)),
     bunchOn:formatDate(entry.bunch_on), bunchTo:entry.bunch_to || '',
     weights:numberObject(entry.allocation_kg), quantities:numberObject(entry.order_quantities),
@@ -219,7 +224,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
               <option value="">Select a status</option><StatusOptions blocked={!!preparation}/>
             </Select>
           </Field>
-          {HELD.has(word) && <Field label="Release date (optional)" hint="The lot returns to planning on this date. Without a date it waits until it is released.">
+          {HELD.has(word) && <Field label={word==='HOLD'?'Review date (optional)':'Release date (optional)'} hint={word==='HOLD'?'Release manually when ready.':'The lot returns to planning on this date. Without a date it waits until it is released.'}>
             <Input type="date" min={todayISO()} value={draft.releaseOn} onChange={e=>change('releaseOn',e.target.value)}/>
           </Field>}
           {word==='OTHER REASON' && <Reason reasons={reasons} current={draft.reason} onChange={next=>change('reason',next)}/>}
@@ -230,7 +235,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
                   onChange={e=>change('weights',{...draft.weights,[share.id]:e.target.value})}/>
               </Field>)}
               <p className="text-sm font-medium">{value(sharedKg)} KG total</p>
-            </div>:<Field label="Actual dyed KG" hint={value(original.kg)+' KG planned'} required>
+            </div>:<Field label="Actual dyed KG" hint={value(original.kg)+' KG planned'+(original.erpLot?.closedKg>0?' · '+value(original.erpLot.closedKg)+' KG closed in the ERP':'')} required>
               <Input type="number" min="0" step="any" value={draft.kg} onChange={e=>change('kg',e.target.value)}/>
             </Field>}
             {belowPlan && <div className="grid gap-3 rounded-lg border border-border p-3">
@@ -250,7 +255,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
             <div>
               <h3 className="text-sm font-semibold break-words">Order {nameOf(line)}</h3>
               <p className="text-sm break-words">{[line.cust,line.colour].filter(Boolean).join(' · ')}</p>
-              <p className="text-xs break-words text-muted-foreground">{FACTS.map(([label,key])=>label+': '+factText(line[key==='uom'?'orderUom':key])).join(' · ')}</p>
+              <p className="text-xs break-words text-muted-foreground">{CARD_FACTS.map(([label,key])=>label+': '+factText(line[key==='uom'?'orderUom':key])).join(' · ')}</p>
               <p className="text-xs text-muted-foreground">{line.planQty!=null?value(line.planQty)+' '+line.uom+' · ':''}{value(line.planKg)} KG planned</p>
             </div>
             {canEdit ? <div className="grid gap-3 sm:grid-cols-2">
@@ -271,8 +276,8 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
         })}</div>}
         {canEdit && positive && !clear && <>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Actual dyeing date" required hint={!entry.dyed_on&&original.batchEnd?'From the recorded batch end':undefined}><Input type="date" max={today} value={draft.dyedOn} onChange={e=>change('dyedOn',e.target.value)}/></Field>
-            <Field label="Physical lot number"><Input value={draft.lots} onChange={e=>change('lots',e.target.value)}/></Field>
+            <Field label="Actual dyeing date" required hint={entry.dyed_on?undefined:original.batchEnd?'From the recorded batch end':original.erpLot?.closedOn?'ERP closing date. Correct it if the lot was dyed on another day.':undefined}><Input type="date" max={today} value={draft.dyedOn} onChange={e=>change('dyedOn',e.target.value)}/></Field>
+            <Field label="Manual Lot No."><Input value={draft.lots} onChange={e=>change('lots',e.target.value)}/></Field>
           </div>
           <ActualDetails draft={draft} change={change} machines={machines} lot={original}/>
         </>}
@@ -285,7 +290,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
   </Dialog>;
 }
 
-export default function ClosingBatch({ lot, day, canEdit, formatDate, ...editor }) {
+export default function ClosingBatch({ lot, day, canEdit, canHold, formatDate, ...editor }) {
   const [mode,setMode] = useState(null);
   const entry=lot.entry;
   const editable=canEdit && !lot.correctionLocked;
@@ -297,7 +302,9 @@ export default function ClosingBatch({ lot, day, canEdit, formatDate, ...editor 
   const clearable=editable && entry?.status && !lot.sent && !(entry.reason==='Greige not ready' && entry.remarks==='Greige short at lot making');
   return <article className="card pad closing-batch">
     <header className="row wrap closing-batch-head">
-      <div className="grow"><h3>{lot.mc} · Batch {lot.batch}</h3>
+      <div className="closing-batch-title"><span className="closing-batch-label">Manual Lot No.</span>
+        <h3 title={manualLot||undefined}>{manualLot?compactIds(manualLot,4):'Not recorded'}</h3>
+        <span className="small">{lot.mc} · Batch {lot.batch}</span>{' '}
         <button type="button" className="closing-batch-ref" title="Batch details" aria-label={'Batch details '+lot.ref} onClick={()=>setMode('details')}>{lot.ref}</button>
       </div>
       <span className={'badge '+(entry?.status==='Done'?'good':entry?'warn':'')}>{entry?.status?wordOf(entry)==='OTHER REASON'?'NOT DONE':wordOf(entry):'Open'}</span>
@@ -305,13 +312,17 @@ export default function ClosingBatch({ lot, day, canEdit, formatDate, ...editor 
     <div className="closing-batch-facts">
       <strong>{lot.colour}</strong>
       <span>{lot.fabric}</span>
-      <span className="small muted">{lot.cust}{manualLot?' · '+manualLot:''}</span>
-      <dl className="closing-batch-order">{FACTS.map(([label,key])=><div key={key}><dt>{label}</dt><dd className={lot.facts?.[key]?'':'muted'}>{factText(lot.facts?.[key])}</dd></div>)}</dl>
-      <div className="row wrap small"><span>{value(lot.kg)} KG planned</span>{lot.loadedMachine&&lot.loadedMachine!==lot.mc&&<span>Loaded in {lot.loadedMachine}</span>}{entry?.kg_done!=null&&<span>{value(entry.kg_done)} KG dyed</span>}
+      <span className="small muted">{lot.cust}</span>
+      <dl className="closing-batch-order">
+        {[['Job Card No.',(lot.jobCards||[]).join(', ')],['Order ID',lot.ids]].map(([label,text])=><div key={label} title={text||undefined}><dt>{label}</dt><dd className={text?'':'muted'}>{text?compactIds(text):'Not available'}</dd></div>)}
+        {CARD_FACTS.map(([label,key])=><div key={key}><dt>{label}</dt><dd className={lot.facts?.[key]?'':'muted'}>{factText(lot.facts?.[key])}</dd></div>)}</dl>
+      <div className="row wrap small"><strong>{value(lot.kg)} KG planned</strong>{lot.loadedMachine&&lot.loadedMachine!==lot.mc&&<span>Loaded in {lot.loadedMachine}</span>}{entry?.kg_done!=null&&<span>{value(entry.kg_done)} KG dyed</span>}
         {lot.kgBal>0&&entry?.status!=='Done'&&<span>{value(lot.kgBal)} KG remaining</span>}</div>
+      {!entry?.status&&erpNote(lot.erpLot)&&<p className="small muted">{erpNote(lot.erpLot)}</p>}
       {entry?.reason&&wordOf(entry)==='OTHER REASON'&&<p className="small">{entry.reason}</p>}
       {HELD.has(wordOf(entry))&&<a className="small" href={plannerHref('/holds')}>Plan Hold list</a>}
-      {entry?.release_on>0&&<p className="small">Release date {formatDate(entry.release_on)}</p>}
+      {entry?.release_on>0&&<p className="small">{entry.reason==='Hold'?'Review date':'Release date'} {formatDate(entry.release_on)}</p>}
+      {lot.planningHold && <p className="small warn">On hold · {lot.planningHold}</p>}
       {entry?.remarks&&<p className="small muted">{entry.remarks}</p>}
       {lot.correctionLocked&&<p className="small muted">{lot.carryForward?.to_day?
         <a href={plannerHref('/closings/'+lot.carryForward.to_day)}>Open carried batch</a>:'Finishing has started. Review its record before correcting dyeing.'}</p>}
@@ -323,6 +334,9 @@ export default function ClosingBatch({ lot, day, canEdit, formatDate, ...editor 
           onClick={()=>setMode(key.toUpperCase())}>{label}</button>)}
       </div>}
       <div className="row wrap gap4">
+        {canHold && (lot.planningHold || (!lot.correctionLocked && entry?.status!=='Done')) &&
+          <MachineHold issuedDay={day} batch={lot} release={!!lot.planningHold} request={editor.request}
+            refresh={editor.refresh} notify={error=>editor.notify(error || (lot.planningHold?'Batch released.':'Batch held.'),error?'warn':'ok')}/>}
         {editable&&entry?.status&&<button type="button" className="btn ghost sm" onClick={()=>setMode(wordOf(entry))}>Edit</button>}
         {lines.length>0&&<button type="button" className="btn ghost sm" onClick={()=>setMode('lines')}>Order Lines ({lines.length})</button>}
         {clearable&&<button type="button" className="btn ghost sm" onClick={()=>setMode('clear')}>Clear unsent entry</button>}

@@ -34,5 +34,6 @@ export function preflightJobCards(records) {
   }
   keys.set(identity,{content,number:i+1});rows.push(row);
  });
- return {rows,errors,duplicateRows};
+ // Preserve malformed rows for server-side isolation and the durable import receipt.
+ return errors.length ? {rows:records,errors:[],warnings:errors,duplicateRows} : {rows,errors,duplicateRows};
 }

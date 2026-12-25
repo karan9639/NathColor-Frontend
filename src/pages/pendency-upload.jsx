@@ -141,6 +141,12 @@ export default function PlannerReportUpload({kind='pendency'}) {
           <label className="flex items-start gap-2"><input type="checkbox" checked={full} disabled={upload.isPending} onChange={event=>setFull(event.target.checked)}/>This export includes all outstanding U-2 orders.</label>
         </details>}
       </Panel>
+      {kind==='jobwork' && !!(result || validated)?.skipped?.length && <details className="rounded-lg border p-3 text-sm">
+        <summary className="cursor-pointer font-medium">{(result || validated).skipped.length} Jobwork rows skipped · download the current list to reconcile</summary>
+        <ul className="mt-2 max-h-64 space-y-1 overflow-auto">
+          {(result || validated).skipped.map(row=><li key={row.row}>Row {row.row} · {row.id} · {row.reason}</li>)}
+        </ul>
+      </details>}
       {result && <Panel className="space-y-2 p-4 text-sm" role="status">
         <p className="font-semibold">{config.success(result)}</p>
         <p>{config.summary(result).filter(Boolean).join(' · ')}</p>

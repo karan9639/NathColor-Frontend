@@ -6,6 +6,7 @@ import { plannerDestination, plannerRoute } from '@/planner/navigation';
 import { captureReturnState, useWorkspaceScroll } from '@/components/ui/workspace-navigation';
 import plannerStyles from '@/planner/views.css?inline';
 import workspaceStyles from '@/planner/workspace.css?inline';
+import exceptionStyles from '@/planner/exceptions.css?inline';
 import { Component } from 'react';
 
 class PlannerBoundary extends Component {
@@ -35,7 +36,7 @@ export default function JkiDyeingPage({page,embedded=false}) {
     let root = shadow.querySelector('.planner-root');
     if (!root) {
       const style = document.createElement('style');
-      style.textContent = plannerStyles + '\n' + workspaceStyles;
+      style.textContent = plannerStyles + '\n' + workspaceStyles + '\n' + exceptionStyles;
       root = document.createElement('div');
       root.className = 'planner-root nath-embedded';
       root.dataset.theme = 'light';

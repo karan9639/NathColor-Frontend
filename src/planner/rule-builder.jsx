@@ -9,7 +9,7 @@ const TESTS = [['has', 'contains'], ['is', 'is'], ['starts with', 'starts with']
 const COMPARE = [['>=', 'at least'], ['>', 'more than'], ['<=', 'at most'], ['<', 'less than'], ['=', 'exactly'], ['between', 'between']];
 // kind: what the action needs besides its name
 const ACTIONS = [
-  ['Load', [['max', 'Maximum KG in one batch', 'kg', true], ['minload', 'Least load of a batch', '%', true], ['minkg', 'Wait until this many KG', 'kg']]],
+  ['Load', [['maxload', 'Maximum Batch Loading (%) · above 0% through 200% of capacity', '%', true], ['max', 'Maximum KG in one batch', 'kg', true], ['minload', 'Least load of a batch', '%', true], ['minkg', 'Wait until this many KG', 'kg']]],
   ['Machines', [['prefer', 'Prefer these machines', 'mc'], ['only', 'Only these machines', 'mc'], ['never', 'Never these machines', 'mc']]],
   ['Clubbing', [['together', 'Dye together in one bath', 'name'], ['across', 'Dye together, also across customers', 'name'], ['own', 'Own lot', '']]],
   ['Order', [['first', 'Dye first', ''], ['priority', 'Priority 1 to 4', 'number'], ['maxday', 'Most lots a day', 'number'], ['noplan', 'Do not plan', '']]],
@@ -25,7 +25,7 @@ export function ruleText(conditions, action) {
     return c.test === 'between' ? `${c.field} ${c.value.trim()} to ${c.to.trim()}${unit}` : `${c.field} ${c.test} ${c.value.trim()}${unit}`;
   });
   const value = action.value.trim(), machines = action.machines.join(', '), on = machines ? ' on machines ' + machines : '';
-  const then = { max: `max ${value} kg in one batch${on}`, minload: `min ${value} % load${on}`, minkg: `min ${value} kg to dye`, prefer: `prefer machines ${machines}`, only: `only on machines ${machines}`, never: `never on machines ${machines}`,
+  const then = { maxload: `max ${value} % load${on}`, max: `max ${value} kg in one batch${on}`, minload: `min ${value} % load${on}`, minkg: `min ${value} kg to dye`, prefer: `prefer machines ${machines}`, only: `only on machines ${machines}`, never: `never on machines ${machines}`,
     together: 'dye together in one bath' + (value ? ` as ${quote(value)}` : ''), across: 'dye together in one bath across customers' + (value ? ` as ${quote(value)}` : ''), own: 'own lot', first: 'dye first', priority: `priority ${value}`,
     maxday: `max ${value} lots a day`, noplan: 'do not plan', dyeas: `dye as ${quote(value)}` }[action.kind];
   return `IF ${when.join(' AND ') || 'every line'} THEN ${then}`;
@@ -54,7 +54,7 @@ function Names({ label, options = [], values, onChange, single }) {
 
 export function RuleBuilder({ request, onText }) {
   const [lists, setLists] = useState({}), [conditions, setConditions] = useState([blank('fabric')]);
-  const [action, setAction] = useState({ kind: 'max', value: '', machines: [] });
+  const [action, setAction] = useState({ kind: 'maxload', value: '', machines: [] });
   const [, , needs, machinesToo] = ALL.get(action.kind), send = useRef(onText);
   send.current = onText;
   useEffect(() => { request('/api/rules/lists').then(r => r.ok && setLists(r)); }, []);

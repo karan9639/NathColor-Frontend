@@ -20,7 +20,7 @@ export function unifiedGreigeRows(u2, u3) {
     })].sort((a,b)=>a.unit.localeCompare(b.unit)||String(a.fabricName).localeCompare(String(b.fabricName),undefined,{numeric:true}));
 }
 export function filterGreigeRows(rows,unit,filter) {
-  return rows.filter(r=>(unit==='all'||r.unit===unit)&& (filter==='all'||(filter==='positive'&&r.reportedBalance>0)||(filter==='unmapped'&&r.mapping==='Unmapped')||(filter==='review'&&r.mapping==='Review')||(filter==='retained'&&r.retainedStock)||(filter==='short'&&r.reportedBalance!==null&&r.reportedBalance<=0)));
+  return rows.filter(r=>(unit==='all'||r.unit===unit)&& (filter==='retained'?!!r.retainedStock:!r.retainedStock)&&(filter==='all'||filter==='retained'||(filter==='positive'&&r.reportedBalance>0)||(filter==='unmapped'&&r.mapping==='Unmapped')||(filter==='review'&&r.mapping==='Review')||(filter==='short'&&r.reportedBalance!==null&&r.reportedBalance<=0)));
 }
 export function summarizeGreige(rows) {
   const metres = rows.filter(row => row.uom === 'MTR' && !row.retainedStock && row.reportedBalance !== null);
