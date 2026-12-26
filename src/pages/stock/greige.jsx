@@ -1,4 +1,5 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
+import { lazy } from '@/utils/lazy-page';
 import { useWorkspaceQuery } from '@/hooks/use-workspace-query';
 import { ContextLink, WorkspaceBack } from '@/components/ui/workspace-navigation';
 import { useAuth } from '@/hooks/useAuth';

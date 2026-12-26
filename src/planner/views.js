@@ -8,11 +8,19 @@ import { plannerRequest, plainMessage, readPlannerResponse } from "../services/h
 import { JobworkMaterial } from './jobwork-material.jsx';
 // Generated from the maintained planner views by react_port.py; do not edit directly.
 // React 18 owns rendering, hooks and component lifecycle. No Preact renderer or iframe.
-import { lazy, Suspense, createElement, cloneElement, isValidElement, Fragment, createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from 'react';
+import { lazy, isLoadError } from "../utils/lazy-page.js";
+import { Component, Suspense, createElement, cloneElement, isValidElement, Fragment, createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from 'react';
 import { plannerDestination, plannerHref, PLANNER_BASE } from './navigation.js';
 import { compactStockMessage, issueStatus, uniqueMessages } from '../utils/planner-ui-status.js';
 import { liveStatus, watchLive, watchChanges } from '../services/live-connection.js';
 // Load specialized forms only when their screen needs them.
+// One part that fails never takes the page around it down.
+class PartBoundary extends Component {
+  constructor(props) { super(props); this.state = {failed:false}; }
+  static getDerivedStateFromError(error) { return {failed:true,stale:isLoadError(error)}; }
+  componentDidCatch(error) { console.error('[planner]', this.props.name, error); }
+  render() { return this.state.failed ? i("p",{class:"small noprint mb12",role:"alert",children:[this.props.name+" could not be shown. ",i("button",{type:"button",class:"btn small",onClick:()=>this.state.stale?globalThis.location.reload():this.setState({failed:false}),children:"Try again"})]}) : this.props.children; }
+}
 const LiveBoard = lazy(() => import("./live-board.jsx").then(module => ({default:module.LiveBoard})));
 const LotMakingCard = lazy(() => import("./lot-making-card.jsx"));
 const ClosingBatch = lazy(() => import("./closing-editor.jsx"));
@@ -1584,7 +1592,9 @@ function ki({ v: p, kind: a = "" }) {
 function sr() {
   return i("span", { class: "spinner" }, void 0, !1, void 0, this);
 }
-function T({ text: p = "Loading..." }) {
+function T({ text: p }) {
+  // Without its own text it stands for a list or page: grey rows keep the layout calm until the data arrives.
+  if(!p)return i("div",{class:"load-rows",role:"status",children:[i("span",{class:"load-text",children:"Loading…"}),...[62,100,100,84].map((width,n)=>i("span",{class:"load-row","aria-hidden":"true",style:{width:width+"%"}},n))]});
   return i(
     "div",
     { class: "loading", children: [i(sr, {}, void 0, !1, void 0, this), p] },
@@ -1786,7 +1796,7 @@ function Xi({ title: p, children: a, onClose: o, footer: r, wide: n }) {
     )
   );
 }
-function wi({ title: p, sub: a, children: o, onClose: r, footer: n }) {
+function wi({ title: p, sub: a, children: o, onClose: r, footer: n, wide }) {
   const dialog = usePlannerDialog(r, p);
   return (
     i(
@@ -1797,7 +1807,7 @@ function wi({ title: p, sub: a, children: o, onClose: r, footer: n }) {
         children: i(
           "div",
           {
-            class: "drawer",
+            class: "drawer" + (wide ? " drawer-wide" : ""),
             ...dialog,
             children: [
               i(
@@ -2040,6 +2050,8 @@ function j({
   empty: d,
 }) {
   let h = r && a.length > 0 && a.every((l) => r.has(o(l)));
+  // The lot reference names a row better than the day before it.
+  const pin = p.findIndex((l) => l.h === "Lot ref" || l.h === "Lot refs") + (r ? 2 : 1);
   return i(
     "div",
     {
@@ -2048,7 +2060,7 @@ function j({
         i(
           "table",
           {
-            class: "t",
+            class: pin === 2 && !r || pin === 3 ? "t pin-" + pin : "t",
             children: [
               i(
                 "thead",
@@ -6760,7 +6772,7 @@ function SavedMachinePage({ user: p, route: a }) {
   let f = r.day;
   const held=p.role==="planner" && i(HeldBatches,{plan:r,...actions});
   if (!f) return i("div",{class:"col gap12",children:[
-    held,i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})}),i(OpeningWorkloadReview,{data:r}),i(PlannerMachineStatus,{physical:r.physical}),
+    held,i(PartBoundary,{name:"Planning exceptions",children:i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})})}),i(OpeningWorkloadReview,{data:r}),i(PlannerMachineStatus,{physical:r.physical}),
     i(S,{icon:"grid",title:"No lots planned"})
   ]});
   let t = r.maxDay;
@@ -6775,7 +6787,7 @@ function SavedMachinePage({ user: p, route: a }) {
           i("span",{children:action.message}),
           i("a",{class:"btn outline small",href:action.kind==="opening"?"/imports/job-cards-opening":action.kind==="stock"?"/imports/greige-stock-u2":action.kind==="issue"?"#/issue":"#/nath",children:action.kind==="opening"?"Update Job Cards":action.kind==="stock"?"Update Stock":action.kind==="issue"?"Review Lots":"Planning Data"})
         ]}),
-        i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})}),
+        i(PartBoundary,{name:"Planning exceptions",children:i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})})}),
         i(PlannerMachineStatus,{physical:r.physical,capacity:r.capacity}),
         i("div", {
           class: "printhead",
@@ -10278,8 +10290,8 @@ Only possible while the dye house has not closed anything of it.`,
     };
   if (m.automaticIssue) return i(IssuePlan, {
     issue:m, canEdit:g, request:L, reload:retry, notify:C,
-    HoldLines:Hi, Swatch:po,
-    date:day=>I(day,"dddd dd-mmm-yyyy"),
+    HoldLines:Hi, Swatch:po, Drawer:wi,
+    date:day=>I(day,"dddd dd-mmm-yyyy"), shortDate:day=>I(day,"dd-mmm-yyyy"),
     undo:m.canUndoLast ? y : undefined, undoBusy:!!c,
     fixedDates:i(FixedDateTable,{list:m.fixedDateConflicts,canEdit:g&&!m.issued,onChanged:retry}),
   });
@@ -17439,10 +17451,11 @@ function kr({ user: p, route }) {
     { data: r, reload: n } = zp(),
     [v, c] = Z(null),
     [d, h] = Z(!1),
-    [l, f] = Z({ mc: "", from: "", to: "", why: "Maintenance" });
+    [l, f] = Z({ mc: "", from: "", to: "", why: "Maintenance" }),
+    [overflow, setOverflow] = Z(null);
   if (
     (s(() => {
-      if (r) c(r.machines.map((z) => ({ ...z }))), h(!1);
+      if (r && !d) c(r.machines.map((z) => ({ ...z })));
     }, [r]),s(()=>{
       if(!v||!machine)return;
       const row=[...(plannerRoot?.querySelectorAll('tr')||[])].find(row=>[...row.querySelectorAll('input')].some(input=>input.value.toUpperCase()===machine.toUpperCase()) || row.cells?.[0]?.textContent.trim().toUpperCase()===machine.toUpperCase());
@@ -17463,7 +17476,7 @@ function kr({ user: p, route }) {
     w = v.reduce((z, y) => z + m(y) * Number(y.cap || 0), 0),
     J = async () => {
       let z = await L("/api/masters/machines", { machines: v });
-      if (z.ok) { a(z.replanned ? "Machines saved - plan refreshed" : "Machines saved", "ok"); n(); C(); }
+      if (z.ok) { a(z.replanned ? "Machines saved - plan refreshed" : "Machines saved", "ok"); h(!1); n(); C(); }
       else a(z.error, "err");
     },
     e = async () => {
@@ -17489,9 +17502,11 @@ function kr({ user: p, route }) {
         }))
       )
         return;
-      await L("/api/masters/down", { delete: z.id }), n(), C();
+      const gone = await L("/api/masters/down", { delete: z.id });
+      if (!gone.ok) return a(gone.error, "err");
+      n(), C();
     },
-    $ = !!r.settings.dedOverflow;
+    $ = overflow ?? !!r.settings.dedOverflow;
   return i(
     "div",
     {
@@ -17575,7 +17590,7 @@ function kr({ user: p, route }) {
                         children: i(
                           "table",
                           {
-                            class: "t",
+                            class: "t pin-2",
                             children: [
                               i(
                                 "thead",
@@ -18097,13 +18112,14 @@ function kr({ user: p, route }) {
                             {
                               type: "checkbox",
                               checked: $,
-                              disabled: !t,
+                              disabled: !t || overflow !== null,
                               onChange: async (z) => {
-                                await L("/api/masters/settings", {
-                                  settings: { dedOverflow: z.target.checked },
-                                }),
-                                  n(),
-                                  C();
+                                const next = z.target.checked;
+                                setOverflow(next);
+                                const saved = await L("/api/masters/settings", { settings: { dedOverflow: next } });
+                                if (saved.ok) { a("Saved - plan refreshed", "ok"); await n(); C(); }
+                                else a(saved.error, "err");
+                                setOverflow(null);
                               },
                             },
                             void 0,
@@ -18404,7 +18420,9 @@ function Ro({ planner: p, totB: a }) {
         }))
       )
         return;
-      await L("/api/daylots/set", { day: m.day, lots: "" }), v(), C();
+      const saved = await L("/api/daylots/set", { day: m.day, lots: "" });
+      if (!saved.ok) return a(saved.error, "err");
+      v(), C();
     };
   return i(
     "div",
@@ -18669,8 +18687,8 @@ function er({ user: p }) {
         rows: Object.entries(c).map(([$, z]) => ({ customer: $, merch: z })),
         names: n,
       });
-      if (k.ok) a("Saved", "ok");
-      else a(k.error, "err");
+      if (!k.ok) return a(k.error, "err");
+      a("Saved", "ok");
       r(), C();
     };
   return i(
@@ -19004,7 +19022,13 @@ function $r({ user: p }) {
     [d, h] = Z({ colour: "", shade: "MEDIUM" }),
     [l, f] = Z(null),
     [t, g] = Z(!1);
-  if ((s(() => { if (o) f(o.keywords.map((e) => ({ ...e }))); }, [o]), !o))
+  const savedWords = Ki("");
+  if ((s(() => {
+    if (!o) return;
+    // Colour edits also refresh this page: keep keywords that are still being typed.
+    f((old) => old && JSON.stringify(old) !== savedWords.current ? old : o.keywords.map((e) => ({ ...e })));
+    if (!l || JSON.stringify(l) === savedWords.current) savedWords.current = JSON.stringify(o.keywords);
+  }, [o]), !o))
     return i(T, {}, void 0, !1, void 0, this);
   let m = (p.role === "planner" || p.canMaintainColours),
     b = async (e) => {
@@ -19014,7 +19038,9 @@ function $r({ user: p }) {
       r(); C(); return true;
     },
     w = async (e) => {
-      await L("/api/masters/colours", { delete: [e] }), r(), C();
+      const gone = await L("/api/masters/colours", { delete: [e] });
+      if (!gone.ok) return a(gone.error, "err");
+      r(), C();
     },
     J = o.colours.filter(
       (e) => !v || e.colour.toUpperCase().includes(v.toUpperCase()),
@@ -19584,15 +19610,12 @@ function $r({ user: p }) {
                                 {
                                   kind: "primary",
                                   onClick: async () => {
-                                    await L("/api/masters/colours", {
-                                      keywords: l,
-                                    }),
-                                      a(
-                                        "Keywords saved - plan refreshed",
-                                        "ok",
-                                      ),
-                                      r(),
-                                      C();
+                                    const saved = await L("/api/masters/colours", { keywords: l });
+                                    if (!saved.ok) return a(saved.error, "err");
+                                    savedWords.current = JSON.stringify(l);
+                                    a("Keywords saved - plan refreshed", "ok");
+                                    r();
+                                    C();
                                   },
                                   children: "Save keywords",
                                 },
@@ -19746,7 +19769,7 @@ function MachineSettingsPage({ user: p }) {
     [c, d] = Z(!1);
   if (
     (s(() => {
-      if (o) v(JSON.parse(JSON.stringify(o.settings))), d(!1);
+      if (o && !c) v(JSON.parse(JSON.stringify(o.settings)));
     }, [o]),
     !o || !n)
   )
@@ -19757,9 +19780,9 @@ function MachineSettingsPage({ user: p }) {
     },
     f = async () => {
       let w = await L("/api/masters/settings", { settings: n });
-      if (w.ok) a("Settings saved - plan refreshed", "ok");
-      else a(w.error, "err", 8000);
-      r(), C();
+      if (!w.ok) return a(w.error, "err", 8000);
+      a("Settings saved - plan refreshed", "ok");
+      d(!1), r(), C();
     },
     t = () => {
       v(JSON.parse(JSON.stringify({ ...o.defaults, holidays: n.holidays }))),
@@ -21546,6 +21569,9 @@ function MachineSettingsPage({ user: p }) {
                   i(N,{label:"Jobwork lead time (working days)",hint:"Dyeing finishes at least one working day before Required by.",
                     children:i("input",{class:"input",type:"number",min:1,step:1,disabled:h,value:n.jobworkDays||1,
                       onInput:w=>l("jobworkDays",b(w.target.value))})}),
+                  i(N,{label:"Check open Job Cards older than (days)",hint:"An older card nobody issued or closed is asked about before it is dyed. 0 = off.",
+                    children:i("input",{class:"input",type:"number",min:0,step:1,disabled:h,value:n.openCardDays??30,
+                      onInput:w=>l("openCardDays",Math.trunc(b(w.target.value)))})}),
                   !nathSession && i(N, {
                     label: "Greige check at ISSUE",
                     hint: "TICK = you tick GREIGE OK per lot on Issue plan; lots NOT READY put their order lines on hold and the day is planned again. ALL GO = every lot goes to the greige store (it marks Greige short at lot making).",
@@ -23863,7 +23889,7 @@ function Or({ user: p, route }) {
                         this,
                       ),
                       cols: [
-                        ...(h?[{h:i("input",{type:"checkbox","aria-label":"Select the Jobwork lines shown",checked:f.length>0&&f.every(g=>jwSel.has(g.id)),onChange:e=>jwPick(f,e.target.checked)}),
+                        ...(h?[{h:i("input",{type:"checkbox","aria-label":"Select the Jobwork lines shown",disabled:!f.length,checked:f.length>0&&f.every(g=>jwSel.has(g.id)),onChange:e=>jwPick(f,e.target.checked)}),
                           r:g=>i("input",{type:"checkbox","aria-label":"Select Jobwork "+g.id,checked:jwSel.has(g.id),onChange:e=>jwPick([g],e.target.checked)})}]:[]),
                         ...(materialAccess?[{h:"Customer stock",r:g=>i("button",{type:"button",class:"btn outline small",
                           onClick:()=>selectMaterial(g),children:"Material","aria-label":"Material for "+g.id})}]:[]),

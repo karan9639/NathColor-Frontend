@@ -31,8 +31,11 @@ button.pex-tab,button.pex-group,button.pex-control { cursor:pointer; }
 .pex-links { gap:16px; }
 @media (max-width:640px) {
   .pex-search { width:100%; margin-left:0; }
-  .pex-table thead { display:none; }
-  .pex-table table,.pex-table tbody,.pex-table tr { display:block; }
+  .pex-table thead th:not(.pex-check) { display:none; }
+  .pex-table table,.pex-table thead,.pex-table tbody,.pex-table tr { display:block; }
+  .pex-table thead tr { padding:0; }
+  .pex-table thead th.pex-check { display:block; width:auto; }
+  .pex-table thead th.pex-check::after { content:'Select all'; margin-left:8px; }
   .pex-table tr { position:relative; padding:8px 10px; border-top:1px solid var(--pex-line); }
   .pex-table tr:first-child { border-top:0; }
   .pex-table td { display:flex; gap:8px; max-width:none; padding:2px 0; border:0; }

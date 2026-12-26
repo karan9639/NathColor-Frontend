@@ -184,6 +184,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
         payload.measurementRef=draft.measurementRef;
       }
     }
+    if (positive && !clear && original.excelLot && !draft.lots.trim()) return setError('Enter the manual lot number this lot was dyed with.');
     if (positive && !clear && !draft.dyedOn) return setError('Enter the actual dyeing date.');
     saving.current=true;
     setBusy(true);
@@ -277,7 +278,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
         {canEdit && positive && !clear && <>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Actual dyeing date" required hint={entry.dyed_on?undefined:original.batchEnd?'From the recorded batch end':original.erpLot?.closedOn?'ERP closing date. Correct it if the lot was dyed on another day.':undefined}><Input type="date" max={today} value={draft.dyedOn} onChange={e=>change('dyedOn',e.target.value)}/></Field>
-            <Field label="Manual Lot No."><Input value={draft.lots} onChange={e=>change('lots',e.target.value)}/></Field>
+            <Field label="Manual Lot No." required={original.excelLot}><Input value={draft.lots} onChange={e=>change('lots',e.target.value)}/></Field>
           </div>
           <ActualDetails draft={draft} change={change} machines={machines} lot={original}/>
         </>}
@@ -296,6 +297,7 @@ export default function ClosingBatch({ lot, day, canEdit, canHold, formatDate, .
   const editable=canEdit && !lot.correctionLocked;
   const manualLot=entry?.lots||lot.openLots;
   const preparation=lot.greige==='SHORT'?'Resolve the greige shortage in Lot Making.':
+    lot.excelLot?'':
     (Number(lot.greigeKg)>0 || lot.requiresLotMaking) && lot.greige!=='MADE'?'Complete Lot Making first.':
     lot.lab==='NOTOK' || lot.labdip==='NEEDED' && lot.lab!=='OK'?'Record Lab Dip approval first.':'';
   const lines=lot.lines || [];

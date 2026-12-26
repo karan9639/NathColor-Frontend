@@ -4,17 +4,18 @@ import { ContextLink as Link } from '../components/ui/workspace-navigation.jsx';
 import { requirementKey } from '../utils/planner-fabric-review.js';
 import PlanningWarnings from './planning-warnings.jsx';
 import { plannerHref } from './navigation.js';
+import IssueLotPanel, { lotOrders } from './issue-lot-panel.jsx';
 
 const amounts = [
   ['Planned', 'kg'],
-  ['Fresh required', 'greigeRequiredKg'],
-  ['Available U-2', 'greigeAvailableKg'],
+  ['Greige needed', 'greigeRequiredKg'],
+  ['U\u20112 free', 'greigeAvailableKg'],
   ['To reserve', 'greigeReservedKg'],
   ['Shortage', 'greigeShortageKg'],
-  ['Available U-3', 'u3AvailableKg'],
+  ['U\u20113 free', 'u3AvailableKg'],
 ];
 const SHORT = new Set(['Stock Short', 'Partial Stock']);
-const formatKg = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 4 });
+const formatKg = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 const mappingLink = (fabric, fabricId) => '/tools/fabric-mapping?' +
   new URLSearchParams({scope:'issue',fabric,...(fabricId ? {fabricId} : {})});
 const classFor = status => status === 'Ready' || status === 'Approved for Issue' ? 'good' : 'warn';
@@ -25,7 +26,7 @@ export function compactIds(text, shown = 3) {
   return ids.length <= shown ? ids.join(', ') : ids.slice(0, shown).join(', ') + ' +' + (ids.length - shown) + ' more';
 }
 const PAGE = 100;
-function LotTable({ lots, editLines, allowMapping, picked, setPicked, approve }) {
+function LotTable({ lots, openLot, allowMapping, picked, setPicked, approve }) {
   const [limit, setLimit] = useState(PAGE);
   const selectable = lots.filter(lot => lot.canArrange && !lot.shortApproval && SHORT.has(lot.greigeStatus) && !lot.mappingRequired);
   const toggle = (ref, on) => setPicked(old => on ? [...new Set([...old, ref])] : old.filter(x => x !== ref));
@@ -34,31 +35,32 @@ function LotTable({ lots, editLines, allowMapping, picked, setPicked, approve })
       <colgroup>{setPicked && <col className="issue-col-pick"/>}<col className="issue-col-lot"/><col className="issue-col-fabric"/><col className="issue-col-status"/>
         {amounts.map(([label]) => <col key={label}/>)}<col className="issue-col-action"/></colgroup>
       <thead><tr>
-        {setPicked && <th scope="col"><input type="checkbox" aria-label="Select every stock-short lot" disabled={!selectable.length}
+        {setPicked && <th scope="col" className="issue-pick-all"><label><input type="checkbox" aria-label="Select every stock-short lot" disabled={!selectable.length}
           checked={selectable.length > 0 && selectable.every(lot => picked.includes(lot.ref))}
-          onChange={event => setPicked(event.target.checked ? selectable.map(lot => lot.ref) : [])}/></th>}
+          onChange={event => setPicked(event.target.checked ? selectable.map(lot => lot.ref) : [])}/><span>Select every stock-short lot</span></label></th>}
         <th scope="col">Lot</th><th scope="col">Fabric</th><th scope="col">Stock status</th>
-        {amounts.map(([label]) => <th scope="col" key={label} className="n">{label} KG</th>)}
+        {amounts.map(([label]) => <th scope="col" key={label} className="n">{label}<small>KG</small></th>)}
         <th scope="col">Next action</th>
       </tr></thead>
       <tbody>{lots.slice(0, limit).map(lot => <tr key={lot.k ?? lot.ref}>
         {setPicked && <td className="issue-pick">{lot.canArrange && !lot.shortApproval && SHORT.has(lot.greigeStatus) && !lot.mappingRequired &&
           <input type="checkbox" aria-label={'Select ' + lot.ref} checked={picked.includes(lot.ref)} onChange={event => toggle(lot.ref, event.target.checked)}/>}</td>}
-        <th scope="row"><div>{lot.ref || lot.openLots || 'New lot'}</div><small title={lot.ids!==lot.ref ? lot.ids : undefined}>{lot.mc ? lot.mc+' · Batch '+lot.batch : lot.ids!==lot.ref ? compactIds(lot.ids) : ''}</small></th>
+        <th scope="row"><div>{lot.ref || lot.openLots || 'New lot'}</div>{lot.mc && <small>{lot.mc} · Batch {lot.batch}</small>}{lot.ids!==lot.ref && <small title={lot.ids}>{compactIds(lot.ids,2)}</small>}</th>
         <td className="issue-wide"><div>{lot.greigeFabric || lot.fabric}</div><small>{lot.colour}</small></td>
         <td className="issue-wide"><span className={'badge ' + classFor(lot.greigeStatus)}>{lot.greigeStatus}</span></td>
-        {amounts.map(([label, field]) => <td key={field} className="n" data-label={label + ' KG'}>{lot[field] == null || (lot.jobworkAllocations?.length && field!=='kg') ? '—' : formatKg.format(lot[field])}</td>)}
+        {amounts.map(([label, field]) => <td key={field} className={field !== 'kg' && !lot[field] ? 'n zero' : 'n'} data-label={label + ' KG'}>{lot[field] == null || (lot.jobworkAllocations?.length && field!=='kg') ? '—' : formatKg.format(lot[field])}</td>)}
         <td className="issue-wide">{allowMapping && lot.mappingRequired
           ? <Link className="btn outline small" to={mappingLink(lot.greigeFabric || lot.fabric,lot.fabricId)}>Map fabric</Link>
           : lot.greigeStatus==='Held' ? <Link to={plannerHref('/machine')}>Review in Machine Plan</Link>
           : lot.issueReason || (lot.verifyExistingMaterial ? 'Confirm existing material in Lot Making' : lot.stock === 'made' ? lot.markInfo : lot.mark === 'OK' ? 'Ready to issue' : 'Check the plan')}
           {allowMapping && lot.mappingRequired && lot.mappingConflict && <small>Conflicting mapping</small>}
-          {lot.lowReason && <div className="small muted" title={lot.lowReason}>{lot.note || 'Small lot'}</div>}
+          {lot.lowReason && <div className="small muted" title={lot.note || lot.lowReason}>{String(lot.note || 'Small lot').split(' · ')[0]}</div>}
           {approve && lot.canArrange && !lot.shortApproval && SHORT.has(lot.greigeStatus) && !lot.mappingRequired &&
             <div><button type="button" className="btn outline small" onClick={() => approve([lot.ref], true)}>Approve short stock</button></div>}
           {approve && lot.shortApproval && <div className="small">Approved by {lot.shortApproval.by} · {lot.shortApproval.note}
             {' '}<button type="button" className="btn ghost small" onClick={() => approve([lot.ref], false)}>Withdraw</button></div>}
-          {editLines && editLines(lot)}
+          {openLot && lotOrders(lot).length > 0 && !lot.jobworkAllocations?.length &&
+            <div><button type="button" className="textlink" aria-haspopup="dialog" aria-label={'Orders and swatch of lot ' + (lot.ref || lot.openLots || lot.ids)} onClick={() => openLot(lot)}>Orders and swatch · {lotOrders(lot).length}</button></div>}
           {lot.transferMessage && <div className="small warn">{lot.transferMessage}{' '}
             {lot.u3AvailableKg>0 && <Link to="/stock/greige?panel=commitments&status=short">Arrange U-3 transfer</Link>}</div>}
           {lot.jobworkAllocations?.map((a,i)=><div key={a.oid+'-'+i}><Link to={plannerHref('/jobwork?q='+encodeURIComponent(a.oid))}>Customer material · {a.oid}</Link></div>)}
@@ -71,20 +73,14 @@ function LotTable({ lots, editLines, allowMapping, picked, setPicked, approve })
   </div>;
 }
 
-export default function IssuePlan({ HoldLines, Swatch, issue, canEdit, request, reload, notify, date, fixedDates, undo, undoBusy }) {
+export default function IssuePlan({ HoldLines, Swatch, Drawer, issue, canEdit, request, reload, notify, date, shortDate, fixedDates, undo, undoBusy }) {
   const [hold,setHold]=useState(null);
   const [search,setSearch]=useState('');
   const [scope,setScope]=useState('all');
-  const editLines = lot => {
-    const ids=[...new Set((lot.holdKeys || lot.oidList || []).filter(Boolean))];
-    if (!canEdit || issue.issued || !ids.length || lot.jobworkAllocations?.length) return null;
-    return <details><summary>Order lines · {ids.length}</summary>
-      <button className="btn ghost small" type="button" onClick={()=>setHold(ids)}>Hold These Order Lines</button>
-      {!lot.isBk && ids.map(id=><details key={id}><summary>Swatch · {id}</summary>
-        <Swatch id={id} x={{swatch:lot.swatch,swatchSet:lot.swatchSet}} canEdit onSaved={reload}/>
-      </details>)}
-    </details>;
-  };
+  // The open lot follows the plan: after a save it is found again by its orders, or stays as it was.
+  const [opened,setOpened]=useState(null);
+  const sameLot = lot => lotOrders(lot).join('|')===lotOrders(opened).join('|') && lot.openLots===opened.openLots && !!lot.isBk===!!opened.isBk;
+  const openedLot = opened && ([...issue.rows,...(issue.pending||[])].filter(sameLot).sort((a,b)=>(b.ref===opened.ref)-(a.ref===opened.ref))[0] || opened);
   const [params, update] = useWorkspaceQuery();
   const filterOptions = {'':'All lots',partial:'Partial Stock',stockshort:'Stock Short',u3:'U-3 Available',unmatched:'Fabric Not Matched',pending:'Pending',held:'Held'};
   const filter = filterOptions[params.get('material') || ''] || 'All lots';
@@ -183,8 +179,8 @@ export default function IssuePlan({ HoldLines, Swatch, issue, canEdit, request, 
     <section className="card pad col gap8" aria-label="Issue controls">
       <div className="row wrap gap12">
         <div className="grow">
-          <h2>Issue Plan</h2>
-          <p className="small muted">{date(issue.day)} · U-2 Greige Stock{issue.greigeReport?.report_date ? ' · ' + issue.greigeReport.report_date : ''}</p>
+          <h2>{date(issue.day)}</h2>
+          <p className="small muted">U-2 Greige Stock{issue.greigeReport?.report_date ? ' · ' + issue.greigeReport.report_date : ''}</p>
         </div>
         {canEdit && <div className="row wrap gap8">
           <button type="button" className="btn outline" disabled={!!busy} onClick={() => run('generate')}>{busy === 'generate' ? 'Generating…' : 'Generate plan'}</button>
@@ -213,7 +209,9 @@ export default function IssuePlan({ HoldLines, Swatch, issue, canEdit, request, 
           onClick={async () => { await undo(); await reload(); setReceipt(null); }}>Undo last issue</button>}
       </div>}
     </section>
-    {hold && <HoldLines ids={hold} onClose={()=>setHold(null)} onDone={reload}/>}
+    {openedLot && <IssueLotPanel lot={openedLot} Drawer={Drawer} Swatch={Swatch} canEdit={canEdit && !issue.issued} request={request} reload={reload}
+      date={shortDate || date} onHold={setHold} onClose={()=>setOpened(null)}/>}
+    {hold && <HoldLines ids={hold} onClose={()=>setHold(null)} onDone={()=>{setOpened(null);return reload();}}/>}
     <PlanningWarnings exceptions={issue.exceptions}/>
     {unmatched.size > 0 && <section className="card pad col gap8" aria-label="Unmatched Fabrics">
       <details><summary>Unmatched fabrics in the whole plan ({unmatched.size})</summary>
@@ -228,7 +226,7 @@ export default function IssuePlan({ HoldLines, Swatch, issue, canEdit, request, 
       <details className="small muted"><summary>Stock and reservations</summary>
         <p>Issuing reserves stock. Store records material readiness in Lot Making.</p>
       </details>
-      {ready.length ? <LotTable lots={ready} editLines={editLines} approve={canEdit && !issue.issued ? approve : null} /> : <p>No lots ready to issue.</p>}
+      {ready.length ? <LotTable lots={ready} openLot={setOpened} approve={canEdit && !issue.issued ? approve : null} /> : <p>No lots ready to issue.</p>}
     </section>
     <section className="card pad col gap8" aria-label="Pending lots">
       <div className="row wrap gap8"><h3 className="grow">Pending lots ({visible.length})</h3>
@@ -248,7 +246,7 @@ export default function IssuePlan({ HoldLines, Swatch, issue, canEdit, request, 
         <button type="button" className="btn primary small" disabled={!!busy} onClick={() => approve(picked, true)}>{busy === 'approve' ? 'Approving…' : 'Approve short stock (' + picked.length + ')'}</button>
         <span className="small muted">Approved lots are issued without reserving stock. Store records receipt of the fabric before the batch starts.</span>
       </div>}
-      {visible.length ? <LotTable lots={visible} editLines={editLines} allowMapping={canEdit} approve={canEdit && !issue.issued ? approve : null}
+      {visible.length ? <LotTable lots={visible} openLot={setOpened} allowMapping={canEdit} approve={canEdit && !issue.issued ? approve : null}
         picked={picked} setPicked={canEdit && !issue.issued ? setPicked : null} /> : <p>No pending lots in this view.</p>}
       {holds.length>0 && <details open={filter==='Held'}>
         <summary>Active holds ({holds.length})</summary>

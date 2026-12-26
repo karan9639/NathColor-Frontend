@@ -1,6 +1,7 @@
 import PlanningWarnings from '@/planner/planning-warnings';
 import { importStatusLabel } from '@/components/ui/import-status';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { lazy } from '@/utils/lazy-page';
 import { useLocation } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';

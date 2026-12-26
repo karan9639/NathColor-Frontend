@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { session } from '@/services/auth/session';
 import { config } from '@/config/env';
-import { httpFailureMessage, isAuthRequest, plainMessage } from './http-errors.js';
+import { httpFailureMessage, isAuthRequest, joinSame, plainMessage } from './http-errors.js';
 
 export class ApiError extends Error {
     status;
@@ -20,11 +20,15 @@ export class ApiError extends Error {
 const { apiBaseUrl, legacyApiBaseUrl, timeoutMs } = config;
 
 
+const send = axios.getAdapter(axios.defaults.adapter);
+const adapter = async (cfg) => ({ ...await joinSame(cfg.method, (cfg.baseURL || '') + cfg.url + JSON.stringify(cfg.params || ''), cfg.data, () => send(cfg)) });
+
 function makeClient(baseURL) {
     const client = axios.create({
         baseURL: baseURL,
         timeout: timeoutMs,
         withCredentials: true,
+        adapter,
         headers: { 'Content-Type': 'application/json' },
     });
 

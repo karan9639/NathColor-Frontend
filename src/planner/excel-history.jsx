@@ -54,9 +54,9 @@ export function MergedHistory({ get, request, notify, confirm, formatDate }) {
   useEffect(() => { load(); }, [load]);
   if (!merges.length) return null;
   async function undo(merge) {
-    if (!await confirm({ title: 'Remove this Excel history?', danger: true, yes: 'Remove it', text: `${merge.days} days from ${merge.file} are removed. Days issued in NathColor stay.` })) return;
+    if (!await confirm({ title: 'Remove this Excel history?', danger: true, yes: 'Remove it', text: merge.restores ? `${merge.restores} days go back to the workbook merged before it${merge.days > merge.restores ? ` and ${merge.days - merge.restores} days are removed` : ""}. Days issued in NathColor stay.` : `${merge.days} days from ${merge.file} are removed. What Excel dyed or issued on them can be planned again. Days issued in NathColor stay.` })) return;
     const result = await request('/api/migrate/merge/undo', { id: merge.id });
-    notify(result.ok ? `${result.days} days removed.` : result.error, result.ok ? 'ok' : 'err');
+    notify(result.ok ? result.restored ? `${result.restored} days are back as they were before.` : `${result.days} days removed.` : result.error, result.ok ? 'ok' : 'err');
     load();
   }
   return <div className="col gap8"><b>Excel history in NathColor</b>{merges.map(merge => <div key={merge.id} className="row wrap gap12">

@@ -6,7 +6,7 @@ import { useAuth } from '../hooks/useAuth';
 import { plannerHref } from './navigation.js';
 import './exceptions.css';
 import { plannerHttp, errorMessage } from '../services/http/client';
-import { CATEGORIES, dayText, decisionOf, exceptionCounts, historyItems } from './exception-items.js';
+import { CATEGORIES, dayText, decisionOf, exceptionCounts, groupItems, historyItems } from './exception-items.js';
 
 const pageSize = 15;
 const control = 'pex-control';
@@ -23,10 +23,10 @@ const when = at => new Date(at).toLocaleDateString('en-GB',{day:'numeric',month:
 const ordersOf = rows => [...new Set(rows.flatMap(row=>row.holds || String(row.orderId||'').split(',')).map(id=>id.trim()).filter(Boolean))];
 
 // The controls for the selected records: the planner decision of their kind, then what every record allows.
-function Selection({ rows, history, actions, busy, clear }) {
+export function Selection({ rows, history, actions, busy, clear }) {
   const kind = rows[0].kind, mode = decisionOf(rows[0]), scheduled = rows[0].scheduled;
   const withdraw = mode==='withdraw';
-  const outcomes = mode==='decide' && OUTCOMES[kind]?.filter(([value])=>!scheduled || value!=='existing');
+  const outcomes = mode==='decide' ? OUTCOMES[kind]?.filter(([value])=>!scheduled || value!=='existing') : undefined;
   const [chosen,setOutcome] = useState('');
   const [note,setNote] = useState('');
   const [kg,setKg] = useState('');
@@ -76,7 +76,7 @@ function Selection({ rows, history, actions, busy, clear }) {
 }
 
 function ExceptionList({ items, history=false, actions, busy }) {
-  const groups = useMemo(()=>[...Map.groupBy(items,item=>item.group)],[items]);
+  const groups = useMemo(()=>groupItems(items),[items]);
   const [wanted,setWanted] = useState('');
   const [search,setSearch] = useState('');
   const [page,setPage] = useState(0);
@@ -95,6 +95,10 @@ function ExceptionList({ items, history=false, actions, busy }) {
   const restart = () => { setPage(0); setSelected([]); };
   const all = picked.length>0 && picked.length===choosable.length;
   const has = key => rows.some(row=>row[key]);
+  // What every record of the group has in common is said once above the table.
+  const effect = row => row.impact ? `Impact: ${row.impact} Source: ${row.source}.` : '';
+  const same = text => !history && rows.length>1 && text(rows[0]) && rows.every(row=>text(row)===text(rows[0])) ? text(rows[0]) : '';
+  const sharedAction = same(row=>row.action), sharedEffect = same(effect);
   const columns = [['Order ID','orderId'],['Job Card No.','jobCard'],['Manual Lot No.','lot'],['Fabric','fabric'],['Colour','colour'],['KG','kg']].filter(([,key])=>key==='orderId'||has(key));
   if (!groups.length) return <p className="pex-note">{history?'No reviewed or resolved exceptions yet.':'Nothing to review.'}</p>;
   return <div className="pex-list">
@@ -103,6 +107,7 @@ function ExceptionList({ items, history=false, actions, busy }) {
         className="pex-group">{name} ({list.length})</button>)}
       <input type="search" className={control+' pex-search'} placeholder="Search order, lot or fabric" aria-label="Search exceptions" value={search} onChange={e=>{setSearch(e.target.value);restart();}}/>
     </div>
+    {(sharedAction || sharedEffect) && <p className="pex-note">{[sharedAction,sharedEffect].filter(Boolean).join(' ')}</p>}
     {picked.length>0 && <Selection key={group} rows={picked} history={history} actions={actions} busy={busy} clear={()=>setSelected([])}/>}
     <div className="pex-table"><table>
       <thead><tr>
@@ -119,8 +124,8 @@ function ExceptionList({ items, history=false, actions, busy }) {
             :key==='kg'?(row.kg?Number(row.kg).toLocaleString('en-IN',{maximumFractionDigits:1}):'—'):row[key]||'—'}</td>)}
         <td className="pex-reason" data-label="Reason">{row.changed&&<strong>Data changed since it was reviewed. </strong>}{row.reason}
           {history ? row.at&&<span className="pex-note">{row.state==='resolved'?'No longer reported since':row.state==='acknowledged'?'Acknowledged':'Dismissed'} {when(row.at)}{row.by?' · '+row.by:''}{row.note?' · '+row.note:''}</span>
-            : <>{row.action&&<span className="pex-note">{row.action}</span>}
-              {row.impact&&<span className="pex-note">Impact: {row.impact} Source: {row.source}.</span>}</>}</td>
+            : <>{row.action&&!sharedAction&&<span className="pex-note">{row.action}</span>}
+              {row.impact&&!sharedEffect&&<span className="pex-note">{effect(row)}</span>}</>}</td>
       </tr>)}
       {!visible.length && <tr><td className="pex-note" colSpan={9}>No matching records.</td></tr>}</tbody>
     </table></div>

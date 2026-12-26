@@ -109,7 +109,7 @@ function SourceReport({kind,title}) {
         {snapshots.map(entry => <option key={entry._id || entry.id} value={entry.snapshotId || entry.id}>{entry.reportAsOf || entry.reportDate ? formatDate(entry.reportAsOf || entry.reportDate) : importStamp(entry)} • {entry.sourceFile || entry.name || 'Saved report'}</option>)}
       </Select>}
       {kind==='dispatch' && ['from','to'].map(key => <label key={key} className="flex items-center gap-2 text-sm">
-        {key==='from' ? 'Invoice from' : 'Invoice to'}<Input type="date" max={key==='from' && dates.to ? dates.to : todayISO()} min={key==='to' ? dates.from || undefined : undefined} value={dates[key]} onChange={e => {if(e.target.validity.valid) update({[key]:e.target.value,page:null});}}/>
+        <span className="whitespace-nowrap">{key==='from' ? 'Invoice from' : 'Invoice to'}</span><Input type="date" max={key==='from' && dates.to ? dates.to : todayISO()} min={key==='to' ? dates.from || undefined : undefined} value={dates[key]} onChange={e => {if(e.target.validity.valid) update({[key]:e.target.value,page:null});}}/>
       </label>)}
       {orderId && <p className="text-sm">Order {orderId}</p>}
     </div>

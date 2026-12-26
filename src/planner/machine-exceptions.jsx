@@ -20,7 +20,10 @@ export default function MachineExceptions({ onResolved }) {
         .map(key => cache.invalidateQueries({ queryKey: [key] })));
     },
   });
-  if (!view.data?.exceptions) return null;
+  // The last list stays while it refreshes. Without any list, say so and offer another try instead of showing nothing.
+  if (!view.data?.exceptions) return view.isError ? <section className="pex noprint mb12" aria-label="Planning exceptions"><div className="pex-row" role="alert">
+    <h2>Planning exceptions</h2><span className="pex-note">{errorMessage(view.error)}</span>
+    <button type="button" className="pex-control" disabled={view.isFetching} onClick={() => view.refetch()}>{view.isFetching ? 'Loading…' : 'Try again'}</button></div></section> : null;
   const run = (path, body) => { if (running.current) return; running.current = true; act.mutate([path, body]); };
   const actions = {
     review: review => run('/nath/pendency/generate', { review }),

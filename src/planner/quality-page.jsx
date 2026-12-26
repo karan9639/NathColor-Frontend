@@ -82,18 +82,18 @@ export function QualityPage({ user }) {
         </Fragment>)}</dl>
       </details>}
       {!review.allocations.length && <p>This order has no issued lots.</p>}
-      {review.allocations.length > 0 && <div style={{overflowX: 'auto'}}><table className="table">
+      {review.allocations.length > 0 && <div className="tablewrap"><table className="t">
         <thead><tr><th>Lot</th><th>Component</th><th>Fabric and colour</th><th>Measured</th><th>Finishing</th><th>Quality</th></tr></thead>
         <tbody>{review.allocations.map(item => <tr key={JSON.stringify([item.day,item.ref,item.tid])}>
           <td>{item.ref}</td><td>{item.component}</td><td>{item.fabric} · {item.colour}</td>
           <td>{item.measuredQty ?? '—'} {item.uom}</td><td>{formatDate(item.measuredOn)}</td>
-          <td>{item.decision || (item.priorDecision ? 'Measurement changed' : 'Pending')}
+          <td className="quality-state">{item.decision || (item.priorDecision ? 'Measurement changed' : 'Pending')}
             {(user.role === 'quality' || user.plannerRoles?.includes('quality')) && item.measurement && <button type="button" className="btn outline"
               onClick={() => { select(item); setDecision('accepted'); setQuantity(String(item.measuredQty)); setDate(''); setEvidence(''); }}
               disabled={busy}>Review</button>}</td>
         </tr>)}</tbody>
       </table></div>}
-      {(user.role === 'planner' || user.plannerRoles?.includes('planner')) && review.source && review.components.length > 0 && <form className="col gap8" onSubmit={event => {
+      {(user.role === 'planner' || user.plannerRoles?.includes('planner')) && review.source && review.components.length > 0 && <form className="col gap8 quality-form" onSubmit={event => {
         event.preventDefault();
         run(() => save('requirement', {
           oid: review.oid, source: review.source, expectedRevision: review.basisRevision, evidence, confirmed,
@@ -110,7 +110,7 @@ export function QualityPage({ user }) {
         <label><input type="checkbox" required checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/> I checked the full quantity of these parts in the ERP.</label>
         <button type="submit" className="btn primary" disabled={busy}>Save net requirement</button>
       </form>}
-      {selected && <form className="col gap8" onSubmit={event => {
+      {selected && <form className="col gap8 quality-form" onSubmit={event => {
         event.preventDefault();
         run(() => save('quality', {
           oid: review.oid, ref: selected.ref, day: selected.day, tid: selected.tid, measurement: selected.measurement,

@@ -97,6 +97,11 @@ export function AppShell() {
     },[location,navigate]);
     useEffect(() => {
         dispatch(navigationChanged(false));
+        // On narrow screens the tab rows scroll sideways: show the open one.
+        document.querySelectorAll('.app-shell-root nav [aria-current="page"]').forEach((tab) => {
+            const row = tab.closest('nav');
+            if (row.scrollWidth > row.clientWidth) row.scrollLeft = tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+        });
     }, [location.pathname, dispatch]);
     // The SPA owns scroll restoration; browser document-level restoration can
     // jump when a navigation changes between collapsed/expanded sidebar widths.

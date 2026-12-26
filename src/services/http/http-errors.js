@@ -58,14 +58,47 @@ export async function readPlannerResponse(response, context = {}) {
     return {...data,ok:false,status:response.status,error};
 }
 
-export async function plannerRequest(url, options = {}) {
+// A restart, a busy moment or a lost connection passes within seconds: a read tries again by itself. A write never does.
+const TEMPORARY = new Set([408,429,502,503,504]);
+export const RETRY_DELAYS = [600,1800];
+export function retryRead(count, error) {
+    if (error?.status) return TEMPORARY.has(error.status) && error.code!=='INVALID_API_RESPONSE' && count < RETRY_DELAYS.length;
+    return count < 1;
+}
+
+// A second click before the first answer arrives joins the running request instead of saving again.
+const running = new Map();
+export function joinSame(method, url, body, send) {
+    if (/^(?:GET|HEAD|OPTIONS)$/i.test(method || 'GET') || (body!=null && typeof body!=='string')) return send();
+    const key=[method.toUpperCase(),url,body ?? ''].join(' ');
+    if (!running.has(key)) running.set(key,Promise.resolve().then(send).finally(()=>running.delete(key)));
+    return running.get(key);
+}
+
+export function plannerRequest(url, options = {}) {
+    const file=options.headers?.['x-file-name'];
+    return file ? sendPlannerRequest(url,options) : joinSame(options.method,url,options.body,()=>sendPlannerRequest(url,options));
+}
+
+async function sendPlannerRequest(url, options) {
+    let result=await requestOnce(url,options);
+    if ((options.method || 'GET')!=='GET') return result;
+    for (const delay of RETRY_DELAYS) {
+        if (options.signal?.aborted || result.timedOut || !(result.offline || TEMPORARY.has(result.status))) break;
+        await new Promise(resolve=>setTimeout(resolve,delay));
+        result=await requestOnce(url,options);
+    }
+    return result;
+}
+
+async function requestOnce(url, options) {
     const method=options.method || 'GET';
     const fileUpload=options.body instanceof Blob || !!options.headers?.['x-file-name'];
     const signal=options.signal || AbortSignal.timeout(fileUpload ? 600000 : 60000);
     try {
         const response=await fetch(url,{credentials:'same-origin',...options,signal});
-        return readPlannerResponse(response,{url,method});
+        return await readPlannerResponse(response,{url,method});
     } catch (error) {
-        return {ok:false,offline:true,error:httpFailureMessage({url,method,code:error?.name==='TimeoutError'?'ETIMEDOUT':undefined})};
+        return {ok:false,offline:true,timedOut:error?.name==='TimeoutError' || undefined,error:httpFailureMessage({url,method,code:error?.name==='TimeoutError'?'ETIMEDOUT':undefined})};
     }
 }

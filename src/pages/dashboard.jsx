@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
+import { lazy } from '@/utils/lazy-page';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, CalendarDays, CircleAlert } from 'lucide-react';
 import { Field, Input } from '@/components/ui/field';

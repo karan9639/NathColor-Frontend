@@ -10,7 +10,7 @@
 
 @theme {
   --font-sans: Inter, ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   --color-background: #f7f8fa;
   --color-surface: #ffffff;
@@ -145,6 +145,7 @@
   overflow: hidden;
 }
 .app-content-scroll {
+  position: relative; /* hidden labels inside must scroll with this region, not with the locked page */
   min-height: 0;
   min-width: 0;
   overscroll-behavior: contain;
@@ -213,6 +214,16 @@
 .erp-data-table-viewport table tbody tr:hover {
   background-color: #fff0f1;
 }
+.erp-data-table-viewport table tbody tr { background-color: #fff; }
+/* The column that names the row stays in view while the others scroll sideways. */
+.erp-data-table-viewport table tr > :first-child:not([colspan]) { position: sticky; left: 0; background-color: inherit; }
+.erp-data-table-viewport table thead tr { background-color: inherit; }
+.erp-data-table-viewport table thead tr > :first-child { z-index: 1; }
+@media (max-width: 639px) {
+  .erp-data-table-viewport table tr > :first-child:not([colspan]) { max-width: 42vw; white-space: normal; overflow-wrap: anywhere; }
+}
+.erp-data-table-viewport::-webkit-scrollbar { height: 9px; width: 9px; }
+.erp-data-table-viewport::-webkit-scrollbar-thumb { background: #cbd2da; border-radius: 9px; border: 2px solid #fff; }
 .erp-data-table-viewport table tbody tr:nth-child(2n) {
   background-color: #fafbfc;
 }

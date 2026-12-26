@@ -9,6 +9,13 @@ export function exceptionCounts(items) {
   return counts;
 }
 
+// [group name, its records] in the order the server lists them. (Map.groupBy is missing in browsers from before 2024.)
+export function groupItems(items) {
+  const groups = new Map();
+  for (const item of items || []) groups.has(item.group) ? groups.get(item.group).push(item) : groups.set(item.group,[item]);
+  return [...groups];
+}
+
 // History: what people reviewed comes first, then what the ERP or the plan resolved, then what is settled.
 export function historyItems({reviewed = [], history = []} = {}) {
   const order = ['acknowledged','dismissed','rejected','resolved','settled'];
@@ -21,8 +28,8 @@ export function historyItems({reviewed = [], history = []} = {}) {
 export function decisionOf(row) {
   if (!row.kind || row.kind==='hold' || ['acknowledged','dismissed','resolved'].includes(row.state)) return '';
   if (row.rejected) return 'withdraw';
-  if (row.kind==='split' && row.automatic) return 'reject';
-  if (row.kind==='reference' && row.scheduled) return 'decide';
+  if (['split','additional'].includes(row.kind) && row.automatic) return 'reject';
+  if (['reference','excel'].includes(row.kind) && row.scheduled) return 'decide';
   if (row.automatic) return '';
   return row.approved ? 'withdraw' : 'decide';
 }

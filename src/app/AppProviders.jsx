@@ -4,13 +4,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import { store } from '@/state/store';
 import { AuthProvider } from '@/context/AuthContext';
+import { retryRead, RETRY_DELAYS } from '@/services/http/http-errors';
 import { ErrorBoundary } from '@/components/ui/error-boundary';
 
 const queryClient = new QueryClient({
     defaultOptions: {
         queries: {
             staleTime: 60_000,
-            retry: (count, error) => count < 1 && !error?.status,
+            retry: retryRead,
+            retryDelay: count => RETRY_DELAYS[count] ?? 2000,
             refetchOnWindowFocus: false,
         },
     },

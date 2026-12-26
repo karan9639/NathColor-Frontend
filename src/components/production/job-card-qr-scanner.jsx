@@ -1,4 +1,5 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
+import { lazy } from '@/utils/lazy-page';
 import { Dialog } from '../ui/dialog';
 
 const ScannerCamera = lazy(() => import('./scanner-camera'));

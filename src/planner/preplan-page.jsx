@@ -327,21 +327,21 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
     {error && <div className="clean-alert" role="alert"><span>{error}{data ? ' The list below may be out of date.' : ''}</span><button type="button" className="btn outline small" onClick={reload}>Try again</button></div>}
     {loading && !data && <p role="status" className="card pad">Loading Pre-plan…</p>}
     {data && (rows.length ? <section className="card">
-      <div className="tablewrap"><table className="t preplan-table">
+      <div className="tablewrap stack-table"><table className="t preplan-table">
         <thead><tr>{canEdit && <th scope="col" className="cb"><input type="checkbox" aria-label="Select this page" checked={onPage} onChange={() => toggle(rows)}/></th>}
           {['Order', 'Asked for', 'Status', 'Planned', 'Machine, batch and lot', 'Note'].map(name => <th scope="col" key={name}>{name}</th>)}{canEdit && <th scope="col"><span className="sr-only">Actions</span></th>}</tr></thead>
         <tbody>{rows.map(row => <tr key={row.id} className={selected.has(row.id) ? 'sel' : ''}>
-          {canEdit && <td><input type="checkbox" aria-label={'Select ' + orderName(row)} checked={selected.has(row.id)} onChange={() => toggle([row])}/></td>}
-          <td className="small preplan-details">{row.oid ? <a className="linkbtn bold" href={'/orders/detail/' + encodeURIComponent(row.oid)}>{row.oid}</a> : <b>{orderName(row)}{row.so && ` · ${plural(row.lines, 'line')}`}</b>}
+          {canEdit && <td className="cb"><input type="checkbox" aria-label={'Select ' + orderName(row)} checked={selected.has(row.id)} onChange={() => toggle([row])}/></td>}
+          <td className="small preplan-details stack-title">{row.oid ? <a className="linkbtn bold" href={'/orders/detail/' + encodeURIComponent(row.oid)}>{row.oid}</a> : <b>{orderName(row)}{row.so && ` · ${plural(row.lines, 'line')}`}</b>}
             <div>{row.order || [row.cust, row.fabric, row.colour].filter(Boolean).join(' | ') || '—'}</div>{row.pending > 0 ? <div className="muted">{kgText(row.pending)} {row.uom} · {kgText(row.pendKg)} KG</div> : row.kg > 0 && <div className="muted">{kgText(row.kg)} KG booked</div>}</td>
-          <td className="nowrap">{row.day ? <div className="bold">{formatDate(row.day, 'ddd dd-mmm')}</div> : null}{row.first === 'Y' && <span className="badge info">FIRST</span>}</td>
-          <td className="small preplan-details"><span className={'badge ' + (tones[row.state] || '')}>{data.states[row.state] || row.state}</span>{row.reason && <div className="muted">{row.reason}</div>}
+          <td className="nowrap" data-label="Asked for">{row.day ? <div className="bold">{formatDate(row.day, 'ddd dd-mmm')}</div> : null}{row.first === 'Y' && <span className="badge info">FIRST</span>}</td>
+          <td className="small preplan-details" data-label="Status"><span className={'badge ' + (tones[row.state] || '')}>{data.states[row.state] || row.state}</span>{row.reason && <div className="muted">{row.reason}</div>}
             {row.moved?.approved && <div className="tiny muted">New date approved{row.moved.amendment?.by && ' by ' + row.moved.amendment.by}{row.moved.amendment?.note && ': ' + row.moved.amendment.note}</div>}
             {canEdit && openMove(row) && <div className="row wrap gap4 preplan-actions"><button type="button" className="btn primary sm" onClick={() => act(row, 'approve')}>Approve {formatDate(row.moved.proposed, 'dd-mmm')}</button><button type="button" className="btn outline sm" onClick={() => act(row, 'review')}>Clear</button>{unmapped(row) && <a className="btn outline sm" href={'/tools/fabric-mapping?scope=issue&fabric=' + encodeURIComponent(unmapped(row))}>Map fabric</a>}</div>}
             {canEdit && row.state === 'held' && <div className="preplan-actions"><button type="button" className="btn outline sm" onClick={() => act(row, 'release')}>Release</button></div>}</td>
-          <td className="nowrap">{row.from ? <>{formatDate(row.from, 'ddd dd-mmm')}{row.to > row.from && <div className="tiny muted">to {formatDate(row.to, 'ddd dd-mmm')}</div>}{row.slipDay > 0 && <div className="tiny muted">Chemical slip</div>}</> : '—'}</td>
-          <td className="small"><Lots row={row} formatDate={formatDate}/></td>
-          <td className="small preplan-details">{[row.merch, row.note].filter(Boolean).join(' · ')}<div className="tiny muted">{formatDate(row.entered, 'dd-mmm')}{row.by && ' · ' + row.by}</div></td>
+          <td className="nowrap" data-label="Planned">{row.from ? <>{formatDate(row.from, 'ddd dd-mmm')}{row.to > row.from && <div className="tiny muted">to {formatDate(row.to, 'ddd dd-mmm')}</div>}{row.slipDay > 0 && <div className="tiny muted">Chemical slip</div>}</> : '—'}</td>
+          <td className="small" data-label="Lots"><div><Lots row={row} formatDate={formatDate}/></div></td>
+          <td className="small preplan-details" data-label="Note">{[row.merch, row.note].filter(Boolean).join(' · ')}<div className="tiny muted">{formatDate(row.entered, 'dd-mmm')}{row.by && ' · ' + row.by}</div></td>
           {canEdit && <td><button type="button" className="btn ghost sm" aria-label={'Edit ' + orderName(row)} onClick={() => setDialog({ type: 'edit', row })}>Edit</button></td>}
         </tr>)}</tbody></table></div>
       <div className="table-foot row wrap gap8"><span className="small muted">{(data.page - 1) * data.size + 1}–{Math.min(data.page * data.size, data.total)} of {data.total}</span><span className="grow"/>

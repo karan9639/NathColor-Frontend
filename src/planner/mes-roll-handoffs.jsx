@@ -54,7 +54,7 @@ export function MesRollHandoffs({ planner }) {
     {message && <p role="status">{message}</p>}
     {review && <>
       <p className="small">Approved stock cutoff {review.cutoffDate} {review.cutoffTime}</p>
-      <div style={{ overflowX: 'auto' }}><table className="table" style={{ width: '100%', minWidth: 600 }}>
+      <div className="tablewrap"><table className="t">
         <thead><tr>{['Roll', 'Fabric', 'Reported width', 'GSM', 'KG', 'Status'].map(label => <th key={label}>{label}</th>)}</tr></thead>
         <tbody>{review.rolls.map(roll => <tr key={roll.rollNo}>
           <td>{roll.rollNo}</td><td>{roll.erp}</td><td>{roll.width}</td><td>{roll.gsm}</td><td>{roll.kg}</td>

@@ -8,12 +8,14 @@ import plannerStyles from '@/planner/views.css?inline';
 import workspaceStyles from '@/planner/workspace.css?inline';
 import exceptionStyles from '@/planner/exceptions.css?inline';
 import { Component } from 'react';
+import { isLoadError } from '@/utils/lazy-page';
 
 class PlannerBoundary extends Component {
   state = {failed:false};
-  static getDerivedStateFromError(){return {failed:true};}
+  static getDerivedStateFromError(error){return {failed:true,stale:isLoadError(error)};}
+  componentDidCatch(error,info){console.error('[planner]',this.props.path,error,info?.componentStack);}
   componentDidUpdate(prev){if(this.state.failed && prev.path!==this.props.path)this.setState({failed:false});}
-  render(){return this.state.failed?<div className="card pad" role="alert"><h2>Unable to display this planner section</h2><p>Your saved production data is unchanged.</p><button className="btn primary" onClick={()=>this.setState({failed:false})}>Retry</button></div>:this.props.children;}
+  render(){return this.state.failed?<div className="card pad" role="alert"><h2>Unable to display this planner section</h2><p>Your saved production data is unchanged.</p><button className="btn primary" onClick={()=>this.state.stale?window.location.reload():this.setState({failed:false})}>Retry</button></div>:this.props.children;}
 }
 
 /** React owns all planner views. Shadow DOM isolates the migrated stylesheet only;

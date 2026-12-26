@@ -1,4 +1,5 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
+import { lazy } from '@/utils/lazy-page';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
 import { AppShell } from '@/layouts/AppShell';
