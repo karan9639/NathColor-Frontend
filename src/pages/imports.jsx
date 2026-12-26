@@ -374,7 +374,7 @@ function ImportPage({ def, kind }) {
       {result && <>
           {def.fullOpeningSnapshot && <div role="status" className="rounded-lg border border-border bg-surface p-4 text-sm">
             <p className="font-semibold">{result.archivedReferenceRows > 0 ? 'Saved for reference' : result.duplicate ? 'Job Cards report already saved' : result.skippedRows?.length ? 'Job Cards report saved with exceptions' : result.completeSnapshot ? 'All open Job Cards saved' : 'Job Cards update saved'}</p>
-            <p className="mt-1 text-muted-foreground">{result.archivedReferenceRows > 0 ? 'For planning, export a current Job Cards report for the same unit.' : `${result.created ?? 0} added · ${result.updated ?? 0} updated · ${result.unchanged ?? 0} unchanged. Open Planning Overview and click Generate Plan.`}</p>
+            <p className="mt-1 text-muted-foreground">{result.archivedReferenceRows > 0 ? 'For planning, export a current Job Cards report for the same unit.' : `${result.created ?? 0} added · ${result.updated ?? 0} updated · ${result.unchanged ?? 0} unchanged. The plan is updated automatically.`}</p>
             {!!result.skippedRows?.length && <details className="mt-2 text-amber-900">
               <summary className="cursor-pointer">{result.skippedRows.length} Job Card issues · Correct the ERP rows and upload the complete report again</summary>
               <ul className="max-h-64 overflow-auto">{result.skippedRows.map((x,i)=><li key={i}>{x.orderId && 'Order '+x.orderId+' · '}{x.reason}</li>)}</ul>

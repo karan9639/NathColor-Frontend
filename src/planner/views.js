@@ -2,10 +2,13 @@ import { MachineHold, HeldBatches } from './machine-hold.jsx';
 import { ExpandableDetails } from '../components/ui/expandable-details.jsx';
 import { todayISO, nowLocalDateTime } from '../utils/plant-date.js';
 import { pendencyUploadBody } from '../utils/pendency-upload-body.js';
+import { uploadExpired, withFile } from '../services/http/large-upload.js';
 import { useWorkspaceQuery } from '../hooks/use-workspace-query.js';
 import { machineStatusMetrics } from '../utils/machine-status.js';
 import { plannerRequest, plainMessage, readPlannerResponse } from "../services/http/http-errors.js";
 import { JobworkMaterial } from './jobwork-material.jsx';
+import { MarketCorrections } from './market-corrections.jsx';
+import { ClosingReview } from './closing-review.jsx';
 // Generated from the maintained planner views by react_port.py; do not edit directly.
 // React 18 owns rendering, hooks and component lifecycle. No Preact renderer or iframe.
 import { lazy, isLoadError } from "../utils/lazy-page.js";
@@ -28,9 +31,9 @@ const FinishingReport = lazy(() => import("./finishing-report.jsx"));
 const HistoryPreview = lazy(() => import("./excel-history.jsx").then(module => ({default:module.HistoryPreview})));
 const MergedHistory = lazy(() => import("./excel-history.jsx").then(module => ({default:module.MergedHistory})));
 const Reconciliation = lazy(() => import("./excel-history.jsx").then(module => ({default:module.Reconciliation})));
-const RuleBuilder = lazy(() => import("./rule-builder.jsx").then(module => ({default:module.RuleBuilder})));
-const RuleMatches = lazy(() => import("./rule-builder.jsx").then(module => ({default:module.RuleMatches})));
-const RuleSuggestions = lazy(() => import("./rule-builder.jsx").then(module => ({default:module.RuleSuggestions})));
+const RuleEditor = lazy(() => import("./rule-editor.jsx").then(module => ({default:module.RuleEditor})));
+const ClubPolicies = lazy(() => import("./club-policies.jsx").then(module => ({default:module.ClubPolicies})));
+const ClassificationPage = lazy(() => import("./classification-page.jsx").then(module => ({default:module.ClassificationPage})));
 const PlannerWorkbook = lazy(() => import("./planner-workbook.jsx"));
 const IssuePlan = lazy(() => import("./issue-plan.jsx"));
 const MachineExceptions = lazy(() => import("./machine-exceptions.jsx"));
@@ -38,7 +41,6 @@ const PlanCalendar = lazy(() => import("./plan-calendar.jsx").then(module => ({d
 const PrePlanPage = lazy(() => import("./preplan-page.jsx").then(module => ({default:module.PrePlanPage})));
 const QualityPage = lazy(() => import("./quality-page.jsx").then(module => ({default:module.QualityPage})));
 const BackerRequirementEvidence = lazy(() => import("./policy-controls.js").then(module => ({default:module.BackerRequirementEvidence})));
-const BrandClubPolicies = lazy(() => import("./policy-controls.js").then(module => ({default:module.BrandClubPolicies})));
 const MachineProfiles = lazy(() => import("./policy-controls.js").then(module => ({default:module.MachineProfiles})));
 const PlanningPolicyControls = lazy(() => import("./policy-controls.js").then(module => ({default:module.PlanningPolicyControls})));
 const SchedulingPolicyControls = lazy(() => import("./policy-controls.js").then(module => ({default:module.SchedulingPolicyControls})));
@@ -198,18 +200,25 @@ async function L(path, data, method) {
   if(result.status===401 && !path.startsWith("/api/login") && !path.startsWith("/api/session")) Aa();
   return result;
 }
+// Any file size: a file above the limit of the web host goes in parts.
+async function sendFile(path, blob, headers) {
+  try {
+    return await withFile(blob,{},(body,extra)=>plannerRequest(path,{method:"POST",body,headers:{"x-jki":"1","content-type":"application/octet-stream",...headers,...extra}}),uploadExpired);
+  } catch (error) {
+    return {ok:false,status:error?.status,error:plainMessage(error?.message,"The file could not be uploaded. Try again.")};
+  }
+}
 async function zi(path, file, reportDate="", unit="", scope="") {
   const {body,headers} = path.startsWith("/api/nath/pendency/") ? await pendencyUploadBody(file) : {body:file,headers:{}};
   sharedReads.clear();
-  const result = await plannerRequest(path,{method:"POST",body,headers:{
+  const result = await sendFile(path,body,{
     ...headers,
-    "x-jki":"1","x-file-name":encodeURIComponent(file.name),
+    "x-file-name":encodeURIComponent(file.name),
     ...(reportDate?{"x-erp-report-date":reportDate}:{}),
     ...(unit?{"x-erp-unit":unit}:{}),
     ...(scope?{"x-erp-pendency-scope":scope}:{}),
-    "x-file-time":String(file.lastModified?file.lastModified/86400000+25569:0),
-    "content-type":"application/octet-stream"
-  }});
+    "x-file-time":String(file.lastModified?file.lastModified/86400000+25569:0)
+  });
   sharedReads.clear();
   return result;
 }
@@ -9888,8 +9897,10 @@ function Ea({ user: p, route }) {
   };
   return i("div",{children:[
     canEdit&&i(DepartmentFileBack,{kind:"finishing",reload}),
-    r.ready?.some(x=>x.historical)&&i(V,{kind:"warn",children:r.ready.filter(x=>x.historical).length+" workbook lots have no confirmed finishing entry. Check factory receipts before treating them as outstanding."}),
-    r.review?.length?i("div",{class:"card pad mb12",children:[i("strong",{children:`${r.review.length} lots need closing review`}),i("details",{children:[i("summary",{children:"View lots"}),i("p",{children:"Check the reason for each lot in Dye-house Closing before recording finishing."}),...r.review.map(x=>i("div",{children:`${x.ref} — ${x.reason}`},`${x.day}:${x.ref}`))]})]}):null,
+    r.settled?.length?i("details",{class:"card pad mb12",children:[i("summary",{children:`${r.settled.length} lots from the Excel planner are finished according to the ERP`}),i("p",{class:"small",children:"Their Job Card is closed or the order is delivered. No finishing entry is needed."}),
+      i("div",{class:"tablewrap",style:{maxHeight:"360px"},children:i("table",{class:"t small",children:[i("thead",{children:i("tr",{children:["Lot","Fabric","Colour","Order IDs","KG","Dyed on","Finished according to"].map(x=>i("th",{class:x==="KG"?"n":"",children:x},x))})}),
+        i("tbody",{children:r.settled.map(x=>i("tr",{children:[i("td",{children:x.manualLot||x.ref}),i("td",{children:x.fabric}),i("td",{children:x.colour}),i("td",{children:x.ids}),i("td",{class:"n",children:P(x.kg,1)}),i("td",{class:"nowrap",children:x.dyedOn?I(x.dyedOn,"dd-mmm"):""}),i("td",{children:(x.how==="card"?"Job Card closed":x.how==="delivered"?"Order delivered":"Job Card closed, order delivered")+(x.on?" "+I(x.on,"dd-mmm"):"")})]},x.day+":"+x.ref))})]})})]}):null,
+    r.review?.length?i(ClosingReview,{rows:r.review,canEdit,request:L,notify:toast,reload}):null,
     i(FinishingReport,{data:r,today:ii(),Modal:Xi,Shade:ri,Button:U,Tabs:pi,Table:j,Excel:x,canEdit,find,onFind:setFind,tab,onTab:setTab,onByOrder:setOpen,onTakeBack:takeBack,formatDate:I,request:L,notify:toast,reload:async()=>{await reload();C();}}),
     open&&i(FinishLotDialog,{x:open,tol:r.shortTol,onClose:()=>setOpen(null),onSaved:()=>{setOpen(null);reload();}})
   ]});
@@ -25203,156 +25214,7 @@ function Gr({ title: p, x: a, icon: o, what: r, today: n }) {
     this,
   );
 }
-var ia = [
-    "Lycra max 150 kg in one batch",
-    "Lycra max 120 kg on J-15",
-    "Colour print dye as RFD",
-    "GSM 300 or more only on machines of 250 kg or more",
-    "Spacer min 50 kg to dye",
-    "Mesh dye together in one bath",
-    "Polydull 120 and polydull 140 together",
-    "Spacer dye together across customers",
-    "Never dye lycra on J-10",
-    "Black only on J-11, J-21, J-22",
-    "KNS SHOETECH lycra own lot",
-    "Customer Bata dye first",
-    "Max 8 lots of spacer a day",
-    "Do not plan dope dyed",
-    "Heavier than 350 gsm max 120 kg",
-    "Width above 60 inch only on J-22",
-    "Orders above 500 kg only on machines of 600 kg",
-    "Off white 08S1 dye as white",
-    "Colour navy of Mochiko dye as black",
-  ];
-function jo(p) {
-  let a = Qi(p, 350),
-    [o, r] = Z(null);
-  return (
-    s(() => {
-      let n = !0;
-      if (!a.trim()) {
-        r(null);
-        return;
-      }
-      return (
-        L("/api/rules/read", { text: a }).then(
-          (v) => n && r(v.ok ? v.read : { ok: !1, msg: v.error }),
-        ),
-        () => (n = !1)
-      );
-    }, [a]),
-    a === p ? o : o && { ...o, stale: !0 }
-  );
-}
-// p22: Rules page (Rule Maker) - server-checked rules, revisions, read-only preview, search / filter, archive.
-// Replaces the 1.5.2 rule editor (Ur) and rules page (Xr). The rule maker (Do) and the examples (ia) stay.
-function Ur({ rule: p, onDone: a }) {
-  let o = u(),
-    [r, n] = Z(() => { let w = p ? p.text : ruleDraft; ruleDraft = ""; return w; }),
-    [v, c] = Z(p ? p.note : ""),
-    [from, setFrom] = Z(p ? p.from : ""),
-    [to, setTo] = Z(p ? p.to : ""),
-    [vers, setVers] = Z(null),
-    [d, h] = Z(!p),
-    [l, f] = Z(!1),
-    [t, g] = Z(!1),
-    [pv, setPv] = Z(null),
-    editor = Ki(null),
-    m = jo(r),
-    ready = !!(r.trim() && m && m.ok && !m.stale),
-    b = async () => {
-      f(!0);
-      let w = await L("/api/rules/save", { id: p ? p.id : null, rev: p ? p.rev : null, text: r, on: p ? p.on : !0, note: v, from, to });
-      if ((f(!1), !w.ok)) {
-        o(w.error, "err");
-        if (w.status === 409 || w.status === 404) C(), a && a();
-        return;
-      }
-      o(`Rule ${p ? "saved" : "added"}${w.replanned ? " - plan refreshed" : w.error ? " - " + w.error : ""}`, w.error ? "err" : "ok");
-      if (!p) n("");
-      setFrom(""), setTo(""), c(""), setPv(null), a && a(), C();
-    },
-    look = async () => {
-      f(!0);
-      let w = await L("/api/rules/preview", { op: "save", id: p ? p.id : null, on: p ? p.on : true, text: r });
-      if ((f(!1), !w.ok)) return o(w.error, "err");
-      setPv({ ...w, text: r, title: p ? `rule ${p.no} as changed` : "the new rule" });
-    };
-  s(() => { if (p && editor.current) editor.current.focus(); }, [p]);
-  return i("div", {
-    class: "card pad mb12 rule-editor",
-    children: [
-      i("div", {
-        class: "row wrap gap12",
-        children: [
-          i("b", { children: p ? `Change rule ${p.no}` : "New rule" }),
-          i("div", { class: "grow" }),
-          i(U, { size: "sm", kind: "ghost", icon: "edit", onClick: () => h((w) => !w), children: d ? "Type it only" : "Build it step by step" }),
-        ],
-      }),
-      d && i(RuleBuilder, { request: L, onText: n }),
-      i("textarea", {
-        class: "input rule-box mt8",
-        ref: editor,
-        rows: "2",
-        value: r,
-        "aria-label": "Rule in plain words",
-        placeholder: "Type a rule in plain words, e.g.  Lycra max 150 kg in one batch",
-        onInput: (w) => n(w.target.value),
-        onKeyDown: (w) => {
-          if (w.key === "Enter" && !w.shiftKey && ready && !l) w.preventDefault(), pv && pv.text === r ? b() : look();
-        },
-      }),
-      i("div", {
-        class: `rule-read ${!m ? "" : m.ok ? "ok" : "bad"}`,
-        role: "status",
-        children: !r.trim()
-          ? i("span", { class: "muted", children: "Understood as: -" })
-          : !m || m.stale
-            ? i("span", { class: "muted", children: "Reading..." })
-            : m.ok
-              ? i(X, { children: [i(F, { n: "check" }), i("span", { children: [i("span", { class: "muted", children: "Understood as: " }), i("b", { children: m.canon })] })] })
-              : i(X, { children: [i(F, { n: "alert" }), i("span", { children: m.msg })] }),
-      }),
-      ready && i(RuleMatches, { text: r, request: L }),
-      m && m.ok && !m.stale && m.warn && m.warn.length > 0 &&
-        i("ul", { class: "rule-warn", children: m.warn.map((w, k) => i("li", { children: [i(F, { n: "alert" }), " ", w] }, k)) }),
-      i("div", {
-        class: "row wrap gap12 mt8",
-        children: [
-          i("input", { class: "input", style: { maxWidth: "320px" }, value: v, "aria-label": "Note", placeholder: "Note (optional) - why this rule", onInput: (w) => c(w.target.value) }),
-          i("label", { class: "row gap8 small", title: "Leave empty to use the rule always", children: ["Use from", i("input", { class: "input", type: "date", value: from, onInput: (w) => setFrom(w.target.value) }), "to", i("input", { class: "input", type: "date", "aria-label": "Use until", value: to, onInput: (w) => setTo(w.target.value) })] }),
-          i("div", { class: "grow" }),
-          p && i(U, { kind: "ghost", icon: "undo", onClick: async () => { if (vers) return setVers(null); let w = await L("/api/rules/history?id=" + p.id); w.ok ? setVers(w.versions) : o(w.error, "err"); }, children: vers ? "Hide versions" : "Earlier versions" }),
-          p && i(U, { kind: "ghost", onClick: () => a && a(), children: "Cancel" }),
-          i(U, { kind: pv && pv.text === r ? "" : "primary", icon: "search", onClick: look, disabled: l || !ready, title: "What this rule does to today's plan - nothing is saved", children: l ? "Working…" : "Check the effect" }),
-          i(U, { kind: pv && pv.text === r ? "primary" : "", icon: p ? "check" : "plus", onClick: b, disabled: l || !ready || (p?.text !== r && (!pv || pv.text !== r)), title: pv && pv.text === r || p?.text === r ? "" : "Check the effect first", children: p ? "Save" : "Use this rule" }),
-        ],
-      }),
-      vers && i("div", { class: "tablewrap mt8", children: i("table", { class: "t small", children: i("tbody", { children: vers.map((w) => i("tr", { children: [
-        i("td", { class: "nowrap", children: ["Revision ", w.rev] }), i("td", { class: "rtext", children: [w.text, (w.from || w.to) && i("div", { class: "muted", children: [w.from || "always", " to ", w.to || "no end"] })] }),
-        i("td", { class: "nowrap muted", children: [gi(w.at), " ", w.by] }),
-        i("td", { children: w.text !== r && i(U, { size: "sm", onClick: () => { n(w.text), setFrom(w.from), setTo(w.to); }, children: "Use this version" }) }),
-      ] }, w.rev)) }) }) }),
-      pv && i(Rpv, { pv, stale: pv.text !== r, onClose: () => setPv(null) }),
-      !p && i(RuleSuggestions, { request: L, onUse: (w) => { n(w), h(!1); } }),
-      !p && !d &&
-        i("div", {
-          class: "mt12",
-          children: [
-            i("div", { class: "small muted mb4", children: "Examples (not your factory's rules - check every word before you save) - click one to start from it:" }),
-            i("div", {
-              class: "chips wrapchips",
-              children: [
-                (t ? ia : ia.slice(0, 6)).map((w) => i("button", { type: "button", class: "chip", onClick: () => n(w), children: w }, w)),
-                !t && i("button", { type: "button", class: "chip more", onClick: () => g(!0), children: ["More examples (", ia.length - 6, ")"] }),
-              ],
-            }),
-          ],
-        }),
-    ],
-  });
-}
+// Rules page (Rule Maker): server-checked rules, revisions, read-only preview, search, bulk actions, archive.
 // the lines two rules disagree on (they stay unplanned until one rule is changed)
 function Rcf({ list: p }) {
   let [a, o] = Z(!1);
@@ -25482,13 +25344,27 @@ function Rpv({ pv: p, stale: a, onClose: o }) {
     ],
   });
 }
+function Classes() {
+  const toast=u(), confirm=vi(), revision=_r(true);
+  return i(ClassificationPage,{request:L,toast,confirm,refresh:C,revision,Modal:Xi});
+}
+const RULE_TABS=[["rules","Rules"],["clubbing","Brand clubbing"],["classes","Order classification"]];
+function RulesPage({user,route}) {
+  const toast=u(), confirm=vi(), asked=route.q.get("tab"), tab=RULE_TABS.some(([id])=>id===asked)?asked:"rules";
+  return i("div",{class:"rules-page",children:[
+    i("div",{class:"toolbar",children:i(pi,{value:tab,options:RULE_TABS,onChange:id=>ci("/rules"+(id==="rules"?"":"?tab="+id))})}),
+    tab==="rules"?i(Xr,{user}):tab==="clubbing"?i(ClubPolicies,{request:L,toast,confirm}):[i(Classes,{},"classes"),user.nathRoles?.some(role=>role==="admin"||role==="master")&&i(MarketCorrections,{},"market")]
+  ]});
+}
 function Xr({ user: p }) {
   let a = u(),
     o = vi(),
     { data: r } = B("/api/rules"),
-    [n, v] = Z(null),
+    [n, v] = Z(() => { let w = ruleDraft; ruleDraft = ""; return w ? { start: w, key: 1 } : null; }),
     [c, d] = Z(!1),
     [q, setQ] = Z(""),
+    [cat, setCat] = Z(""),
+    [picked, setPicked] = Z([]),
     [flt, setFlt] = Z("all"),
     [pv, setPv] = Z(null),
     [arcOpen, setArcOpen] = Z(!1);
@@ -25530,13 +25406,17 @@ function Xr({ user: p }) {
     shown = h.filter(
       (b) =>
         (flt === "all" || (flt === "on" && b.on && b.ok) || (flt === "off" && !b.on) || (flt === "bad" && !b.ok) || (flt === "warn" && hasWarn(b))) &&
+        (!cat || b.category === cat) &&
         (!qq || [b.text, b.canon, b.note, b.msg, "RULE " + b.no].some((x) => String(x || "").toUpperCase().includes(qq))),
     ),
+    chosen = h.filter((b) => picked.includes(b.id)),
+    bulk = async (op) => {
+      if (op === "archive" && !(await o({ title: `Archive ${chosen.length} ${chosen.length === 1 ? "rule" : "rules"}?`, text: "The plan stops using them. They stay under Archived rules and can be restored.", danger: !0, yes: "Archive" }))) return;
+      if (await f("/api/rules/bulk", { op, items: chosen.map((b) => ({ id: b.id, rev: b.rev })) }, `${chosen.length} ${chosen.length === 1 ? "rule" : "rules"} ${{ on: "switched on", off: "switched off", archive: "archived" }[op]}`)) setPicked([]);
+    },
     chip = (k, label, nn) => i("button", { type: "button", class: "chip" + (flt === k ? " on" : ""), "aria-pressed": flt === k, onClick: () => setFlt(k), children: [label, " ", i("b", { children: nn })] }, k);
   return i("div", {
-    class: "rules-page",
     children: [
-      i(BrandClubPolicies, {request:L}),
       i("div", {
         class: "toolbar",
         children: [
@@ -25544,10 +25424,11 @@ function Xr({ user: p }) {
             class: "small ink2",
             style: { maxWidth: "820px" },
             children: [
-              "Choose which orders a rule applies to and what the planner should do. Review the interpretation and preview the effect before saving. Active rules apply automatically during Generate / Re-plan.",
+              "A rule changes how matching orders are planned. Rules in use apply every time the plan is made. Issued and running lots never change.",
             ],
           }),
           i("div", { class: "grow" }),
+          l && !n && i(U, { kind: "primary", icon: "plus", onClick: () => v({ start: "", key: Date.now() }), children: "New rule" }),
           l && nBad > 0 &&
             i(U, {
               size: "sm",
@@ -25559,7 +25440,7 @@ function Xr({ user: p }) {
             }),
         ],
       }),
-      l ? (n ? i(Ur, { rule: n, onDone: () => v(null) }, "e" + n.id + "." + n.rev) : i(Ur, {}, "new")) : i(V, { kind: "info", children: "Only a planner can change the rules." }),
+      l ? n && i(RuleEditor, { rule: n.id ? n : null, start: n.start || "", request: L, toast: a, refresh: C, onDone: () => v(null), Preview: Rpv, formatTime: gi }, n.id ? "e" + n.id + "." + n.rev : "n" + n.key) : i(V, { kind: "info", children: "Only a planner can change the rules." }),
       nBad > 0 && i(V, { kind: "warn", children: [nBad, " rule", nBad > 1 ? "s are" : " is", " not understood and not used - change the words (write the field before the word: fabric ..., customer ..., colour ...) or archive it."] }),
       nWait > 0 && prv !== rv && i(V, { kind: "info", children: [nWait, " rule", nWait > 1 ? "s were" : " was", " changed after the last plan - Generate / Re-plan to use ", nWait > 1 ? "them." : "it."] }),
       cf.length > 0 && i(Rcf, { list: cf }),
@@ -25570,13 +25451,15 @@ function Xr({ user: p }) {
           children: [
             i("input", { class: "input", type: "search", style: { maxWidth: "280px" }, value: q, "aria-label": "Search rules", placeholder: "Search rules (word, fabric, rule no.)", onInput: (e) => setQ(e.target.value) }),
             i("div", { class: "chips", role: "group", "aria-label": "Show rules", children: [chip("all", "All", h.length), chip("on", "In use", nOn), chip("off", "Off", nOff), chip("bad", "Not understood", nBad), chip("warn", "With warnings", nWarn)] }),
+            i("select", { class: "input", style: { maxWidth: "230px" }, value: cat, "aria-label": "Kind of rule", onChange: (e) => setCat(e.target.value), children: [i("option", { value: "", children: "Every kind" }), ...[...new Set(h.map((b) => b.category).filter(Boolean))].sort().map((x) => i("option", { value: x, children: x }, x))] }),
+            l && chosen.length > 0 && i("div", { class: "row wrap gap8", role: "group", "aria-label": "Selected rules", children: [i("span", { class: "small", children: chosen.length + " selected" }), i(U, { size: "sm", disabled: c, onClick: () => bulk("on"), children: "Switch on" }), i(U, { size: "sm", disabled: c, onClick: () => bulk("off"), children: "Switch off" }), i(U, { size: "sm", disabled: c, onClick: () => bulk("archive"), children: "Archive" })] }),
           ],
         }),
       i("div", {
         class: "card mt12",
         children:
           h.length === 0
-            ? i(S, { icon: "rules", title: "No rules yet", children: l ? "Type your first rule above, or start from an example. Examples are not your factory's rules - check every word before you save." : "The planner makes the rules." })
+            ? i(S, { icon: "rules", title: "No rules yet", children: l ? "The plan follows the factory settings. Add a rule only for what must be different." : "The planner makes the rules." })
             : shown.length === 0
               ? i(S, { icon: "search", title: "No rule matches", children: "Change the search or the filter." })
               : i("div", {
@@ -25584,13 +25467,14 @@ function Xr({ user: p }) {
                   children: i("table", {
                     class: "t rules-t",
                     children: [
-                      i("thead", { children: i("tr", { children: [i("th", { children: "No." }), i("th", { children: "On" }), i("th", { children: "Rule" }), i("th", { children: "Last plan" }), l && i("th", { children: i("span", { class: "sr-only", children: "Actions" }) })] }) }),
+                      i("thead", { children: i("tr", { children: [l && i("th", { class: "cb", children: i("input", { type: "checkbox", "aria-label": "Select all rules shown", checked: shown.every((b) => picked.includes(b.id)), onChange: (e) => setPicked(e.target.checked ? shown.map((b) => b.id) : []) }) }), i("th", { children: "No." }), i("th", { children: "On" }), i("th", { children: "Rule" }), i("th", { children: "Last plan" }), l && i("th", { children: i("span", { class: "sr-only", children: "Actions" }) })] }) }),
                       i("tbody", {
                         children: shown.map((b) => {
                           let w = h.indexOf(b);
                           return i("tr", {
                             class: !b.ok ? "row-flag" : !b.on ? "row-off" : "",
                             children: [
+                              l && i("td", { class: "cb", children: i("input", { type: "checkbox", "aria-label": `Select rule ${b.no}`, checked: picked.includes(b.id), onChange: (e) => setPicked((x) => e.target.checked ? [...x, b.id] : x.filter((y) => y !== b.id)) }) }),
                               i("td", { class: "n bold", children: b.no }),
                               i("td", {
                                 class: "rsw",
@@ -25612,7 +25496,8 @@ function Xr({ user: p }) {
                               i("td", {
                                 class: "rtext",
                                 children: [
-                                  i("div", { class: "small ink2", children: b.text }),
+                                  b.category && i(M, { children: b.category }),
+                                  b.text !== b.canon && i("div", { class: "small ink2", children: b.text }),
                                   b.ok ? i("div", { class: "bold rule-canon", children: b.canon }) : i("div", { class: "small crit-text", children: [i(F, { n: "alert" }), " Not understood: ", b.msg] }),
                                   hasWarn(b) && i("ul", { class: "rule-warn", children: b.warn.map((x, k) => i("li", { children: [i(F, { n: "alert" }), " ", x] }, k)) }),
                                   b.note && i("div", { class: "small muted", children: b.note }),
@@ -25651,6 +25536,7 @@ function Xr({ user: p }) {
                                       "aria-label": `Change rule ${b.no}`,
                                       onClick: () => v(b),
                                     }),
+                                    i(U, { size: "sm", kind: "ghost", title: "Start a new rule from this one", "aria-label": `Copy rule ${b.no}`, disabled: !b.ok, onClick: () => v({ start: b.text, key: Date.now() }), children: "Copy" }),
                                     i(U, { size: "sm", kind: "ghost", icon: "up", title: "Move up", "aria-label": `Move rule ${b.no} up`, disabled: w === 0 || c || !!qq || flt !== "all", onClick: () => f("/api/rules/move", { id: b.id, dir: -1, rulesRev: rv }, `Rule moved to no. ${b.no - 1}`) }),
                                     i(U, { size: "sm", kind: "ghost", icon: "down", title: "Move down", "aria-label": `Move rule ${b.no} down`, disabled: w === h.length - 1 || c || !!qq || flt !== "all", onClick: () => f("/api/rules/move", { id: b.id, dir: 1, rulesRev: rv }, `Rule moved to no. ${b.no + 1}`) }),
                                     i(U, { size: "sm", kind: "ghost", icon: "box", title: "Archive - the plan stops using it; it can be restored", "aria-label": `Archive rule ${b.no}`, disabled: c, onClick: () => arch(b) }),
@@ -25698,7 +25584,7 @@ function Xr({ user: p }) {
       h.length > 0 &&
         i("div", {
           class: "small muted mt12",
-          children: `Rule numbers show in the plan: "Not planned (rule 3)", "Waiting for min 50 kg (rule 2)", "Own lot (rule 5)", "No machine allowed (rule 1 ...)", "Rule conflict: ...". Two rules on the same lines: the stricter one counts (the smallest max kg; only machines every rule allows). Rules revision ${rv || "-"}${prv && prv !== rv ? " (the last plan used " + prv + ")" : ""}.`,
+          children: ["Which rule counts: \"do not plan\" comes first. Of two maximum loads the lower one counts, of two minimum loads the higher one. Only machines that every rule allows are used. \"Own lot\" comes before \"dye together\". Two rules that cannot both be kept hold the order until one is changed. Rule numbers do not decide.", ` Rules revision ${rv || "-"}${prv && prv !== rv ? " (the last plan used " + prv + ")" : ""}.`],
         }),
     ],
   });
@@ -27135,14 +27021,7 @@ function NathRestore({ user: p }) {
       } catch {
         body = f[0];
       }
-      let q = await fetch("/api/system/restore", {
-        method: "POST",
-        credentials: "same-origin",
-        body,
-        headers: { "x-jki": "1", "x-file-name": encodeURIComponent(f[0].name), "content-type": "application/octet-stream", ...(gz ? { "x-gzip": "1" } : {}) },
-      })
-        .then((t) => t.json())
-        .catch(() => ({ ok: !1, error: "Upload failed - cannot reach NathColor." }));
+      let q = await sendFile("/api/system/restore", body, { "x-file-name": encodeURIComponent(f[0].name), ...(gz ? { "x-gzip": "1" } : {}) });
       c("");
       if (q.ok) a("Taken over: " + Object.entries(q.counts).filter(([k, n]) => n > 0).map(([k, n]) => `${k} ${P(n)}`).join(", "), "ok", 12000), C();
       else a(q.error, "err", 12000);
@@ -27184,7 +27063,7 @@ var Op = {
     redye: { t: "Re-dye list", i: "repeat", c: ua },
     jobwork: { t: "Jobwork", i: "truck", c: Or },
     live: { t: "Live board", i: "tv", c: Ep },
-    rules: { t: "Rules", i: "rules", c: Xr },
+    rules: { t: "Rules", i: "rules", c: RulesPage },
     compare: { t: "Compare with Excel", i: "data", c: Cmpx },
   },
   Ir = {

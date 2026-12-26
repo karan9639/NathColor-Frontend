@@ -40,7 +40,6 @@ const PendencyUpload = lazy(() => import('@/pages/pendency-upload'));
 const PlanningOverview = lazy(() => import('@/pages/planning-overview'));
 const ReportCatalogue = lazy(() => import('@/pages/report-catalogue'));
 const GlobalSearch = lazy(() => import('@/pages/global-search'));
-const OrderClassification = lazy(() => import('@/pages/order-classification'));
 const WorkspaceIndex = lazy(() => import('@/pages/workspaces').then(module => ({default:module.WorkspaceIndex})));
 const DataImports = lazy(() => import('@/pages/workspaces').then(module => ({default:module.DataImports})));
 function LegacyPlannerRedirect() {
@@ -121,7 +120,7 @@ export function App() {
           <Route path="orders/all" element={<Guard><OrdersPage key="all" menuKey="SearchOrdersPageKey"/></Guard>}/>
           <Route path="orders/domestic" element={<RouteAlias to="/orders/pendency" fixed={{classification:'domestic'}}/>}/>
           <Route path="orders/brands" element={<RouteAlias to="/orders/pendency" fixed={{classification:'brand'}}/>}/>
-          <Route path="master-data/order-classification" element={<Guard><OrderClassification/></Guard>}/>
+          {['master-data/order-classification','planning/jki-dyeing/classes'].map(path=><Route key={path} path={path} element={<RouteAlias to={plannerHref('rules')} fixed={{tab:'classes'}}/>}/>)}
           <Route path="planning/jki-dyeing/users" element={<RouteAlias to="/administration"/>}/>
           <Route path="planning/jki-dyeing/jobwork" element={<RouteAlias to={JOBWORK_PATH}/>}/>
           {['search','today','nath'].map(section=><Route key={section} path={'planning/jki-dyeing/'+section} element={<PlannerAlias section={section}/>}/>)}

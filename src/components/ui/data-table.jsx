@@ -19,12 +19,12 @@ function inferColumns(rows) {
         .filter((k) => typeof first[k] !== 'object' || first[k] === null)
         .map((key) => ({ key, align: rows.slice(0, 10).every((r) => r[key] === '' || r[key] == null || isNumericLike(r[key])) ? 'right' : 'left' }));
 }
-export function DataTable({ rows = [], columns, title, description, isLoading, isFetching, error, onRetry, searchable = true, exportName, toolbar, footer, emptyTitle = 'No records found', emptyDescription, onRowClick, maxHeight, mobileRow, serverPagination, serverSort, onServerSortChange, loadMore, }) {
+export function DataTable({ rows = [], columns, title, description, isLoading, isFetching, error, onRetry, searchable = true, exportName, toolbar, footer, emptyTitle = 'No records found', emptyDescription, onRowClick, maxHeight, mobileRow, serverPagination, serverSort, onServerSortChange, loadMore, controlledSort, onSortChange, filterKey, exportLabel = 'Export', }) {
     const {user} = useAuth();
     const mayExport = exportName && user?.permissions?.includes('export.reports');
     const [query, setQuery] = useState('');
     const [localSort, setLocalSort] = useState(null);
-    const sort = serverPagination ? serverSort : localSort;
+    const sort = serverPagination ? serverSort : onSortChange ? controlledSort : localSort;
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(50);
     const [cellDetail, setCellDetail] = useState(null);
@@ -81,7 +81,7 @@ export function DataTable({ rows = [], columns, title, description, isLoading, i
             return;
         }
         setPage(1);
-        setLocalSort((s) => (s?.key !== key ? { key, dir: 'asc' } : s.dir === 'asc' ? { key, dir: 'desc' } : null));
+        (onSortChange ?? setLocalSort)(sort?.key !== key ? { key, dir: 'asc' } : sort.dir === 'asc' ? { key, dir: 'desc' } : null);
     };
     const { total: remoteTotal, limit: remoteLimit, page: remoteCurrent,
         pages: remotePages, start: remoteStart, end: remoteEnd } = getServerPageMeta(serverPagination?.pagination, pageRows.length);
@@ -97,11 +97,12 @@ export function DataTable({ rows = [], columns, title, description, isLoading, i
     const paginationBusy = Boolean(serverPagination?.disabled || isFetching || isLoading);
     // A remote table without an actual sort endpoint must not pretend to sort globally.
     const sortingEnabled = !serverPagination || typeof onServerSortChange === 'function';
+    useEffect(() => { if (filterKey !== undefined) setPage(1); }, [filterKey]);
     // Live updates to the current page should preserve the reader's position.
     useEffect(() => {
         setScrollRow(0);
         if (viewportRef.current) viewportRef.current.scrollTop = 0;
-    }, [deferredQuery, currentPage, pageSize, sort?.key, sort?.dir, serverPagination?.pagination?.currentPage, serverPagination?.pagination?.limit]);
+    }, [filterKey, deferredQuery, currentPage, pageSize, sort?.key, sort?.dir, serverPagination?.pagination?.currentPage, serverPagination?.pagination?.limit]);
 
     const partialExport = Boolean(serverPagination && remoteTotal > visible.length);
     const everyRowAvailable = partialExport && remoteTotal <= MAX_ALL_ROWS;
@@ -163,7 +164,7 @@ export function DataTable({ rows = [], columns, title, description, isLoading, i
               </div>)}
             {mayExport && (<Button variant="outline" size="sm" className="h-9" loading={exporting || restoreSize !== null} disabled={!visible.length || isLoading || isFetching || !!error || query !== deferredQuery} onClick={download}>
                 <Download aria-hidden="true"/>
-                {restoreSize !== null ? 'Preparing…' : serverPagination && (!partialExport || everyRowAvailable) ? `Export all (${remoteTotal.toLocaleString('en-IN')})` : partialExport ? `Export page (${visible.length.toLocaleString('en-IN')} of ${remoteTotal.toLocaleString('en-IN')})` : 'Export'}
+                {restoreSize !== null ? 'Preparing…' : serverPagination && (!partialExport || everyRowAvailable) ? `Export all (${remoteTotal.toLocaleString('en-IN')})` : partialExport ? `Export page (${visible.length.toLocaleString('en-IN')} of ${remoteTotal.toLocaleString('en-IN')})` : exportLabel}
               </Button>)}
           </div>
         </div>)}

@@ -6,6 +6,7 @@ import { ReportFilePicker } from '@/components/ui/report-file-picker';
 import { ErrorState, Panel, PanelHeader } from '@/components/ui/panel';
 import { ReportImportHeader, ReportImportHistory, ReportImportToolbar } from '@/components/reports/report-import';
 import { ContextLink } from '@/components/ui/workspace-navigation';
+import { uploadExpired, withFile } from '@/services/http/large-upload.js';
 import { useAuth } from '@/hooks/useAuth';
 import { plannerHttp, errorMessage } from '@/services/http/client';
 import { SOURCE_REPORTS } from '@/constants/navigation';
@@ -71,7 +72,7 @@ export default function PlannerReportUpload({kind='pendency'}) {
         if (error.status!==410) throw error;
       }
     }
-    const {data} = response ?? await post(body,headers);
+    const {data} = response ?? await withFile(body,{name:selected.name,signal:extra.signal,progress:extra.progress},(payload,more)=>post(payload,{...headers,...more}),uploadExpired);
     if (!data.ok) throw new Error(data.error || 'Report could not be imported.');
     return data;
   }

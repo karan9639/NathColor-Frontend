@@ -26,7 +26,6 @@ export const orderHref = id => '/orders/detail/' + encodeURIComponent(id);
 export const jobCardHref = number => '/job-cards/detail/' + encodeURIComponent(number);
 export const routeAccess = {
   '/administration':{allowedRoles:['admin']},
-  '/master-data/order-classification':{allowedRoles:['admin','master']},
   '/tools/refresh-cache':{allowedRoles:['admin']},
   [plannerHref('system')]:{allowedRoles:['admin']},
   [plannerHref('downloads')]:{permission:'export.reports'},
@@ -42,8 +41,7 @@ const sections = {
   '/inventory': [['Greige stock','/stock/greige'],['Yarn stock','/stock/yarn'],['PO planner','/unit3/po-planner']],
   '/job-cards': [['All Job Cards','/job-cards'],['Open','/job-cards/open'],['Partially Closed','/job-cards/partial'],['Closed','/job-cards/closed'],['Needs Review','/job-cards/review']],
   '/master-data': [['Master data','/master-data'],['Fabric mapping','/tools/fabric-mapping'],['Recipes','/recipes'],
-    ['Machines',plannerHref('machines')],['Colours',plannerHref('colours')],['Planning rules',plannerHref('rules')],['Merchandisers',plannerHref('merch')],['Settings',plannerHref('settings')],
-    ['Order classification','/master-data/order-classification']],
+    ['Machines',plannerHref('machines')],['Colours',plannerHref('colours')],['Planning rules',plannerHref('rules')],['Merchandisers',plannerHref('merch')],['Settings',plannerHref('settings')]],
   '/tools': [['GSM calculator','/tools/gsm'],['QR labels','/tools/qr'],['Refresh data','/tools/refresh-cache']],
 };
 export const stageSections = STAGES.map(stage => [stage.title,'/production/' + stage.slug]);

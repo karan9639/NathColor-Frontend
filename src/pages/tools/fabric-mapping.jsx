@@ -21,7 +21,7 @@ const kg = value => Number.isFinite(value) ? integer.format(value) + ' KG' : '�
 const deferredQuery = ['planner-fabric-review'];
 const linkButton = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted focus-visible:outline-2';
 const stockKey = row => JSON.stringify([row.sourceUnit, reviewKey(row.FabricId), reviewKey(row.FabricName)]);
-const canMap = (can, row) => can({allowedRoles:row.sourceUnit === 'U-2' ? ['unit2','master'] : row.sourceUnit === 'U-3' ? ['unit3','master'] : []});
+export const canMap = (can, row) => can({allowedRoles:row.sourceUnit === 'U-2' ? ['unit2','master'] : row.sourceUnit === 'U-3' ? ['unit3','master'] : []});
 
 function MappingStatus({ row }) {
     if (row.mappingConflict) return <Badge tone="warning">Check Mapping</Badge>;
@@ -37,6 +37,21 @@ function StockBalance({ row }) {
 function specText(spec) {
     return [spec?.gsm && spec.gsm+' GSM',spec?.width && spec.width+' mm',spec?.construction].filter(Boolean).join(' · ');
 }
+export function StockMappingDialog({stock,onClose,onSaved}) {
+    const mappings=useQuery({queryKey:mappingQuery,staleTime:15000,queryFn:inventoryService.fabricMappings});
+    const key=stockKey({sourceUnit:stock.unit,FabricId:stock.fabricId,FabricName:stock.fabricName});
+    const matches=mappings.data?.filter(row=>stockKey(row)===key) || [];
+    if (matches.length===1 && matches[0].reviewToken && !mappings.isError) {
+        const row=matches[0];
+        return <SaveMappingDialog key={row.reviewToken} row={row} onClose={onClose} onSaved={onSaved}/>;
+    }
+    return <Dialog open onOpenChange={open=>!open&&onClose()} title="Fabric mapping" description={stock.fabricName}>
+        {mappings.isPending ? <p role="status">Loading mapping…</p> :
+          <p role="alert">{mappings.isError ? errorMessage(mappings.error) : 'Cannot identify a unique stock record. Refresh stock and check the Fabric ID.'}</p>}
+        <Button variant="outline" onClick={onClose}>Back</Button>
+    </Dialog>;
+}
+
 function SaveMappingDialog({ row, target, targetId, onClose, onSaved }) {
     const qc = useQueryClient();
 
@@ -84,11 +99,12 @@ function SaveMappingDialog({ row, target, targetId, onClose, onSaved }) {
     const valid = knownName && !!name.trim() && (!!target || !ids.length || !!erpId || !!record?.specToken) &&
         (row.sourceUnit!=='U-2'||erpNames.isSuccess);
     const close = () => { if (!save.isPending) onClose(); };
-    return <Dialog open onOpenChange={open => { if (!open) close(); }} title={target ? 'Verify fabric match' : 'Map fabric'}
+    return <Dialog open onOpenChange={open => { if (!open) close(); }} title={target ? 'Verify fabric match' : row.mappingConflict ? 'Resolve Conflict' : row.ERP_Name ? 'Edit Mapping' : 'Map Fabric'}
         description={row.sourceUnit + ' · ' + row.FabricName + (row.FabricId ? ' · '+row.FabricId : '')}
         footer={<><Button variant="outline" onClick={close} disabled={save.isPending}>Back</Button><Button form="save-fabric" type="submit" disabled={!valid} loading={save.isPending}>Save</Button></>}>
         <form id="save-fabric" className="space-y-4" onSubmit={event => { event.preventDefault(); if (valid && !save.isPending) save.mutate(); }}>
             <div className="rounded-lg bg-muted px-4 py-3 text-sm"><StockBalance row={row}/>{row.stockAsOf && <span className="ml-1 text-xs text-muted-foreground"> · {row.stockAsOf}</span>}</div>
+            {!!row.approvedAliases?.length && <p className="break-words text-sm">Approved aliases · {row.approvedAliases.join(' · ')}</p>}
             {target ? <div><p className="text-xs font-medium text-muted-foreground">Required ERP fabric</p><p className="font-semibold break-words">{target}{targetId?' · '+targetId:''}</p></div> :
                 <div className="space-y-2">
                     <Field label="Search ERP fabrics" htmlFor="mapping-erp"><Input id="mapping-erp" value={name} maxLength={500} onChange={e => {setSelectedId(undefined);setName(e.target.value)}} placeholder="Fabric ID, ERP name, or alias"/></Field>
@@ -104,6 +120,7 @@ function SaveMappingDialog({ row, target, targetId, onClose, onSaved }) {
                         </div> : <p className="text-xs text-muted-foreground">No ERP records match. {row.sourceUnit === 'U-2' ? 'Select an existing ERP name or map the order from Required fabrics.' : 'You can still enter a verified fabric name.'}</p> :
                         <p className="text-xs text-muted-foreground">Type an ID, fabric name, or alias to find ERP records.</p>}
                 </div>}
+            {!target && erpId && <p className="text-sm">ERP Fabric ID · {erpId}</p>}
             {row.sourceUnit==='U-2' && <div className="space-y-1 text-sm">
                 {specText(row.spec) && <p>U-2 · {specText(row.spec)}</p>}
                 {specText(row.referenceSpec) && <p>Existing ERP names · {specText(row.referenceSpec)}</p>}

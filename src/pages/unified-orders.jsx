@@ -142,7 +142,7 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
     {pendency&&classification&&query.data?.hasClassifications===false&&<div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
       <span>No verified Domestic or Brand assignments are available.</span>
       <Button size="sm" variant="outline" onClick={()=>update({classification:null,page:null},{replace:false})}>View all categories</Button>
-      {can({allowedRoles:['admin','master']})&&<WorkspaceLink to="/master-data/order-classification">Review assignments</WorkspaceLink>}
+      {can({allowedRoles:['admin','master']})&&<WorkspaceLink to={plannerHref('rules?tab=classes')}>Review assignments</WorkspaceLink>}
     </div>}
     {pendency && selected.length > 0 && canPlan && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface p-3">
       <span className="mr-2 text-sm font-medium">{selected.length} selected</span>
