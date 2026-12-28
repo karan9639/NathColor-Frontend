@@ -102,8 +102,9 @@ function i(type, input, key) {
       }
     }
   }
-  // Preact allowed unkeyed nested arrays; React uses stable explicit keys where supplied.
-  const keyChildren = children => Array.isArray(children) ? children.map((child,index)=>Array.isArray(child)?keyChildren(child):isValidElement(child)&&child.key==null?cloneElement(child,{key:index}):child) : children;
+  // Preact allowed unkeyed nested arrays. A child without a key is keyed by its place; the "@" keeps that apart from
+  // explicit keys, which are often plain numbers too.
+  const keyChildren = children => Array.isArray(children) ? children.map((child,index)=>Array.isArray(child)?keyChildren(child):isValidElement(child)&&child.key==null?cloneElement(child,{key:'@'+index}):child) : children;
   if(Array.isArray(props.children)) props.children=keyChildren(props.children);
   return createElement(type,props);
 }

@@ -1,3 +1,4 @@
+import { ProductionResults } from "./production-results.jsx";
 import { useRef, useState } from 'react';
 import { useWorkspaceQuery } from '../hooks/use-workspace-query.js';
 import { ContextLink as Link } from '../components/ui/workspace-navigation.jsx';
@@ -82,7 +83,7 @@ export default function IssuePlan({ HoldLines, Swatch, Drawer, issue, canEdit, r
   const sameLot = lot => lotOrders(lot).join('|')===lotOrders(opened).join('|') && lot.openLots===opened.openLots && !!lot.isBk===!!opened.isBk;
   const openedLot = opened && ([...issue.rows,...(issue.pending||[])].filter(sameLot).sort((a,b)=>(b.ref===opened.ref)-(a.ref===opened.ref))[0] || opened);
   const [params, update] = useWorkspaceQuery();
-  const filterOptions = {'':'All lots',partial:'Partial Stock',stockshort:'Stock Short',u3:'U-3 Available',unmatched:'Fabric Not Matched',pending:'Pending',held:'Held'};
+  const filterOptions = {'':'All lots',partial:'Partial Stock',stockshort:'Stock Short',review:'Stock Review',u3:'U-3 Available',unmatched:'Fabric Not Matched',pending:'Pending',held:'Held'};
   const filter = filterOptions[params.get('material') || ''] || 'All lots';
   const [busy, setBusy] = useState('');
   const [failure, setFailure] = useState('');
@@ -102,9 +103,11 @@ export default function IssuePlan({ HoldLines, Swatch, Drawer, issue, canEdit, r
   const dayWaiting = [...issue.rows.filter(lot=>blocked || lot.mark!=='OK'), ...deferred];
   const horizon = (issue.pending||[]).filter(lot=>!lot.deferred && !lot.issueDay);
   const term=search.trim().toLowerCase();
+  const matches=lot=>!term || [lot.ref,lot.ids,lot.fabric,lot.greigeFabric,lot.colour,lot.mc,lot.issueReason,lot.cust,
+    lot.manualLot,lot.openLots,lot.batch && 'Batch '+lot.batch,lot.batch && 'B'+lot.batch,...(lot.jobCards||[])].join(' ').toLowerCase().includes(term);
   const visible = (scope==='day'?dayWaiting:scope==='later'?horizon:awaiting).filter(lot=>
     (filter==='All lots' || lot.greigeStatus===filter || (filter==='U-3 Available' && lot.u3AvailableKg>0)) &&
-    (!term || [lot.ref,lot.ids,lot.fabric,lot.greigeFabric,lot.colour,lot.mc,lot.issueReason].join(' ').toLowerCase().includes(term)));
+    matches(lot));
   const facts = [
     ['Batch slots', slots?.total], ['Planned', slots?.planned], ['Ready to issue', ready.length],
     ...(deferred.some(lot=>lot.stockReady) ? [['Stock-ready, held back', deferred.filter(lot=>lot.stockReady).length]] : []),
@@ -222,16 +225,20 @@ export default function IssuePlan({ HoldLines, Swatch, Drawer, issue, canEdit, r
     </section>}
     {fixedDates}
     <section className="card pad col gap8" aria-label="Plan lots">
-      <h3>Ready to issue</h3>
+      <div className="row wrap gap8">
+        <h3 className="grow">Ready to issue</h3>
+        <input className="input" type="search" aria-label="Search all lots" placeholder="Order, lot, fabric or reason"
+          value={search} onChange={e=>{setSearch(e.target.value);setPicked([]);}}/>
+      </div>
+      {term && <ProductionResults query={search} scope="issue" renderLot={lot=>
+        <Link className="btn outline small" to={plannerHref('/closings/'+lot.day+'?q='+encodeURIComponent(lot.ref))}>Open issued lot</Link>}/>}
       <details className="small muted"><summary>Stock and reservations</summary>
         <p>Issuing reserves stock. Store records material readiness in Lot Making.</p>
       </details>
-      {ready.length ? <LotTable lots={ready} openLot={setOpened} approve={canEdit && !issue.issued ? approve : null} /> : <p>No lots ready to issue.</p>}
+      {ready.length ? <LotTable lots={ready.filter(matches)} openLot={setOpened} approve={canEdit && !issue.issued ? approve : null} /> : <p>No lots ready to issue.</p>}
     </section>
     <section className="card pad col gap8" aria-label="Pending lots">
       <div className="row wrap gap8"><h3 className="grow">Pending lots ({visible.length})</h3>
-        <input className="input" type="search" aria-label="Search pending lots" placeholder="Order, lot, fabric or reason"
-          value={search} onChange={e=>{setSearch(e.target.value);setPicked([]);}}/>
         <select className="input" aria-label="Planning period" value={scope} onChange={e=>{setScope(e.target.value);setPicked([]);}}>
           <option value="all">All pending</option><option value="day">Issue day ({dayWaiting.length})</option>
           <option value="later">Later or unscheduled ({horizon.length})</option>

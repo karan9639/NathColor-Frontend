@@ -1,3 +1,4 @@
+import { ProductionResults } from '@/planner/production-results.jsx';
 import { useAuth } from '@/hooks/useAuth';
 import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -117,7 +118,13 @@ export default function StageEntryPage({ stage }) {
             }
             setFound(data);
             const open = data.lots.filter((l) => !l.movedTo);
-            chooseLot(open.length === 1 ? open[0] : null);
+            const selected=request.target && open.find(l=>keyOf(l)===keyOf(request.target));
+            if (request.target && !selected) {
+                clear();
+                toast.error('This lot has moved or changed. Check its latest record.');
+                return;
+            }
+            chooseLot(selected || (open.length === 1 ? open[0] : null));
         },
         onError: (e, request) => {
             if (currentLookup.current !== request) return;
@@ -154,10 +161,10 @@ export default function StageEntryPage({ stage }) {
         setSaveError('');
         submit.mutate(payload);
     }
-    function findJobCard(number) {
+    function findJobCard(number,target) {
         if (!number || saving.current || (lookup.isPending && currentLookup.current?.number===number)) return;
         setSaveError('');
-        const request = { number };
+        const request = { number,target };
         currentLookup.current = request;
         clear();
         lookup.mutate(request);
@@ -206,6 +213,8 @@ export default function StageEntryPage({ stage }) {
             </form>
           </Panel>
 
+          {!found && <ProductionResults scope="floor" query={jobNo} renderLot={hit=>
+            <Button type="button" disabled={lookup.isPending} onClick={()=>findJobCard(hit.ref,hit)}>Open lot</Button>}/>}
           {lookup.isError && !found && <ErrorState message={errorMessage(lookup.error)}/>}
 
           {found && (<Panel>

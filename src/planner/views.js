@@ -1,3 +1,4 @@
+import { ProductionResults } from "./production-results.jsx";
 import { MachineHold, HeldBatches } from './machine-hold.jsx';
 import { ExpandableDetails } from '../components/ui/expandable-details.jsx';
 import { todayISO, nowLocalDateTime } from '../utils/plant-date.js';
@@ -9,7 +10,9 @@ import { plannerRequest, plainMessage, readPlannerResponse } from "../services/h
 import { JobworkMaterial } from './jobwork-material.jsx';
 import { MarketCorrections } from './market-corrections.jsx';
 import { ClosingReview } from './closing-review.jsx';
-// Generated from the maintained planner views by react_port.py; do not edit directly.
+import { ConfirmDialog } from './confirm-dialog.jsx';
+import { toast as appToast } from 'sonner';
+// Maintained source: edit this file directly. jki-dyeing-src only documents how it was first ported and never writes here.
 // React 18 owns rendering, hooks and component lifecycle. No Preact renderer or iframe.
 import { lazy, isLoadError } from "../utils/lazy-page.js";
 import { Component, Suspense, createElement, cloneElement, isValidElement, Fragment, createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from 'react';
@@ -77,8 +80,9 @@ function i(type, input, key) {
       }
     }
   }
-  // Preact allowed unkeyed nested arrays; React uses stable explicit keys where supplied.
-  const keyChildren = children => Array.isArray(children) ? children.map((child,index)=>Array.isArray(child)?keyChildren(child):isValidElement(child)&&child.key==null?cloneElement(child,{key:index}):child) : children;
+  // Preact allowed unkeyed nested arrays. A child without a key is keyed by its place; the "@" keeps that apart from
+  // explicit keys, which are often plain numbers too.
+  const keyChildren = children => Array.isArray(children) ? children.map((child,index)=>Array.isArray(child)?keyChildren(child):isValidElement(child)&&child.key==null?cloneElement(child,{key:'@'+index}):child) : children;
   if(Array.isArray(props.children)) props.children=keyChildren(props.children);
   return createElement(type,props);
 }
@@ -1601,9 +1605,11 @@ function ki({ v: p, kind: a = "" }) {
 function sr() {
   return i("span", { class: "spinner" }, void 0, !1, void 0, this);
 }
-function T({ text: p }) {
+function T({ text: p, read }) {
+  // The first load failed: say so and offer another try instead of loading rows that never end.
+  if (read?.error) return i(PlanRequestError, { message: read.error, retry: read.reload });
   // Without its own text it stands for a list or page: grey rows keep the layout calm until the data arrives.
-  if(!p)return i("div",{class:"load-rows",role:"status",children:[i("span",{class:"load-text",children:"Loading…"}),...[62,100,100,84].map((width,n)=>i("span",{class:"load-row","aria-hidden":"true",style:{width:width+"%"}},n))]});
+  if(!p)return i("div",{class:"load-rows",role:"status",children:[i("span",{class:"load-text",children:"Loading…"},"text"),...[62,100,100,84].map((width,n)=>i("span",{class:"load-row","aria-hidden":"true",style:{width:width+"%"}},"row"+n))]});
   return i(
     "div",
     { class: "loading", children: [i(sr, {}, void 0, !1, void 0, this), p] },
@@ -1736,6 +1742,8 @@ function usePlannerDialog(onClose, title) {
     'aria-label': typeof title === 'string' ? title : undefined,
     tabIndex: -1,
     onKeyDown(event) {
+      // React passes on events of dialogs opened from here that live elsewhere in the document; those keys are theirs.
+      if (!event.currentTarget.contains(event.target)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -1899,86 +1907,37 @@ function wi({ title: p, sub: a, children: o, onClose: r, footer: n, wide }) {
   );
 }
 var qa = Rp(null);
+// One confirmation for the whole planner. It uses the shared dialog, so it opens above any other dialog - a planner
+// drawer or a shared one - and gives the focus back. Every question gets an answer: a caller never waits for ever.
 function up({ children: p }) {
-  let [a, o] = Z(null),
-    r = (n) => new Promise((v) => o({ ...n, res: v }));
-  return i(
-    qa.Provider,
-    {
-      value: r,
-      children: [
-        p,
-        a &&
-          i(
-            Xi,
-            {
-              title: a.title,
-              onClose: () => (a.res(!1), o(null)),
-              footer: i(
-                X,
-                {
-                  children: [
-                    i(
-                      U,
-                      {
-                        onClick: () => (a.res(!1), o(null)),
-                        children: a.no || "Cancel",
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      U,
-                      {
-                        kind: a.danger ? "danger fill" : "primary",
-                        onClick: () => (a.res(!0), o(null)),
-                        children: a.yes || "OK",
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              children: i(
-                "div",
-                {
-                  class: "ink2",
-                  style: { whiteSpace: "pre-line" },
-                  children: a.text,
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
+  const [question,setQuestion]=Z(null), waiting=Ki(null);
+  const answer=Ua(value=>{
+    const resolve=waiting.current;
+    waiting.current=null;
+    setQuestion(old=>old&&{...old,open:false});
+    resolve?.(value);
+  },[]);
+  const ask=Ua(next=>new Promise(resolve=>{
+    waiting.current?.(false);
+    waiting.current=resolve;
+    setQuestion({...next,open:true});
+  }),[]);
+  s(()=>()=>{waiting.current?.(false);waiting.current=null;},[]);
+  return i(qa.Provider,{value:ask,children:[
+    p,
+    i(ConfirmDialog,{question,answer},"confirm"),
+  ]});
 }
 var vi = () => Lp(qa),
   Ta = Rp(() => {});
 function Ca({ children: p }) {
   let [a, o] = Z([]),
     r = (n, v = "", c = 4500) => {
+      // An open shared dialog hides the planner behind it, messages included: show the message above the dialog.
+      if (document.querySelector('[role="dialog"][data-state="open"],[role="alertdialog"][data-state="open"]')) {
+        (v === "err" ? appToast.error : v === "ok" ? appToast.success : appToast)(n, { duration: c, style: { whiteSpace: "pre-line" } });
+        return;
+      }
       let d = Math.random();
       o((h) => [...h.slice(-3), { id: d, text: n, kind: v }]),
         setTimeout(() => o((h) => h.filter((l) => l.id !== d)), c);
@@ -3140,9 +3099,9 @@ function Ii({
 }
 function _a({ user: p }) {
   let a = u(),
-    { data: o, loading: r, reload: n } = B("/api/home"),
+    { data: o, loading: r, reload: n, error: readError } = B("/api/home"),
     [v, c] = Z("");
-  if (!o) return i(T, {}, void 0, !1, void 0, this);
+  if (!o) return i(T, { read: { error: readError, reload: n } }, void 0, !1, void 0, this);
   let d = o.imports.files || {},
     h = o.plan,
     l = o.issue,
@@ -4784,14 +4743,14 @@ function ua({ user: p, route }) {
   let a = u(),
     o = vi(),
     [r, n] = Z(record?"all":"open"),
-    { data: v, reload: c } = B(
-      "/api/redye?all=" + (r === "all" || r === "done" ? 1 : 0),
-      [r],
+    { data: v, reload: c, error: readError } = B(
+      record ? "/api/redye?record="+encodeURIComponent(record) : "/api/redye?all=" + (r === "all" || r === "done" ? 1 : 0),
+      [r,record],
     ),
     [d, h] = Z(null),
     l = p.role === "planner";
   s(()=>n(record?"all":"open"),[record]);
-  if (!v) return i(T, {}, void 0, !1, void 0, this);
+  if (!v) return i(T, { read: { error: readError, reload: c } }, void 0, !1, void 0, this);
   let f = Object.fromEntries(v.types.map((b) => [b.key, b.label])),
     t = v.rows.filter(
       (b) =>
@@ -4896,7 +4855,7 @@ It comes out of the plan.`,
           {
             class: "toolbar",
             children: [
-              i(
+              record ? i(U,{kind:"outline",onClick:()=>ci("/redye"),children:"All re-dye requests"}) : i(
                 pi,
                 {
                   value: r,
@@ -7632,16 +7591,34 @@ function ro({ c: p, compact: a, onOpen: o }) {
     this,
   );
 }
+function MatchedLot({hit,scope,user,refresh}) {
+  const notify=u(), day=hit.day;
+  const read=B(scope==="closing"?"/api/issued/"+day:"/api/stages?day="+day,[day]);
+  if (!read.data) return i(T,{read});
+  const lot=read.data.lots.find(x=>x.ref.toUpperCase()===hit.ref.toUpperCase());
+  if (!lot) return i("p",{children:"The issued lot changed. Refresh this search."});
+  const saved=async()=>{await read.reload();refresh();};
+  const canEdit=user.role==="planner";
+  if (scope==="closing") return i(ClosingBatch,{lot,day,canEdit:canEdit||user.role==="dyehouse",canHold:read.data.canHold,
+    reasons:read.data.reasons,refresh:saved,machines:read.data.machineNames||[],request:L,notify,formatDate:d=>I(d,"iso"),today:I(ii(),"iso")});
+  if (scope==="lab") return i(bo,{l:lot,day,canEdit:(canEdit||user.role==="lab")&&lot.labdip==="NEEDED"&&!lot.lotMakingLocked,canExempt:user.role==="lab"&&!lot.lotMakingLocked,onSaved:saved});
+  return i(co,{l:lot,day,canEdit:(canEdit||user.role==="greige")&&!lot.lotMakingLocked,onSaved:saved,overdue:false});
+}
 function sa(p, a, o) {
   if (a && p.some((c) => c.day === a)) return a;
+  const current=p.filter(d=>!d.history);
+  if (current.length) p=current;
   let r = ii(),
     n = p.find((c) => c.day >= r && o(c) > 0);
   if (n) return n.day;
   return (p.find((c) => c.day >= r) || p[p.length - 1] || {}).day || 0;
 }
 function xa({ days: p, day: a, base: o, sub: r }) {
+  Fi(a);
+  if (p.length>12) return i("label",{class:"row mb12",children:["Issued date",i("select",{class:"input",value:a,
+    onChange:e=>ci(o+e.target.value),children:p.slice().reverse().map(x=>i("option",{value:x.day,
+    children:I(x.day,"ddd dd-mmm-yyyy")+" · "+(x.history?"Excel history":r(x))},x.day))})]});
   return (
-    Fi(a),
     i(
       "div",
       {
@@ -7806,8 +7783,8 @@ function Da({ user: p, route: a }) {
   );
 }
 function no({ user: p, want: a, focus="" }) {
-  let { data: o } = B("/api/stages");
-  if (!o) return i(T, {}, void 0, !1, void 0, this);
+  let { data: o, error: readError, reload: readAgain } = B("/api/stages");
+  if (!o) return i(T, { read: { error: readError, reload: readAgain } }, void 0, !1, void 0, this);
   let r = [...o.days].sort((c, d) => c.day - d.day);
   if (!r.length)
     return i(
@@ -7854,30 +7831,26 @@ function no({ user: p, want: a, focus="" }) {
   );
 }
 function vo({ day: p, user: a, focus="" }) {
-  let { data: o, reload: r } = B("/api/stages?day=" + p, [p]),
-    [n, v] = Z(focus?"all":"todo"),
+  let { data: o, reload: r, error: readError } = B("/api/stages?day=" + p, [p]),
+    [filter, v] = Z(focus?"all":""),
     [c, d] = Z("ALL"),
     [h, l] = Z(focus),
     [f, t] = Z(!1),
     g = a.role === "planner" || a.role === "greige";
-  if (!o) return i(T, {}, void 0, !1, void 0, this);
+  if (!o) return i(T, { read: { error: readError, reload: r } }, void 0, !1, void 0, this);
+  const n=filter || (h.trim() || o.history?"all":"todo");
   let { lots: m, counts: b } = o,
-    w = m.filter((y) => !y.greige),
+    w = m.filter((y) => !y.greige && !y.history),
     e = h.trim().toUpperCase(),
-    k = m.filter(
+    k = e ? [] : m.filter(
       (y) =>
         (c === "ALL" || y.mc === c) &&
         (n === "all" ||
-          (n === "todo" && !y.greige) ||
+          (n === "todo" && !y.history && !y.greige) ||
           (n === "made" && y.greige === "MADE") ||
-          (n === "short" && y.greige === "SHORT")) &&
-        (!e ||
-          [y.ref, y.ids, y.colour, y.cust, y.fabric, y.manualLot]
-            .join(" ")
-            .toUpperCase()
-            .includes(e)),
+          (n === "short" && y.greige === "SHORT")),
     ),
-    J = ii() > o.greigeBy && k.some(lot=>!lot.greige && !lot.closing?.status),
+    J = ii() > o.greigeBy && k.some(lot=>!lot.history&&!lot.greige && !lot.closing?.status),
     $ = new Map();
   for (let y of w) {
     let A = $.get(y.fabric) || {
@@ -7895,6 +7868,7 @@ function vo({ day: p, user: a, focus="" }) {
     {
       children: [
         g&&i(DepartmentFileBack,{kind:"lotmaking",day:p,reload:r}),
+        readError && i(StaleRead, { message: readError, retry: r }),
         i(
           "div",
           {
@@ -8321,7 +8295,8 @@ function vo({ day: p, user: a, focus="" }) {
           void 0,
           this,
         ),
-        k.length === 0 &&
+        e && i(ProductionResults,{scope:"greige",query:h,status:n,mc:c,renderLot:(hit,refresh)=>i(MatchedLot,{hit,scope:"greige",user:a,refresh})}),
+        !e && k.length === 0 &&
           i(
             S,
             {
@@ -8340,7 +8315,7 @@ function vo({ day: p, user: a, focus="" }) {
             children: k.map((y) =>
               i(
                 co,
-                { l: y, day: p, canEdit: g, onSaved: r, overdue:J&&!y.closing?.status },
+                { l: y, day: p, canEdit: g&&!y.lotMakingLocked, onSaved: r, overdue:!y.history&&J&&!y.closing?.status },
                 y.ref,
                 !1,
                 void 0,
@@ -8362,9 +8337,13 @@ function vo({ day: p, user: a, focus="" }) {
   );
 }
 function co({l,day,canEdit,onSaved,overdue}) {
-  const confirm=vi();
-  return i(LotMakingCard,{lot:l,day,canEdit,overdue,confirm,save:L,formatKg:R,formatAudit:hi,stockBadge:Va(l.stock),
-    onSaved:async result=>{await onSaved();if(result.replanned)C();}});
+  const confirm=vi(), notify=u();
+  return i(LotMakingCard,{lot:l,day,canEdit,overdue,confirm,notify,save:L,formatKg:R,formatAudit:hi,stockBadge:Va(l.stock),
+    onSaved:async result=>{
+      const fresh=await onSaved();
+      if(result?.replanned)C();
+      return fresh;
+    }});
 }
 function $p({ rep: p, user: a, compact: o }) {
   if (!p)
@@ -9131,11 +9110,11 @@ function lo({ user: p }) {
 }
 function ho({ user: p }) {
   let a = u(),
-    { data: o, reload: r } = B("/api/greige"),
+    { data: o, reload: r, error: readError } = B("/api/greige"),
     [n, v] = Z(""),
     [c, d] = Z({}),
     [h, l] = Z("");
-  if ((s(() => d({}), [o]), !o)) return i(T, {}, void 0, !1, void 0, this);
+  if ((s(() => d({}), [o]), !o)) return i(T, { read: { error: readError, reload: r } }, void 0, !1, void 0, this);
   let f = p.role === "planner" || p.role === "greige",
     t = async (e) => {
       for (let k of e) {
@@ -9185,10 +9164,10 @@ function ho({ user: p }) {
   );
 }
 function ja({ user: p, route: a }) {
-  let { data: o } = B("/api/stages");
-  if (!o) return i(T, {}, void 0, !1, void 0, this);
+  let { data: o, error: readError, reload: readAgain } = B("/api/stages");
+  if (!o) return i(T, { read: { error: readError, reload: readAgain } }, void 0, !1, void 0, this);
   let r = [...o.days]
-    .filter((c) => c.counts.lab > 0)
+    .filter((c) => c.counts.lab > 0 || c.history)
     .sort((c, d) => c.day - d.day);
   if (!r.length)
     return i(
@@ -9235,28 +9214,24 @@ function ja({ user: p, route: a }) {
   );
 }
 function go({ day: p, user: a, focus="" }) {
-  let { data: o, reload: r } = B("/api/stages?day=" + p, [p]),
-    [n, v] = Z(focus?"all":"todo"),
+  let { data: o, reload: r, error: readError } = B("/api/stages?day=" + p, [p]),
+    [filter, v] = Z(focus?"all":""),
     [c, d] = Z(focus),
     h = a.role === "planner" || a.role === "lab";
-  if (!o) return i(T, {}, void 0, !1, void 0, this);
+  if (!o) return i(T, { read: { error: readError, reload: r } }, void 0, !1, void 0, this);
+  const n=filter || (c.trim() || o.history?"all":"todo");
   let l = o.lots.filter((J) => J.labdip === "NEEDED" || J.lab === "EXEMPT"),
-    f = l.filter((J) => !J.lab),
+    f = l.filter((J) => !J.history && !J.lab),
     t = l.filter((J) => J.lab === "OK").length,
     g = l.filter((J) => J.lab === "NOTOK").length,
     m = ii() > o.labBy && f.length > 0,
     b = c.trim().toUpperCase(),
-    w = l.filter(
+    w = b ? [] : l.filter(
       (J) =>
         (n === "all" ||
-          (n === "todo" && !J.lab) ||
+          (n === "todo" && !J.history && !J.lab) ||
           (n === "ok" && J.lab === "OK") ||
-          (n === "not" && J.lab === "NOTOK")) &&
-        (!b ||
-          [J.ref, J.ids, J.colour, J.cust, J.fabric, J.manualLot]
-            .join(" ")
-            .toUpperCase()
-            .includes(b)),
+          (n === "not" && J.lab === "NOTOK")),
     );
   return i(
     "div",
@@ -9522,7 +9497,8 @@ function go({ day: p, user: a, focus="" }) {
           void 0,
           this,
         ),
-        w.length === 0 &&
+        b && i(ProductionResults,{scope:"lab",query:c,status:n,renderLot:(hit,refresh)=>i(MatchedLot,{hit,scope:"lab",user:a,refresh})}),
+        !b && w.length === 0 &&
           i(
             S,
             {
@@ -9543,7 +9519,7 @@ function go({ day: p, user: a, focus="" }) {
             children: w.map((J) =>
               i(
                 bo,
-                { l: J, day: p, canEdit: h, canExempt: a.role === "lab", onSaved: r },
+                { l: J, day: p, canEdit: h&&!J.lotMakingLocked, canExempt: !J.lotMakingLocked&&a.role === "lab", onSaved: r },
                 J.ref,
                 !1,
                 void 0,
@@ -9897,9 +9873,9 @@ function Ea({ user: p, route }) {
   };
   return i("div",{children:[
     canEdit&&i(DepartmentFileBack,{kind:"finishing",reload}),
-    r.settled?.length?i("details",{class:"card pad mb12",children:[i("summary",{children:`${r.settled.length} lots from the Excel planner are finished according to the ERP`}),i("p",{class:"small",children:"Their Job Card is closed or the order is delivered. No finishing entry is needed."}),
-      i("div",{class:"tablewrap",style:{maxHeight:"360px"},children:i("table",{class:"t small",children:[i("thead",{children:i("tr",{children:["Lot","Fabric","Colour","Order IDs","KG","Dyed on","Finished according to"].map(x=>i("th",{class:x==="KG"?"n":"",children:x},x))})}),
-        i("tbody",{children:r.settled.map(x=>i("tr",{children:[i("td",{children:x.manualLot||x.ref}),i("td",{children:x.fabric}),i("td",{children:x.colour}),i("td",{children:x.ids}),i("td",{class:"n",children:P(x.kg,1)}),i("td",{class:"nowrap",children:x.dyedOn?I(x.dyedOn,"dd-mmm"):""}),i("td",{children:(x.how==="card"?"Job Card closed":x.how==="delivered"?"Order delivered":"Job Card closed, order delivered")+(x.on?" "+I(x.on,"dd-mmm"):"")})]},x.day+":"+x.ref))})]})})]}):null,
+    r.settled?.length?i("details",{class:"card pad mb12",children:[i("summary",{children:`${r.settled.length} historical lots have ERP closure or delivery evidence`}),i("p",{class:"small",children:"The original finishing date remains unknown."}),
+      i("div",{class:"tablewrap",style:{maxHeight:"360px"},children:i("table",{class:"t small",children:[i("thead",{children:i("tr",{children:["Lot","Fabric","Colour","Order IDs","KG","Dyed on","ERP evidence"].map(x=>i("th",{class:x==="KG"?"n":"",children:x},x))})}),
+        i("tbody",{children:r.settled.map(x=>i("tr",{children:[i("td",{children:x.manualLot||x.ref}),i("td",{children:x.fabric}),i("td",{children:x.colour}),i("td",{children:x.ids}),i("td",{class:"n",children:P(x.kg,1)}),i("td",{class:"nowrap",children:x.dyedOn?I(x.dyedOn,"dd-mmm"):""}),i("td",{children:x.how+(x.on?" "+I(x.on,"dd-mmm"):"")})]},x.day+":"+x.ref))})]})})]}):null,
     r.review?.length?i(ClosingReview,{rows:r.review,canEdit,request:L,notify:toast,reload}):null,
     i(FinishingReport,{data:r,today:ii(),Modal:Xi,Shade:ri,Button:U,Tabs:pi,Table:j,Excel:x,canEdit,find,onFind:setFind,tab,onTab:setTab,onByOrder:setOpen,onTakeBack:takeBack,formatDate:I,request:L,notify:toast,reload:async()=>{await reload();C();}}),
     open&&i(FinishLotDialog,{x:open,tol:r.shortTol,onClose:()=>setOpen(null),onSaved:()=>{setOpen(null);reload();}})
@@ -11604,7 +11580,7 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
             .toUpperCase()
             .includes(A)),
     ),
-    W = ii() > v.graceEnd && v.tracker.open > 0,
+    W = ii() > v.graceEnd && v.tracker.open > 0 && k.some(lot=>!lot.excelHistory&&!lot.entry?.status),
     G = async () => {
       if(sending.current || !pending)return;
       sending.current=true;
@@ -11845,7 +11821,7 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
                             I(v.graceEnd, "ddd dd-mmm"),
                             ") is over and ",
                             v.tracker.open,
-                            v.strictOpenReservation ? " tracker rows are still open and remain reserved. Enter and send the closings before re-planning." : " tracker rows are still open - they are back in the plan as NOT UPDATED. Enter and send the closings.",
+                            v.strictOpenReservation ? " tracker rows remain reserved. Other eligible lots can proceed." : " tracker rows are still open - they are back in the plan as NOT UPDATED. Enter and send the closings.",
                           ],
                         },
                         void 0,
@@ -12050,6 +12026,8 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
                 void 0,
                 this,
               )
+          : A ? i(ProductionResults,{scope:"closing",query:m,status:l,mc:$.includes(d)?d:"ALL",brand,
+              renderLot:(hit,refresh)=>i(MatchedLot,{hit,scope:"closing",user:a,refresh})})
           : i(
               X,
               {
@@ -12314,6 +12292,13 @@ function or({ ids: p, onClose: a, onDone: o }) {
   );
 }
 // Shared explicit request failure state; never present an API error as empty orders.
+// The last refresh failed while older data is still on screen.
+function StaleRead({ message, retry }) {
+  return i("div", { class: "mb12", role: "alert", children: i(V, { kind: "warn", children: [
+    "These details may be out of date. ", message, " ",
+    i(U, { size: "sm", onClick: retry, children: "Refresh" })
+  ] }) });
+}
 function PlanRequestError({ message, retry }) {
   return i("div", { class: "empty nath-request-error", role: "alert", children: [
     i(V, { kind: "warn", children: message }),
@@ -12884,12 +12869,12 @@ var Jo = (p) => (p ? I(p, "iso") : "");
 function dr({ user: p }) {
   let a = u(),
     o = vi(),
-    { data: r, reload: n } = B("/api/holds"),
+    { data: r, reload: n, error: readError } = B("/api/holds"),
     [v, c] = Z(p.role === "merch" ? "req" : "hold"),
     [d, h] = Z(null),
     [l, f] = Z(new Set()),
     t = p.role === "planner";
-  if (!r) return i(T, {}, void 0, !1, void 0, this);
+  if (!r) return i(T, { read: { error: readError, reload: n } }, void 0, !1, void 0, this);
   let g = r.rows.filter((z) => z.hold === "Y"),
     m = r.rows.filter((z) => z.hold !== "Y"),
     b = r.requests.filter((z) => z.status === "open"),
@@ -14169,8 +14154,8 @@ function Dp({ title: p, sub: a, chart: o, table: r }) {
   );
 }
 function hr({ user: p }) {
-  let { data: a } = B("/api/dashboard");
-  if (!a) return i(T, {}, void 0, !1, void 0, this);
+  let { data: a, error: readError, reload: readAgain } = B("/api/dashboard");
+  if (!a) return i(T, { read: { error: readError, reload: readAgain } }, void 0, !1, void 0, this);
   let o = a.dash;
   if (!o)
     return i(
@@ -15275,7 +15260,7 @@ function gr({ user: p, route: a }) {
     [page, setPage] = Z(1),
     t = Qi(d, 300),
     { data: g, loading: trackerLoading, error: trackerError, reload: reloadTracker } = B(
-      "/api/tracker?" + new URLSearchParams({ day: r, status: v, q: t, page }),
+      "/api/tracker?" + new URLSearchParams({ day: t.trim()?"":r, status: v, q: t, page }),
       [r, v, t, page],
     ),
     m = p.role === "planner",
@@ -15285,14 +15270,14 @@ function gr({ user: p, route: a }) {
         r: (w) =>
           i(
             "span",
-            { class: "nowrap", children: I(w.plan_date, "ddd dd-mmm") },
+            { class: "nowrap", children: I(w.plan_date, "dd-mmm-yyyy") },
             void 0,
             !1,
             void 0,
             this,
           ),
       },
-      { h: "Lot refs", cls: "ids", r: (w) => w.refs },
+      { h: "Lot refs", cls: "ids", r: (w) => (w.refs||"").split(",").filter(ref=>ref.trim()).map(ref=>i("button",{class:"btn small outline",onClick:()=>ci("/closings/"+w.plan_date+"?q="+encodeURIComponent(ref.trim())),children:ref.trim()},ref)) },
       { h: "Customer", cls: "wrap", r: (w) => w.cust },
       {
         h: "Order",
@@ -15365,7 +15350,7 @@ function gr({ user: p, route: a }) {
       {
         h: "Status",
         r: (w) =>
-          w.status
+          w.stage ? i("div",{children:[w.status||"Open",i("div",{class:"muted small",children:w.stage})]}) : w.status
             ? i(M, { children: w.status }, void 0, !1, void 0, this)
             : i(
                 "span",
@@ -17459,7 +17444,7 @@ function kr({ user: p, route }) {
   const machine=route.q.get("q")||"";
   let a = u(),
     o = vi(),
-    { data: r, reload: n } = zp(),
+    { data: r, reload: n, error: readError } = zp(),
     [v, c] = Z(null),
     [d, h] = Z(!1),
     [l, f] = Z({ mc: "", from: "", to: "", why: "Maintenance" }),
@@ -17474,7 +17459,7 @@ function kr({ user: p, route }) {
     },[v,machine]),
     !r || !v)
   )
-    return i(T, {}, void 0, !1, void 0, this);
+    return i(T, { read: { error: readError, reload: n } }, void 0, !1, void 0, this);
   let t = p.role === "planner",
     g = (z, y, A) => {
       c((Y) => Y.map((W, G) => (G === z ? { ...W, [y]: A } : W))), h(!0);
@@ -18404,9 +18389,9 @@ function kr({ user: p, route }) {
 }
 function Ro({ planner: p, totB: a }) {
   let o = u(), r = vi(),
-    { data: n, reload: v } = B("/api/daylots"),
+    { data: n, reload: v, error: readError } = B("/api/daylots"),
     [h, l] = Z({ day: "", lots: "", note: "" });
-  if (!n) return i(T, {});
+  if (!n) return i(T, { read: { error: readError, reload: v } });
   let t = async () => {
       let m = await L("/api/daylots/set", {
         day: li(h.day),
@@ -18665,7 +18650,7 @@ function Ro({ planner: p, totB: a }) {
 }
 function er({ user: p }) {
   let a = u(),
-    { data: o, reload: r } = zp(),
+    { data: o, reload: r, error: readError } = zp(),
     [n, v] = Z(null),
     [c, d] = Z({}),
     [h, l] = Z(""),
@@ -18680,7 +18665,7 @@ function er({ user: p }) {
     }, [o]),
     !o || !n)
   )
-    return i(T, {}, void 0, !1, void 0, this);
+    return i(T, { read: { error: readError, reload: r } }, void 0, !1, void 0, this);
   let b = p.role === "planner",
     w = o.merch
       .map((k) => ({
@@ -19027,7 +19012,7 @@ function er({ user: p }) {
 }
 function $r({ user: p }) {
   let a = u(),
-    { data: o, reload: r } = zp(),
+    { data: o, reload: r, error: readError } = zp(),
     n = B("/api/plan/colours"),
     [v, c] = Z(""),
     [d, h] = Z({ colour: "", shade: "MEDIUM" }),
@@ -19040,7 +19025,7 @@ function $r({ user: p }) {
     f((old) => old && JSON.stringify(old) !== savedWords.current ? old : o.keywords.map((e) => ({ ...e })));
     if (!l || JSON.stringify(l) === savedWords.current) savedWords.current = JSON.stringify(o.keywords);
   }, [o]), !o))
-    return i(T, {}, void 0, !1, void 0, this);
+    return i(T, { read: { error: readError, reload: r } }, void 0, !1, void 0, this);
   let m = (p.role === "planner" || p.canMaintainColours),
     b = async (e) => {
       const result = await L("/api/masters/colours", { upsert: e });
@@ -19114,7 +19099,7 @@ function $r({ user: p }) {
                 {
                   class: "bd",
                   children: !n.data
-                    ? i(T, {}, void 0, !1, void 0, this)
+                    ? i(T, { read: n }, void 0, !1, void 0, this)
                     : n.data.rows.length === 0
                       ? i(
                           "div",
@@ -19775,7 +19760,7 @@ function Jr(props) {
 }
 function MachineSettingsPage({ user: p }) {
   let a = u(),
-    { data: o, reload: r } = zp(),
+    { data: o, reload: r, error: readError } = zp(),
     [n, v] = Z(null),
     [c, d] = Z(!1);
   if (
@@ -19784,13 +19769,16 @@ function MachineSettingsPage({ user: p }) {
     }, [o]),
     !o || !n)
   )
-    return i(T, {}, void 0, !1, void 0, this);
+    return i(T, { read: { error: readError, reload: r } }, void 0, !1, void 0, this);
   let h = p.role !== "planner",
     l = (w, J) => {
+      if (Number.isNaN(J)) return; // a letter in a number field
       v({ ...n, [w]: J }), d(!0);
     },
     f = async () => {
-      let w = await L("/api/masters/settings", { settings: n });
+      const settings = Object.fromEntries(Object.entries(n).map(([key, value]) =>
+        [key, typeof value === "string" && typeof o.settings[key] === "number" && value !== "" ? Number(value) : value]));
+      let w = await L("/api/masters/settings", { settings });
       if (!w.ok) return a(w.error, "err", 8000);
       a("Settings saved - plan refreshed", "ok");
       d(!1), r(), C();
@@ -19801,7 +19789,8 @@ function MachineSettingsPage({ user: p }) {
     },
     g = o.mapping || [],
     m = o.jcMapping || [],
-    b = (w) => (w === "" ? "" : Number(w));
+    // "12." and "12.0" stay as typed, so 12.5 and 12.05 can be entered.
+    b = (w) => (w === "" || /^\d*\.(\d*0)?$/.test(w) ? w : Number(w));
   return i(
     "div",
     {
@@ -21847,10 +21836,10 @@ var zr = {
 };
 function Wr({ user: p }) {
   let a = u(),
-    { data: o, reload: r } = B("/api/users", [], { live: !1 }),
+    { data: o, reload: r, error: readError } = B("/api/users", [], { live: !1 }),
     [n, v] = Z(null),
     [c, d] = Z(null);
-  if (!o) return i(T, {}, void 0, !1, void 0, this);
+  if (!o) return i(T, { read: { error: readError, reload: r } }, void 0, !1, void 0, this);
   return i(
     "div",
     {
@@ -22451,10 +22440,10 @@ function Lo({ text: p }) {
 function Yr({ user: p }) {
   let a = u(),
     o = vi(),
-    { data: r, reload: n } = B("/api/system", [], { live: !1 }),
+    { data: r, reload: n, error: readError } = B("/api/system", [], { live: !1 }),
     [v, c] = Z(null),
     [d, h] = Z("");
-  if (!r) return i(T, {}, void 0, !1, void 0, this);
+  if (!r) return i(T, { read: { error: readError, reload: n } }, void 0, !1, void 0, this);
   let l = nathSession ? [location.origin + PLANNER_BASE] : r.lan || [],
     f = async (g) => {
       h("Reading the Excel planner...");
@@ -25359,7 +25348,7 @@ function RulesPage({user,route}) {
 function Xr({ user: p }) {
   let a = u(),
     o = vi(),
-    { data: r } = B("/api/rules"),
+    { data: r, error: readError, reload: readAgain } = B("/api/rules"),
     [n, v] = Z(() => { let w = ruleDraft; ruleDraft = ""; return w ? { start: w, key: 1 } : null; }),
     [c, d] = Z(!1),
     [q, setQ] = Z(""),
@@ -25368,7 +25357,7 @@ function Xr({ user: p }) {
     [flt, setFlt] = Z("all"),
     [pv, setPv] = Z(null),
     [arcOpen, setArcOpen] = Z(!1);
-  if (!r) return i(T, {});
+  if (!r) return i(T, { read: { error: readError, reload: readAgain } });
   let { rules: h = [], canEdit: l, archived: arc = [], conflicts: cf = [], rulesRev: rv = "", planRulesRev: prv = "" } = r,
     f = async (url, body, msg) => {
       d(!0);
@@ -25598,7 +25587,7 @@ function Cmpv(c) {
 }
 function Cmpx({ user: p }) {
   let a = u(),
-    { data: r, reload: rl } = B("/api/compare"),
+    { data: r, reload: rl, error: readError } = B("/api/compare"),
     [f, sf] = Z(null),
     [bz, sbz] = Z(""),
     [tb, stb] = Z("lots"),
@@ -25618,7 +25607,7 @@ function Cmpx({ user: p }) {
       );
       rl(), C();
     };
-  if (!r) return i(T, {});
+  if (!r) return i(T, { read: { error: readError, reload: rl } });
   let c = r.last;
   return i("div", {
     class: "col gap16",
@@ -25815,12 +25804,12 @@ function Gstock(props) {
 }
 function LegacyGstock({ user: p }) {
   let a = u(),
-    { data: o, reload: r } = B("/api/greige/stock"),
+    { data: o, reload: r, error: readError } = B("/api/greige/stock"),
     [n, v] = Z(""),
     [c, d] = Z("all"),
     [h, l] = Z(gsTake),
     [f, t] = Z("");
-  if ((s(() => l(gsTake), [n, c]), !o)) return i(T, {});
+  if ((s(() => l(gsTake), [n, c]), !o)) return i(T, { read: { error: readError, reload: r } });
   let g = p.role === "planner" || p.role === "greige",
     m = async (e) => {
       for (let k of e) {
@@ -26126,12 +26115,12 @@ function DraftMachinePage() {
   ]});
 }
 function ClubReviewPanel({data,reload}) {
-  const review=data.clubReview, toast=u();
+  const review=data.clubReview, toast=u(), ask=vi();
   const [query,setQuery]=Z(""),[results,setResults]=Z([]),[selected,setSelected]=Z({}),[preview,setPreview]=Z(null),[busy,setBusy]=Z(false),[error,setError]=Z("");
   const call=async(body)=>{setBusy(true);setError("");try{const r=await L("/api/nath/pendency/clubs",body);if(!r.ok){const affected=(r.affected||r.details||[]).map(x=>[x.orderId,x.jobCardNo||x.jobCards?.join(", "),x.lot].filter(Boolean).join(" / ")).filter(Boolean);setError([r.error,r.action,affected.length?affected.join(" · "):""].filter(Boolean).join(" "));return null;}return r;}catch(e){setError(e.message);return null;}finally{setBusy(false);}};
-  const confirm=async(c)=>{if(!window.confirm("Confirm only if all selected Job Cards physically run in the same dye bath, with compatible material, shade, recipe and process. Original ERP allocations remain separate. Continue?"))return;
+  const confirm=async(c)=>{if(!await ask({title:"Confirm this batch?",text:"Confirm only if all selected Job Cards physically run in the same dye bath, with compatible material, shade, recipe and process. Original ERP allocations remain separate. Continue?",yes:"Confirm batch"}))return;
     const r=await call({action:"confirm",members:c.members,signature:c.signature,attestation:"physical-batch-verified-v1"});if(r){setPreview(null);setSelected({});toast(r.unchanged?"Batch already saved.":"Batch saved. Waiting for a machine slot.","ok");C();await reload();}};
-  const revoke=async(c)=>{if(!window.confirm("Remove the verified grouping? Already issued groups cannot be changed."))return;const r=await call({action:"revoke",signature:c.signature});if(r){C();await reload();}};
+  const revoke=async(c)=>{if(!await ask({title:"Remove the verified grouping?",text:"Already issued groups cannot be changed.",yes:"Remove grouping"}))return;const r=await call({action:"revoke",signature:c.signature});if(r){C();await reload();}};
   const approved=new Set((review?.approvals||[]).map(a=>a.signature));
   const rows=c=>i("div",{class:"tablewrap",children:i("table",{class:"t",children:[i("thead",{children:i("tr",{children:["Job Card","Order ID","Manual Lot","Fabric","Colour","KG","Job Card date"].map(h=>i("th",{children:h},h))})}),i("tbody",{children:c.rows.map((r,j)=>i("tr",{children:[r.jobCards.join(", "),r.orderId,r.lot,r.fabric,r.colour,r.kg,r.date?new Date((r.date-25569)*86400000).toISOString().slice(0,10):"Unknown"].map((v,k)=>i("td",{children:String(v??"")},k))},j))})]})});
   const status=(c,active)=>{
@@ -26930,9 +26919,9 @@ function WrN(p) {
 }
 function NathPeople({ user: p }) {
   let a = u(),
-    { data: o, reload: r } = B("/api/users", [], { live: !1 }),
+    { data: o, reload: r, error: readError } = B("/api/users", [], { live: !1 }),
     [v, c] = Z("");
-  if (!o) return i(T, {});
+  if (!o) return i(T, { read: { error: readError, reload: r } });
   let save = async (w, ch) => {
       c(String(w.id));
       let q = await L("/api/users/save", { id: w.id, ...ch });
@@ -27246,3 +27235,4 @@ export function PlannerRuntime({route,onNavigate,onNavigateHost,root}) {
   if(!session.user)return i('div',{class:'planner-request card pad',children:[i('h2',{children:session.nath?.blocked?'Planner access restricted':'Session expired'}),i('p',{children:session.nath?.blocked||'Sign in again with your NathColor account.'}),!session.nath?.blocked&&i('a',{href:'/login?next='+encodeURIComponent(PLANNER_BASE),class:'btn primary',children:'Sign in'})]});
   return i(PlannerRoute.Provider,{value:route,children:i(Ca,{children:i(Suspense,{fallback:i(T,{text:"Loading…"}),children:i(PlannerShell,{user:session.user,app:session.app,route,root})})})});
 }
+export { i as element, T as Loading };

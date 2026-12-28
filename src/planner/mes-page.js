@@ -1,3 +1,4 @@
+import { ProductionResults } from "./production-results.jsx";
 import { watchChanges } from '../services/live-connection.js';
 import { newRequestId } from '../utils/request-id.js';
 import { plannerRequest } from "../services/http/http-errors.js";
@@ -34,16 +35,17 @@ export function MesPage({user,route}){
  const [available,setAvailable]=useState([]);
  const [correcting,setCorrecting]=useState(false);
  const [scannedRolls,setScannedRolls]=useState(''),[receiptRequest,setReceiptRequest]=useState('');
+ const [eventsPage,setEventsPage]=useState(1);
  const loadSequence=useRef(0), saving=useRef(false);
  const refresh=useCallback(async()=>{
    const sequence=++loadSequence.current;
    setError('');
-   const result=await request(day?'?day='+encodeURIComponent(day):'');
+   const result=await request('?'+new URLSearchParams({day,eventsPage}));
    if(sequence!==loadSequence.current)return;
    if(!result.ok){setError(result.error);return;}
    setData(result);
    setReceipt(previous=>({...previous,date:previous.date||iso(result.today)}));
- },[day]);
+ },[day,eventsPage]);
  useEffect(()=>{refresh();return()=>{loadSequence.current++;};},[refresh]);
  useEffect(()=>watchChanges(change=>{
    if(!saving.current && ['machine','closing','sync','reconnected'].includes(change.what)) void refresh();
@@ -72,9 +74,26 @@ export function MesPage({user,route}){
      setReceiptRequest('');
    });
  };
+ const originalDay=useRef(null), pendingLot=useRef(null);
+ function showMatch(hit) {
+   if (saving.current) return;
+   originalDay.current ??= day || String(data.day);
+   if (data.day===hit.day) choose(hit.ref);
+   else {pendingLot.current=hit;choose('');setDay(String(hit.day));}
+ }
+ useEffect(()=>{
+   const target=pendingLot.current;
+   if (target && data?.day===target.day) {pendingLot.current=null;choose(target.ref);}
+ },[data]);
+ function editSearch(value) {
+   setSearch(value);
+   if (!value.trim() && originalDay.current) {
+     pendingLot.current=null;choose('');setDay(originalDay.current);originalDay.current=null;
+   }
+ }
  const options=[['','Select issued lot'],...(data?.lots||[]).map(l=>[l.ref,l.ref+' · '+l.fabric+' · '+l.colour])];
  const selected=data?.lots.find(x=>x.ref===ref);
- const choose=v=>{if(saving.current)return;setCorrecting(false);setRef(v);const l=data?.lots.find(x=>x.ref===v);setManual(l?.manualLot||'');setSelectedJobCards(l?.selectedJobCards||[]);setGreigeDate(l?.trace?.date||'');setStatus(l?.greige==='SHORT'?'SHORT':'MADE');setStart(l?.batch?.start||'');setEnd(l?.batch?.end||'');setReason(l?.batch?.reason||'');setCleanTime('');setCleanEvidence('');setScannedRolls('');};
+ const choose=v=>{if(saving.current)return;setCorrecting(false);setRef(v);const l=data?.lots.find(x=>x.ref===v);setManual(l?.manualLot||'');setSelectedJobCards(l?.selectedJobCards||[]);setGreigeDate(l?.trace?.date||l?.greigeDateEvidence?.date||'');setStatus(l?.greige==='SHORT'?'SHORT':'MADE');setStart(l?.batch?.start||'');setEnd(l?.batch?.end||'');setReason(l?.batch?.reason||'');setCleanTime('');setCleanEvidence('');setScannedRolls('');};
  const selectJobCard=async id=>{
    const option=selected?.manualLotOptions?.find(x=>x.id===id);
    if(!option||saving.current)return;
@@ -98,7 +117,8 @@ export function MesPage({user,route}){
        select('Matching Job Card',matchedOption?.id||'',selectJobCard,
          [['','Choose Job Card / lot'],...selected.manualLotOptions.map(option=>[option.id,option.lot+' · '+option.jobCards.join(', ')])]),
      input('Lot No.',manual,value=>{setManual(value);setSelectedJobCards([]);}),
-     (selected.verifyExistingMaterial||selected.greigeTraceMissing||correcting)&&input('Greige In-house Date',greigeDate,setGreigeDate,'date',todayISO()),
+     (selected.verifyExistingMaterial||selected.greigeTraceMissing||correcting)&&input(selected.greigeTraceMissing?'Greige In-house Date':'Greige In-house Date (optional)',greigeDate,setGreigeDate,'date',todayISO()),
+     !greigeDate&&selected.jobCardDates?.length>0&&el('p',{className:'small muted'},'Job Card date (reference): ',selected.jobCardDates.map(card=>card.jobCard+' · '+formatDate(card.date)).join(', ')),
      status==='MADE'&&selected.stockRolls?.length>0&&input('Reserved roll numbers (comma-separated)',scannedRolls,setScannedRolls)),
    el('div',{className:'row wrap gap8'},
      btn(correcting?'Save correction':'Save lot making',()=>save('/lot',{
@@ -113,9 +133,9 @@ export function MesPage({user,route}){
 
  const tabs=['WIP',...(store?['Greige receipts','Lot making']:[]),...(dye?['Batch times','Jets']:[]),...(view?['MES events']:[])];
  if(!data)return el('div',{className:'card pad'},error||'Loading MES…',btn('Refresh',refresh));
- const lots=data.lots.filter(l=>[l.ref,l.fabric,l.colour,l.mc,l.manualLot,l.stage].join(' ').toLowerCase().includes(search.toLowerCase()));
+ const lots=data.lots;
  return el('div',{className:'col gap12'},error&&el('p',{role:'alert',style:{color:'#b91c1c'}},error),note&&el('p',{role:'status'},note),!data.enabled&&card('Supervised MES activation',el('p',null,'Strict greige trace is OFF for existing production history. Record receipts and reconcile pre-existing MADE lots before PPC enables the rule.'),plan&&btn('Enable strict greige trace',()=>{if(window.confirm('Enable for new lot-making marks? Existing historical lots are not automatically backfilled.'))save('/settings',{enabled:true});},busy)),el('div',{className:'row gap8',style:{flexWrap:'wrap'}},...tabs.map(x=>el('button',{type:'button',key:x,className:'btn '+(x===tab?'primary':'outline'),onClick:()=>setTab(x)},x))),fields(select('Issued dyeing day',String(day||data.day||''),v=>{if(saving.current)return;loadSequence.current++;setDay(v);choose('');},data.days.length?data.days.map(d=>[String(d),iso(d)]):[['','No issued days']]),btn('Refresh',refresh,busy)),
- tab==='WIP'&&card('Issued-day work in progress',input('Search lot, fabric, colour, jet or manual lot',search,setSearch),table(['Lot / jet','Fabric / colour','KG','Greige In-house Date','Stage','Late'],lots.map(l=>[l.ref,l.ref+' / '+l.mc,l.fabric+' / '+l.colour,l.kg,l.trace?.date||'Not recorded',l.stage,l.late?'LATE':'—']))),
+ tab==='WIP'&&card('Issued-day work in progress',input('Search lot, fabric, colour, jet or manual lot',search,editSearch),search.trim()?el(ProductionResults,{query:search,scope:'mes',onSelect:showMatch,renderLot:hit=>hit.day===data.day&&ref===hit.ref?fields(store&&btn('Lot making',()=>setTab('Lot making')),dye&&btn('Batch times',()=>setTab('Batch times'))):null}):table(['Lot / jet','Fabric / colour','KG','Greige In-house Date','Stage','Late'],lots.map(l=>[l.ref,l.ref+' / '+l.mc,l.fabric+' / '+l.colour,l.kg,l.trace?.date||'Not recorded',l.stage,l.late?'LATE':'—']))),
  tab==='Greige receipts'&&card('Greige in-house',fields(select('Type',receipt.type,v=>rf('type',v),[['RECEIVED','RECEIVED'],['EXPECTED','EXPECTED']]),...Object.entries(receiptFields).map(([k,title])=>input(title,receipt[k],v=>rf(k,v),k==='date'?'date':['kg','rolls','widthMm','gsm'].includes(k)?'number':'text',k==='date'&&receipt.type==='RECEIVED'?todayISO():undefined)),select('Source',receipt.source,v=>rf('source',v),[['OWN KNITTING','OWN KNITTING'],['SUPPLIER','SUPPLIER']])),btn('Save receipt',saveReceipt,busy),table(['Date','Type','Fabric','KG','Allocated KG','Status / action'],data.receipts.map(r=>[r.id,r.date,r.type,r.fabric,r.kg,r.used,r.void?'Taken out':el('button',{className:'btn outline',disabled:busy||r.used>0,onClick:()=>{if(window.confirm('Take this receipt out? History is retained.'))save('/receipt/void',{id:r.id});}},'Take out')]))),
  tab==='Lot making'&&card('Lot making',fields(select('Issued lot',ref,choose,options)),lotEditor),
  tab==='Batch times'&&card('Batch start / end',fields(select('Issued lot',ref,choose,options),input('Batch start',start,setStart,'datetime-local'),input('Batch end',end,setEnd,'datetime-local'),input('Exception / correction reason',reason,setReason)),btn('Save batch times',()=>save('/batch',{day:data.day,ref,start,end,reason}),busy||!ref)),
@@ -141,6 +161,9 @@ export function MesPage({user,route}){
    table(['Machine','Current status','Evidence'],(data.machineStatus?.machines||[]).map(machine=>
      [machine.name,machine.name,machine.state==='Unknown'?'Not recorded':machine.state,machine.reason||machine.availabilityEvidence||'—'])),
    table(['Machine','Down from','Up at','Reason'],data.jets.map(j=>[j.id,j.mc,j.start,j.end||'DOWN',j.reason]))),
- tab==='MES events'&&card('Recent MES events · latest 200',table(['When','Person','Event','Lot','Detail'],data.events.map(e=>[e.id,e.at,e.actor,e.kind,e.ref,e.detail])))
+ tab==='MES events'&&card('MES events',
+   data.eventPages>1&&fields(btn('Previous',()=>setEventsPage(data.eventPage-1),data.eventPage<=1),
+     data.eventPage+' / '+data.eventPages,btn('Next',()=>setEventsPage(data.eventPage+1),data.eventPage>=data.eventPages)),
+   table(['When','Person','Event','Lot','Detail'],data.events.map(e=>[e.id,e.at,e.actor,e.kind,e.ref,e.detail])))
  );
 }

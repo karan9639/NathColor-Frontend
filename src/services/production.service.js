@@ -3,6 +3,10 @@ import { asRows } from '@/utils/format';
 
 export const productionService = {
     // Job Card number, Manual Lot No. or lot ref -> the ERP card lines and the issued lots they are dyed in
+    async findLots(query,page) {
+        const {data}=await legacyHttp.get('/searchjobcard',{params:{jobcard_number:query,paged:1,page}});
+        return data.data;
+    },
     async searchJobCard(value) {
         const { data } = await legacyHttp.get('/searchjobcard', { params: { jobcard_number: value, lots: 1 } });
         const found = data?.data ?? data;

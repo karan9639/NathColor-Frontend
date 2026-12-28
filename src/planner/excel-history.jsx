@@ -6,7 +6,6 @@ const count = value => value == null ? '-' : Number(value).toLocaleString('en-IN
 // What an Excel planner workbook adds to the days NathColor already has
 export function HistoryPreview({ preview, request, notify, onDone, onCancel }) {
   const [busy, setBusy] = useState(false), [rejected, setRejected] = useState(null);
-  const [merged, setMerged] = useState(null);
   const { days, sheets, archive } = preview.merge, taken = days.filter(day => day.action === 'add' || day.action === 'update');
   async function merge() {
     if (busy) return;
@@ -14,28 +13,17 @@ export function HistoryPreview({ preview, request, notify, onDone, onCancel }) {
     try {
       const result = await request('/api/migrate/merge', { token: preview.token });
       if (!result.ok) return notify(result.error, 'err');
-      notify(result.archived ? `Archived ${result.archived} earlier instructions. Active holds and Pre-plan are unchanged.` : result.unchanged ? 'Nothing new in this workbook.' : `${taken.length} days of history added. Work already dyed or issued in Excel is out of the plan.`, 'ok');
+      notify(result.archived ? `Archived ${result.archived} earlier instructions. Active holds and Pre-plan are unchanged.` : result.unchanged ? 'Nothing new in this workbook.' : `${taken.length} days imported, ${result.events||0} MES events added, ${result.instructions?.active||0} active Excel priorities.`, 'ok');
       if (result.planError) notify('The plan could not be updated: ' + result.planError, 'err');
-      const open = (result.holds || []).filter(row => row.action === 'add');
       if (result.rejected?.length) setRejected(result.rejected);
-      if (open.length) setMerged(result.holds); else if (!result.rejected?.length) onDone();
-    } finally { setBusy(false); }
-  }
-  async function hold() {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const result = await request('/api/migrate/holds', { token: preview.token });
-      if (!result.ok) return notify(result.error, 'err');
-      notify(`${result.held} holds taken over.`, 'ok'); onDone();
+      else onDone();
     } finally { setBusy(false); }
   }
   if (rejected) return <div className="col gap12">
     <b>{rejected.length} LOT_LINES rows have no matching order in the workbook’s own tracker and were left out</b>
     <ul className="small" style={{ maxHeight: '240px', overflow: 'auto' }}>{rejected.map(text => <li key={text}>{text}</li>)}</ul>
-    <div><button className="btn outline" onClick={() => { setRejected(null); if (!merged) onDone(); }}>{merged ? 'Next: holds' : 'Close'}</button></div>
+    <div><button className="btn outline" onClick={onDone}>Close</button></div>
   </div>;
-  if (merged) return <HoldStep rows={merged} busy={busy} onHold={hold} onSkip={onDone} />;
   return <div className="col gap12">
     <div><b>{preview.file}</b><div className="small muted">Past days are added. What Excel already dyed or issued then leaves the plan, so it is not dyed twice. Days issued in NathColor stay as they are.</div></div>
     <div className="tablewrap"><table className="t small"><thead><tr><th>Sheet</th><th className="num">Rows</th><th className="num">To add</th><th>Note</th></tr></thead>
@@ -44,7 +32,7 @@ export function HistoryPreview({ preview, request, notify, onDone, onCancel }) {
       <tbody>{days.map(day => <tr key={day.day}><td className="nowrap">{day.date}</td><td><span className={`badge ${ACTIONS[day.action][1]}`}>{ACTIONS[day.action][0]}</span></td><td className="num">{count(day.lots)}</td><td className="num">{count(day.orders)}</td><td className="num">{count(day.closings)}</td><td className="num">{count(day.notRecorded)}</td><td className="wrap small">{day.why}</td></tr>)}</tbody></table></div>
     <ConfigStep preview={preview} request={request} notify={notify} />
     <div className="row gap8"><button className="btn outline" onClick={onCancel} disabled={busy}>Cancel</button>
-      <button className="btn primary" onClick={merge} disabled={busy || (!taken.length && !archive)}>{busy ? 'Adding…' : taken.length ? `Add ${taken.length} days of history` : archive ? `Archive ${archive} earlier instructions` : 'Nothing new to add'}</button></div>
+      <button className="btn primary" onClick={merge} disabled={busy || (!taken.length && !archive && !preview.merge.sync)}>{busy ? 'Adding…' : taken.length ? `Add ${taken.length} days of history` : archive ? `Archive ${archive} earlier instructions` : preview.merge.sync ? 'Reconcile workbook' : 'Nothing new to add'}</button></div>
   </div>;
 }
 
@@ -92,20 +80,8 @@ export function ConfigStep({ preview, request, notify, onDone }) {
   </details>;
 }
 
-// The holds of the Excel planner: only those that still matter
-function HoldStep({ rows, busy, onHold, onSkip }) {
-  const add = rows.filter(row => row.action === 'add'), rest = rows.filter(row => row.action !== 'add'), reasons = new Map();
-  for (const row of rest) reasons.set(row.note, (reasons.get(row.note) || 0) + 1);
-  return <div className="col gap12">
-    <div><b>{count(add.length)} holds from Excel still apply</b> ({count(Math.round(add.reduce((sum, row) => sum + row.kg, 0)))} KG planned now).<div className="small muted">A hold for missing greige is released by itself when the stock covers the order. A dated hold is released on its day.</div></div>
-    <div className="tablewrap" style={{ maxHeight: '300px' }}><table className="t small"><thead><tr><th>Order ID</th><th>Reason</th><th className="num">KG</th></tr></thead><tbody>{add.map((row, n) => <tr key={row.id + n}><td>{row.id}</td><td className="wrap">{row.why || row.note}</td><td className="num">{count(Math.round(row.kg))}</td></tr>)}</tbody></table></div>
-    {rest.length > 0 && <details><summary>{count(rest.length)} old holds are not taken over</summary><ul className="small">{[...reasons].sort((a, b) => b[1] - a[1]).map(([note, n]) => <li key={note}>{count(n)}: {note}</li>)}</ul></details>}
-    <div className="row gap8"><button className="btn outline" onClick={onSkip} disabled={busy}>Leave all holds out</button><button className="btn primary" onClick={onHold} disabled={busy}>{busy ? 'Holding…' : `Take over ${count(add.length)} holds`}</button></div>
-  </div>;
-}
-
 const STATE_NOTE = {
-  'Not in the ERP report': 'The ERP has closed these orders. Nothing is planned.', 'Dyed, in the ERP': 'Finished.', 'Dyed, ERP card still open': 'Not planned again. Close the Job Card in the ERP.',
+  'Not in the ERP report': 'Absent from this report. No fresh demand is assumed.', 'Dyed, in the ERP': 'Finished.', 'Dyed, ERP card still open': 'Not planned again. Close the Job Card in the ERP.',
   'Dyed, no lot number': 'Not planned again.', 'Dyed, lot not in the ERP': 'Not planned again. Correct the Job Card in the ERP.', 'Part dyed, ERP card still open': 'Only the balance can be planned.',
   'Issued, not reported': 'Not planned again until it is recorded.', 'Planned again by Excel': 'Excel moved it to a later day; counted once.', 'Issued in NathColor': 'NathColor’s own record counts.', Check: 'Excel and the ERP disagree. See the list below.',
 };

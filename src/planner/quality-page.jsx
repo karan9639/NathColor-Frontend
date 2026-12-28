@@ -1,3 +1,4 @@
+import { ProductionResults } from "./production-results.jsx";
 import { newRequestId } from '../utils/request-id.js';
 import { Fragment, useRef, useState } from 'react';
 import { formatDate as formatDisplayDate, todayISO } from '../utils/format.js';
@@ -67,9 +68,12 @@ export function QualityPage({ user }) {
       event.preventDefault();
       run(async () => { setReview(null); await load(order.trim()); });
     }}>
-      <label>Order ID <input className="input" value={order} onChange={event => setOrder(event.target.value)} required maxLength={160}/></label>
+      <label>Order ID <input className="input" placeholder="Order, lot or Job Card" value={order} onChange={event => {setOrder(event.target.value);setReview(null);select(null);}} readOnly={busy} required maxLength={160}/></label>
       <button type="submit" className="btn primary" disabled={busy}>Find order</button>
     </form>
+    {!review && <ProductionResults query={order} scope="quality" onSelect={oid=>{
+      if (!busy) run(()=>load(oid));
+    }}/>}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     {review && <>

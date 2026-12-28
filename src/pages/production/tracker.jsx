@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw, Clock3, Search } from "lucide-react";
 import { productionService } from "@/services/production.service";
@@ -211,6 +211,11 @@ export default function TrackerPage() {
   const [limit, setLimit] = useState(50);
   const [searchDraft, setSearchDraft] = useState('');
   const [search, setSearch] = useState('');
+  useEffect(()=>{
+    if (searchDraft.trim()===search) return;
+    const timer=setTimeout(()=>{setSearch(searchDraft.trim());setPage(1);setSelected(null);},250);
+    return ()=>clearTimeout(timer);
+  },[searchDraft,search]);
   const query = useQuery({
     queryKey: ['tracker', {page,limit,status,search}],
     queryFn: ({signal}) => productionService.tracker({page,limit,status,search,signal}),

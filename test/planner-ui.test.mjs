@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test, { after, before } from 'node:test';
 import { createElement as h } from 'react';
 import { renderToString } from 'react-dom/server';
@@ -65,4 +66,37 @@ test('the lot panel lists each order once and links to its requirement', async t
   const html = renderToString(h(MemoryRouter, null, h(Panel, { lot: { ref: 'L1', oidList: ['190001', '190002'], kg: 10 }, Drawer, Swatch: () => null, canEdit: true, request: async () => ({ rows: [] }), reload() {}, date: String, onHold() {}, onClose() {} })));
   assert.match(html, /href="\/planning\/jki-dyeing\/orders\?q=190001"/);
   assert.match(html, /Select every order of this lot/);
+});
+
+const childKeys = node => [node.props.children].flat(9).filter(Boolean).map(child => child.key);
+test('children without a key never share one with a numbered child', async () => {
+  const { element, Loading } = await vite.ssrLoadModule('/src/planner/views.js');
+  const mixed = childKeys(element('div', { children: [element('b', {}), ...[0, 1, 2].map(n => element('i', {}, n)), element('u', {})] }));
+  assert.equal(new Set(mixed).size, 5);
+  assert.ok(mixed.every(Boolean));
+  const rows = childKeys(Loading({}));
+  assert.equal(new Set(rows).size, 5);
+  // The first port and the maintained views describe the same helper.
+  const helper = file => /const keyChildren = .*/.exec(readFileSync(new URL(file, import.meta.url), 'utf8'))[0];
+  assert.equal(helper('../src/planner/views.js'), helper('../jki-dyeing-src/patches/react_port.py'));
+});
+
+test('a page whose first load failed offers Retry instead of loading for ever', async () => {
+  const { Loading } = await vite.ssrLoadModule('/src/planner/views.js');
+  const html = renderToString(h(Loading, { read: { error: 'Cannot reach NathColor.', reload() {} } }));
+  assert.match(html, /role="alert"/);
+  assert.match(html, /Cannot reach NathColor\./);
+  assert.match(html, /Retry/);
+  assert.match(renderToString(h(Loading, { read: { error: '' } })), /Loading/);
+});
+
+test('Lot Making fills in a Job Card only when the ERP leaves one choice', async () => {
+  const { onlyMatch } = await vite.ssrLoadModule('/src/planner/lot-making-card.jsx');
+  const a = { id: 'a', lot: '9001/1 (1)', jobCards: ['159901'] }, b = { id: 'b', lot: '9002/1 (1)', jobCards: ['159902'] };
+  assert.equal(onlyMatch({ manualLotOptions: [a] }), a);
+  assert.equal(onlyMatch({ manualLotOptions: [a], manualLot: a.lot, manualSrc: 'erp' }), a);
+  assert.equal(onlyMatch({ manualLotOptions: [a, b] }), null);
+  assert.equal(onlyMatch({ manualLotOptions: [a], manualLot: 'X/1', manualSrc: 'erp' }), null);
+  assert.equal(onlyMatch({ manualLotOptions: [a], manualLot: a.lot, manualSrc: 'entered' }), null);
+  assert.equal(onlyMatch({ manualLotOptions: [a], greige: 'MADE' }), null);
 });
