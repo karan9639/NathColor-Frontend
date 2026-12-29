@@ -25679,7 +25679,18 @@ function DirectProductionPanel({data,reload}) {
     finally{setBusy("");}
   };
   const dateField=(module,report)=>{
-    if(!report?.snapshotId||report.reportAsOf||!report.count)return null;
+    if(!report?.snapshotId||!report.count)return null;
+    if(report.reportAsOf){
+      if(module!=="u2-stock"||report.stockComplete!==false||report.retainedStockCount!==0)return null;
+      return i(U,{kind:"outline",disabled:!!busy,children:"Confirm full U-2 stock",onClick:async()=>{
+        setBusy("complete");setError("");
+        try{
+          const result=await L("/api/nath/verify-snapshot-date",{module,snapshotId:report.snapshotId,confirmed:true,confirmComplete:true});
+          if(!result.ok)throw new Error(result.error);
+          C();await reload();
+        }catch(error){setError(error.message);}finally{setBusy("");}
+      }});
+    }
     return i("form",{class:"row wrap gap8",onSubmit:async event=>{
       event.preventDefault();
       if(busy||!dates[module])return;
@@ -25705,7 +25716,7 @@ function DirectProductionPanel({data,reload}) {
         status("Open Job Cards",capacity?"Approved capacity":openingMessage||opening?.reportAsOf||"Update the Open Job Cards report.",
           (ready.nextAction?.kind==="opening"||!opening?.committed)&&i("a",{class:"btn ghost small",href:"/imports/job-cards-opening",children:"Update Job Cards"}),dateField("jobcards",opening)),
         status("U-2 Greige Stock",ready.stockError||stock?.reportAsOf||"Uses stock saved in NathColor.",
-          i("a",{class:"btn ghost small",href:"/imports/greige-stock-u2",children:"Update U-2 stock"}))
+          i("a",{class:"btn ghost small",href:"/imports/greige-stock-u2",children:"Update U-2 stock"}),dateField("u2-stock",stock))
       ]}),
       i(OwnerExceptions,{ex:ready.exceptions,busy,onSync:generate}),
       data.clubReview&&i(ClubReviewPanel,{data,reload}),

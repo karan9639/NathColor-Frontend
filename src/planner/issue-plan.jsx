@@ -29,6 +29,7 @@ export function compactIds(text, shown = 3) {
 const PAGE = 100;
 function LotTable({ lots, openLot, allowMapping, picked, setPicked, approve }) {
   const [limit, setLimit] = useState(PAGE);
+  const [measured,setMeasured]=useState({});
   const selectable = lots.filter(lot => lot.canArrange && !lot.shortApproval && SHORT.has(lot.greigeStatus) && !lot.mappingRequired);
   const toggle = (ref, on) => setPicked(old => on ? [...new Set([...old, ref])] : old.filter(x => x !== ref));
   return <div className="tablewrap issue-stock-table">
@@ -57,8 +58,18 @@ function LotTable({ lots, openLot, allowMapping, picked, setPicked, approve }) {
           {allowMapping && lot.mappingRequired && lot.mappingConflict && <small>Conflicting mapping</small>}
           {lot.lowReason && <div className="small muted" title={lot.note || lot.lowReason}>{String(lot.note || 'Small lot').split(' · ')[0]}</div>}
           {approve && lot.canArrange && !lot.shortApproval && SHORT.has(lot.greigeStatus) && !lot.mappingRequired &&
-            <div><button type="button" className="btn outline small" onClick={() => approve([lot.ref], true)}>Approve short stock</button></div>}
+            <div>
+              <label className="small">Physical KG for this lot
+                <input type="number" min="0" step="0.0001" max={lot.greigeRequiredKg} placeholder="If measured"
+                  value={measured[lot.ref]??''} onChange={event=>setMeasured({...measured,[lot.ref]:event.target.value})}/>
+              </label>
+              {measured[lot.ref] && <small>Still needed {formatKg.format(Math.max(0,lot.greigeRequiredKg-Number(measured[lot.ref])))} KG. Store receipt required.</small>}
+              <button type="button" className="btn outline small" onClick={() => approve([lot.ref], true, measured[lot.ref])}>
+                {measured[lot.ref] && Number(measured[lot.ref])===lot.greigeRequiredKg?'Confirm Greige OK':'Approve short stock'}
+              </button>
+            </div>}
           {approve && lot.shortApproval && <div className="small">Approved by {lot.shortApproval.by} · {lot.shortApproval.note}
+            {lot.shortApproval.physicalKg!=null && <small>Physical {lot.shortApproval.physicalKg} KG · Remaining {lot.shortApproval.remainingKg} KG. Store receipt required.</small>}
             {' '}<button type="button" className="btn ghost small" onClick={() => approve([lot.ref], false)}>Withdraw</button></div>}
           {openLot && lotOrders(lot).length > 0 && !lot.jobworkAllocations?.length &&
             <div><button type="button" className="textlink" aria-haspopup="dialog" aria-label={'Orders and swatch of lot ' + (lot.ref || lot.openLots || lot.ids)} onClick={() => openLot(lot)}>Orders and swatch · {lotOrders(lot).length}</button></div>}
@@ -129,13 +140,13 @@ export default function IssuePlan({ HoldLines, Swatch, Drawer, issue, canEdit, r
     unmatched.set(key, item);
   }
 
-  async function approve(refs, value) {
+  async function approve(refs, value, measurement) {
     if (pending.current || !refs.length) return;
     pending.current = true;
     setBusy('approve');
     setFailure('');
     try {
-      const result = await request('/api/issue/short-approval', { refs, approve: value, reviewToken:issue.reviewToken });
+      const result = await request('/api/issue/short-approval', { refs, approve: value, physicalKg:measurement?Number(measurement):undefined, reviewToken:issue.reviewToken });
       if (!result.ok) throw new Error(result.error || 'Please try again.');
       setPicked([]);
       if (result.planError || result.skipped?.length)
@@ -236,7 +247,7 @@ export default function IssuePlan({ HoldLines, Swatch, Drawer, issue, canEdit, r
       <details className="small muted"><summary>Stock and reservations</summary>
         <p>Issuing reserves stock. Store records material readiness in Lot Making.</p>
       </details>
-      {ready.length ? <LotTable lots={ready.filter(matches)} openLot={setOpened} approve={canEdit && !issue.issued ? approve : null} /> : <p>No lots ready to issue.</p>}
+      {ready.length ? <LotTable key={issue.reviewToken} lots={ready.filter(matches)} openLot={setOpened} approve={canEdit && !issue.issued ? approve : null} /> : <p>No lots ready to issue.</p>}
     </section>
     <section className="card pad col gap8" aria-label="Pending lots">
       <div className="row wrap gap8"><h3 className="grow">Pending lots ({visible.length})</h3>
@@ -254,7 +265,7 @@ export default function IssuePlan({ HoldLines, Swatch, Drawer, issue, canEdit, r
         <button type="button" className="btn primary small" disabled={!!busy} onClick={() => approve(picked, true)}>{busy === 'approve' ? 'Approving…' : 'Approve short stock (' + picked.length + ')'}</button>
         <span className="small muted">Approved lots are issued without reserving stock. Store records receipt of the fabric before the batch starts.</span>
       </div>}
-      {visible.length ? <LotTable lots={visible} openLot={setOpened} allowMapping={canEdit} approve={canEdit && !issue.issued ? approve : null}
+      {visible.length ? <LotTable key={issue.reviewToken} lots={visible} openLot={setOpened} allowMapping={canEdit} approve={canEdit && !issue.issued ? approve : null}
         picked={picked} setPicked={canEdit && !issue.issued ? setPicked : null} /> : <p>No pending lots in this view.</p>}
       {holds.length>0 && <details open={filter==='Held'}>
         <summary>Active holds ({holds.length})</summary>

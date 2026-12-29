@@ -12,7 +12,7 @@ export const IMPORTS = {
   },
   "job-cards-opening": {
     title: "Import Job Cards Opening",
-    description: "Upload the complete current Open Job Cards ERP report (all outstanding lots, without a From Date). Confirm its actual date and unit. Partial updates and historical references are separate options. History is retained.",
+    description: "Upload the complete current Open Job Cards ERP report (all outstanding lots, without a From Date). Partial updates and historical references are recognised or chosen under Report type. History is retained.",
     source: "html",
     endpoint: "/insertJobCards",
     fullOpeningSnapshot: true,

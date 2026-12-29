@@ -56,6 +56,7 @@ export function ReportImportHistory({kind}) {
         <p className="text-xs text-muted-foreground">{[
           (entry.reportDate||entry.reportAsOf) && 'ERP date '+formatDate(entry.reportDate||entry.reportAsOf),
           'Imported '+imported(entry),
+          entry.reviewRequired > 0 && formatNumber(entry.reviewRequired)+' rows need review',
           entry.skippedInvalid > 0 && formatNumber(entry.skippedInvalid)+' invalid rows skipped',
           (entry.count??entry.summary?.components)!=null && formatNumber(entry.count??entry.summary?.components)+' rows',
         ].filter(Boolean).join(' · ')}</p>

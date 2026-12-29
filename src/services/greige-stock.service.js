@@ -135,21 +135,21 @@ export const greigeStockService = {
         return extractRows(data, ['u3GreigeStocks', 'u3GreigeStock', 'greigeStocks', 'greigeStock', 'stocks', 'records', 'rows', 'items']);
     },
 
-    async createU2(stocks, stockAsOf, baseline, confirmShrink = false, stockMode = 'merge', source = {}) {
+    async createU2(stocks, stockAsOf, confirmShrink = false, stockMode = 'merge', source = {}) {
         if (!Array.isArray(stocks) || stocks.length === 0) throw new Error('No Unit 2 greige stock rows to upload.');
         const { rows: normalizedStocks, errors } = normalizeU2Rows(stocks);
         if (errors.length) throw new Error(errors[0]);
         if (!normalizedStocks.length) throw new Error('No valid Unit 2 stock rows found. Check the fabric name column.');
-        const { data } = await http.post('/u2greige/create-stock', { stocks: normalizedStocks, stockAsOf, baseline, confirmShrink, stockMode, ...source });
+        const { data } = await http.post('/u2greige/create-stock', { stocks: normalizedStocks, stockAsOf, confirmShrink, stockMode, ...source });
         if (data?.success === false) throw new Error(data.message ?? 'Could not upload Unit 2 greige stock.');
         return { ...(data?.data && typeof data.data === 'object' ? data.data : {}), message: data?.message ?? 'Unit 2 greige stock uploaded successfully.' };
     },
 
-    async createU3(stocks, stockAsOf, baseline, confirmShrink = false, stockMode = 'merge', source = {}) {
+    async createU3(stocks, stockAsOf, confirmShrink = false, stockMode = 'merge', source = {}) {
         if (!Array.isArray(stocks) || stocks.length === 0) throw new Error('No Unit 3 greige stock rows to upload.');
         const normalizedStocks = normalizeU3Stocks(stocks);
         if (!normalizedStocks.length) throw new Error('No valid Unit 3 stock rows found. Check the Item Name column.');
-        const { data } = await http.post('/u3greige/create-stock', { stocks: normalizedStocks, stockAsOf, baseline, confirmShrink, stockMode, ...source });
+        const { data } = await http.post('/u3greige/create-stock', { stocks: normalizedStocks, stockAsOf, confirmShrink, stockMode, ...source });
         if (data?.success === false) throw new Error(data.message ?? 'Could not upload Unit 3 greige stock.');
         return { ...(data?.data && typeof data.data === 'object' ? data.data : {}), message: data?.message ?? 'Unit 3 greige stock uploaded successfully.' };
     },

@@ -12,6 +12,8 @@ import { plannerHttp, errorMessage } from '@/services/http/client';
 import { SOURCE_REPORTS } from '@/constants/navigation';
 import { downloadReport } from '@/services/report-download';
 import { formatDate } from '@/utils/format';
+import { isCalendarDate, todayISO } from '@/utils/plant-date';
+import { Field, Input } from '@/components/ui/field';
 import { pendencyUploadBody } from '@/utils/pendency-upload-body';
 
 const reports = {
@@ -47,7 +49,7 @@ export default function PlannerReportUpload({kind='pendency'}) {
   const config=reports[kind];
   const downloadJobwork=kind==='jobwork' && can({permission:'export.reports'});
   const [file,setFile] = useState(null);
-  const [full,setFull] = useState(false);
+  const [reportDate,setReportDate] = useState('');
   const [progress,setProgress] = useState(null);
   const [fileError,setFileError] = useState('');
   const saving = useRef(false);
@@ -63,7 +65,7 @@ export default function PlannerReportUpload({kind='pendency'}) {
     extra.signal?.throwIfAborted();
     const post = (payload, extraHeaders) => plannerHttp.post(url,payload,{timeout:600_000,signal:extra.signal,onUploadProgress:extra.progress,
       headers:{'x-jki':'1','content-type':'application/octet-stream','x-file-name':encodeURIComponent(selected.name),
-        'x-erp-pendency-scope':!extra.signal && full?'full':'auto',...extraHeaders}});
+        ...(extra.reportDate?{'x-erp-report-date':extra.reportDate}:{}),...extraHeaders}});
     let response;
     if (kind==='pendency' && extra.token && prepared.current.file===selected) {
       try { response=await post(null,{'x-pendency-preview':extra.token}); }
@@ -77,8 +79,10 @@ export default function PlannerReportUpload({kind='pendency'}) {
     return data;
   }
   const preview = useMutation({mutationFn:({file,signal})=>send(config.preview,file,{signal})});
+  // The file prints no date: the check cannot finish, and the date typed here goes with the upload.
+  const needsDate = preview.error?.code==='REPORT_DATE_REQUIRED';
   const upload = useMutation({
-    mutationFn:() => send(config.save,file,{token:preview.variables?.file===file ? preview.data?.previewToken : undefined,progress:event=>setProgress(event.progress==null ? null : Math.round(event.progress*100))}),
+    mutationFn:() => send(config.save,file,{reportDate:needsDate?reportDate:undefined,token:preview.variables?.file===file ? preview.data?.previewToken : undefined,progress:event=>setProgress(event.progress==null ? null : Math.round(event.progress*100))}),
     onSuccess:() => {
       for (const key of ['unified-orders','source-report','import-catalog','planning-overview','workspace-order','dashboard-overview','job-cards','report','order-hold-eligibility'])
         void cache.invalidateQueries({queryKey:[key]});
@@ -94,7 +98,7 @@ export default function PlannerReportUpload({kind='pendency'}) {
     upload.reset();
     validation.reset();
     setProgress(null);
-    setFull(false);
+    setReportDate('');
     if (!config.accept.split(',').some(ext=>nextFile.name.toLowerCase().endsWith(ext))) {
       setFile(null);
       setFileError('Choose a report in one of the listed file formats.');
@@ -106,9 +110,14 @@ export default function PlannerReportUpload({kind='pendency'}) {
     currentPreview.current=controller;
     preview.mutate({file:nextFile,signal:controller.signal});
   }
+  const today=todayISO();
+  const ready=!!file && !upload.isSuccess && !upload.isPending &&
+    (needsDate ? isCalendarDate(reportDate) && reportDate<=today : !preview.isError);
   function importReport() {
-    if (!file || !preview.isSuccess || saving.current) return;
+    if (!ready || saving.current) return;
     saving.current=true;
+    // The check is optional. The import validates the file again.
+    if (preview.isPending) { currentPreview.current?.abort(); preview.reset(); }
     setProgress(null);
     upload.mutate();
   }
@@ -124,23 +133,23 @@ export default function PlannerReportUpload({kind='pendency'}) {
       kind==='colours' && can(SOURCE_REPORTS[kind]) &&
       <a className="text-sm font-medium hover:text-primary" href="/jki-dyeing/colour-master-template.csv" download>Download template</a>}/>
     {can(SOURCE_REPORTS[kind]) && <>
-      <ReportImportToolbar title={upload.isSuccess?'Import complete':preview.isPending?'Validating report…':validated?'Ready to import':'Choose a report'}
+      <ReportImportToolbar title={upload.isSuccess?'Import complete':preview.isPending?'Validating report…':ready?'Ready to import':needsDate?'Enter the report date':'Choose a report'}
         uploadLabel={kind==='jobwork'?'Import Jobwork':undefined}
         message={validated && [validated.total+' rows', kind==='jobwork' && !result && `${validated.added} new · ${validated.updated} to update · ${validated.closed} to close`,validated.reportDate && 'ERP date '+formatDate(validated.reportDate),
           (validated.review || validated.conflictCount)>0 && (validated.review || validated.conflictCount)+' rows need review'].filter(Boolean).join(' · ')}
-        onImport={importReport} ready={preview.isSuccess && !upload.isSuccess && !upload.isPending} busy={upload.isPending} progress={progressInfo}/>
+        onImport={importReport} ready={ready} busy={upload.isPending} progress={progressInfo}/>
       <Panel className="p-4">
         {kind==='jobwork' && <p className="mb-3 text-sm text-muted-foreground">
           Keep existing IDs when editing the list. Leave IDs blank for new rows. Set Status to Closed to remove an order from future plans.
           Blank cells keep saved values. Upload the same Excel file here.
         </p>}
         <ReportFilePicker id={kind+'-file'} file={file} accept={config.accept} busy={upload.isPending} onSelect={select}/>
-        {(fileError || preview.isError || upload.isError) && <div className="mt-3"><ErrorState message={fileError || errorMessage(preview.error || upload.error)}/></div>}
-        {validated?.scope==='unconfirmed' && !result && <details className="mt-3 text-sm">
-          <summary className="cursor-pointer font-medium">Report scope</summary>
-          <p className="my-2 text-muted-foreground">By default, orders omitted from this file are kept.</p>
-          <label className="flex items-start gap-2"><input type="checkbox" checked={full} disabled={upload.isPending} onChange={event=>setFull(event.target.checked)}/>This export includes all outstanding U-2 orders.</label>
-        </details>}
+        {(fileError || (preview.isError && !needsDate) || upload.isError) && <div className="mt-3"><ErrorState message={fileError || errorMessage(upload.error || preview.error)}/></div>}
+        {needsDate && !result && <div className="mt-3 max-w-64">
+          <Field label="Report date" htmlFor="pendency-date" hint="This file has no report date. Enter the day it was exported from the ERP.">
+            <Input id="pendency-date" type="date" required max={today} value={reportDate} disabled={upload.isPending} onChange={event=>setReportDate(event.target.value)}/>
+          </Field>
+        </div>}
       </Panel>
       {kind==='jobwork' && !!(result || validated)?.skipped?.length && <details className="rounded-lg border p-3 text-sm">
         <summary className="cursor-pointer font-medium">{(result || validated).skipped.length} Jobwork rows skipped · download the current list to reconcile</summary>

@@ -179,3 +179,21 @@ export async function importFileInSession({ module, rows, chunkSize = 2000, file
     const session = await publish(path, onProgress, total);
     return {duplicate:!!session.result?.duplicateReport, session};
 }
+
+export async function downloadImportIssues({id,count}) {
+    const rows=[];
+    while (rows.length<count) {
+        const response=await http.get('/imports/sessions/'+encodeURIComponent(id)+'/issues',{params:{offset:rows.length}});
+        const items=response.data.data.items;
+        if (!items?.length) throw new Error('Review data is incomplete. Choose the report again.');
+        rows.push(...items);
+    }
+    // JSON preserves exact ERP headings, leading zeros and nested candidate
+    // lines without evaluating spreadsheet formulas from an uploaded cell.
+    const url=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}));
+    const link=document.createElement('a');
+    link.href=url;
+    link.download='ERP-review-'+id+'.json';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+}

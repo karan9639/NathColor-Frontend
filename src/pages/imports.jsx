@@ -1,10 +1,9 @@
 import { useAuth } from '@/hooks/useAuth';
 import { SOURCE_REPORTS } from '@/constants/navigation';
-import { saveOpeningAutomatically } from '@/utils/automatic-import';
 import { readU2StockTable } from '@/utils/u2-stock-import';
 import { localPageSize } from '@/utils/all-page-size';
 import { isCalendarDate, todayISO } from '@/utils/plant-date';
-import { snapshotUploadMetadata, openingUploadMetadata } from '@/utils/snapshot-upload';
+import { openingUploadMetadata } from '@/utils/snapshot-upload';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ReportFilePicker } from '@/components/ui/report-file-picker';
@@ -14,7 +13,7 @@ import { toast } from 'sonner';
 import { ClipboardPaste } from 'lucide-react';
 import { yarnService } from '@/services/yarn.service';
 import { normalizeOrderBookRows } from '@/services/orders.service';
-import { importFileInSession } from '@/services/import-session.service';
+import { importFileInSession, downloadImportIssues } from '@/services/import-session.service';
 import { greigeStockService } from '@/services/greige-stock.service';
 import { importsService } from '@/services/imports.service';
 import { errorMessage } from '@/services/http/client';
@@ -36,10 +35,15 @@ import { EmptyState, Panel, PanelHeader, Stat } from '@/components/ui/panel';
 const SESSION_MODULE = { orderbook: 'orders', dyeing: 'dyeing', '/insertDispatch': 'dispatch', '/insertClosedJobCards': 'closing', '/upload-recipe': 'recipe', '/knitting/po/import': 'knitting-planner' };
 // Every row of the file is accounted for: file = saved + invalid + repeated; saved = new + updated + unchanged + older.
 const sessionResult = (r, { message, invalid = 0, repeated = 0 }) => Object.fromEntries(Object.entries({
-    'Rows in file': (r?.received ?? 0) + (r?.skippedInvalid === undefined ? invalid : 0) + repeated, 'Invalid rows not imported': invalid, 'Repeated rows skipped': repeated, 'New lines': r?.created, 'Updated lines': r?.updated, 'Unchanged lines': r?.unchanged,
-    'Older report — not applied': r?.stale, 'Older closures replaced in file': r?.collapsed, 'Old duplicate copies archived': r?.archived,
+    'Rows in file': (r?.received ?? 0) + invalid - (r?.skippedInvalid||0) + repeated, 'Invalid rows not imported': invalid, 'Repeated rows skipped': repeated, 'New lines': r?.created, 'Updated lines': r?.updated, 'Unchanged lines': r?.unchanged,
+    'Older report — not applied': r?.stale, 'Repeated or superseded in file': r?.collapsed, 'Review required':r?.reviewRequired, 'Matched across exports':r?.reconciled, 'Non-order document matches':r?.documentMatches, 'Old duplicate copies archived': r?.archived,
     statusCounts: r?.statusCounts, message,
 }).filter(([k, v]) => v !== undefined && v !== null && (v !== 0 || ['New lines', 'Updated lines', 'Unchanged lines'].includes(k))));
+
+const MODE_LABELS = {
+    stock: { auto: 'Detected automatically', complete: 'Full stock', merge: 'Stock update' },
+    opening: { auto: 'Detected automatically', complete: 'All open Job Cards', merge: 'Partial update', reference: 'Save as reference' },
+};
 
 export default function ImportsRouter() {
     const { kind = '' } = useParams();
@@ -71,11 +75,14 @@ function ImportPage({ def, kind }) {
     const stockUnit = def.backend === 'greige-u3' ? 'U-3' : 'U-2';
     const stockUnitMismatch = isGreige && reportUnit && reportUnit !== stockUnit && !(stockUnit === 'U-3' && reportUnit === 'U-1');
     const [stockDetail, setStockDetail] = useState(null);
-    const [stockMode, setStockMode] = useState('complete');
-    const [openingMode,setOpeningMode]=useState('complete');
+    const [stockTotal, setStockTotal] = useState(null);
+    const defaultStockMode = def.backend === 'greige-u2' ? 'auto' : 'complete';
+    const [stockMode, setStockMode] = useState(defaultStockMode);
+    const [openingMode,setOpeningMode]=useState('auto');
     const unitMismatch = stockUnitMismatch || (def.fullOpeningSnapshot && openingMode !== 'reference' && reportUnit && reportUnit !== '(U-2)');
-    const openingMetadata = openingUploadMetadata({mode:openingMode,printedDate,operatorDate,reportUnit});
-    const datedSnapshot = def.fullOpeningSnapshot || isGreige;
+    // The date printed in the file, or typed once when the file has none. A yarn report is dated by its period.
+    const reportDate = printedDate || operatorDate;
+    const openingMetadata = openingUploadMetadata({mode:openingMode,reportDate,reportUnit});
     const reportDateText = printedDate && `${formatDate(printedDate)}${printedTime ? `, ${printedTime}` : ''}`;
     const [rows, setRows] = useState([]);
     const [issues, setIssues] = useState([]);
@@ -85,6 +92,7 @@ function ImportPage({ def, kind }) {
     const [parsing, setParsing] = useState(false);
     const [progress, setProgress] = useState(null);
     const [result, setResult] = useState(null);
+    const [downloading,setDownloading]=useState(false);
     const [uploadError, setUploadError] = useState(null);
     const [duplicateRows, setDuplicateRows] = useState(0);
     const closingRows = useRef([]);
@@ -116,13 +124,12 @@ function ImportPage({ def, kind }) {
         setIssues(errors);
         setResult(null);
         if (errors.length && !clean.length) toast.error('No valid rows found. Check the file.');
-        else if (repeated) toast.info(`${repeated} repeated ${repeated===1?'row':'rows'} will be skipped.`);
         else if (!clean.length) toast.error('No data rows found. Check the report and headers.');
     };
     const parseFile = async (selectedFile) => {
         if (parsingFile.current || savingReport.current) return;
         parsingFile.current = true;
-        setStockMode('complete'); setOpeningMode('complete'); setStockDetail(null);
+        setStockMode(defaultStockMode); setOpeningMode('auto'); setStockDetail(null); setStockTotal(null);
         setFile(selectedFile);
         setReportUnit(''); setPrintedOpeningUnit('');
         setPrintedDate(''); setPrintedTime('');
@@ -150,10 +157,10 @@ function ImportPage({ def, kind }) {
             if (def.backend === 'yarn') setPeriod(parsed.reportPeriod ?? {fromDate:'',toDate:''});
             setReportUnit(parsed.reportUnit || '');
             setStockDetail(parsed.stockDetail ?? null);
+            setStockTotal(parsed.stockTotal ?? null);
             if (def.fullOpeningSnapshot) {
                 setPrintedOpeningUnit(parsed.reportUnit || '');
                 setOpeningFrom(parsed.reportFrom || '');
-                if (parsed.reportFrom) setOpeningMode('merge');
             }
             setPrintedDate(parsed.reportAsOf || '');
             setPrintedTime(parsed.reportTime || '');
@@ -172,7 +179,7 @@ function ImportPage({ def, kind }) {
         if (parsingFile.current || savingReport.current) return;
         parsingFile.current = true;
         setParsing(true);
-        setStockMode('complete'); setOpeningMode('complete'); setStockDetail(null);
+        setStockMode(defaultStockMode); setOpeningMode('auto'); setStockDetail(null); setStockTotal(null);
         setFile(null);
         setReportUnit(''); setPrintedOpeningUnit('');
         setPrintedDate(''); setPrintedTime('');
@@ -182,7 +189,7 @@ function ImportPage({ def, kind }) {
         setUploadError(null);
         try {
             const table = parseClipboardTable(paste);
-            if (def.backend === 'greige-u2') { const parsed = readU2StockTable([table], ['Pasted stock']); await finishParse(parsed.rows, parsed.warnings); return; }
+            if (def.backend === 'greige-u2') { const parsed = readU2StockTable([table], ['Pasted stock']); setStockTotal(parsed.stockTotal); await finishParse(parsed.rows, parsed.warnings); return; }
             const required = def.backend === 'dyeing' ? ['Dyeing Schedule Date', 'Dyeing Schedule No.', 'Order ID'] : [];
             await finishParse(dataTableRows(table, required, def.extra?.unit === 'U-2' ? 2 : 3));
         } catch (e) { setRows([]); setIssues([]); toast.error(errorMessage(e)); }
@@ -192,8 +199,8 @@ function ImportPage({ def, kind }) {
     const allowSkippedRows = sessionModule && !def.knittingFormat;
     const upload = useMutation({
         mutationFn: async ({ stockChoice } = {}) => {
-            const { reportAsOf, baseline } = snapshotUploadMetadata({ datedSnapshot, printedDate, operatorDate });
-            if (def.fullOpeningSnapshot && !openingMetadata.allowed) throw new Error('Enter the report date and unit.');
+            if (def.backend !== 'yarn' && !reportDate) throw new Error('Enter the report date.');
+            if (def.fullOpeningSnapshot && !openingMetadata.allowed) throw new Error('Select the unit.');
             setUploadError(null);
             if (!allowSkippedRows && issues.length) throw new Error('Correct invalid rows before uploading.');
             if (sessionModule) {
@@ -202,13 +209,17 @@ function ImportPage({ def, kind }) {
                     : sessionModule === 'closing' ? closingRows.current : rows;
                 const out = await importFileInSession({
                     module: sessionModule, rows: payload, fileName: file?.name ?? 'Pasted data',
-                    options: (printedDate || operatorDate) ? { reportAsOf: printedDate || operatorDate, ...(printedDate && printedTime ? { reportTime: printedTime } : {}) } : {}, onProgress: setProgress,
+                    options: { reportAsOf: reportDate, ...(printedDate && printedTime ? { reportTime: printedTime } : {}) }, onProgress: setProgress,
                 });
-                const invalid = out.session?.result?.skippedInvalid ?? issues.length;
+                const invalid = (out.session?.result?.skippedInvalid || 0) + (sessionModule==='closing'?0:issues.length);
+                const {issueCount,reviewRequired}=out.session.result;
+                const summary=sessionResult(out.session.result, { invalid, repeated: duplicateRows,
+                    message: reviewRequired ? `Saved independent records. Check ${reviewRequired} rows before using the disputed quantities.` :
+                       invalid ? `Import complete. ${invalid.toLocaleString('en-IN')} invalid rows were not imported.` : 'Import complete.' });
                 const importedOn = out.duplicate && out.session?.committedAt ? ` on ${formatDate(out.session.committedAt, true)}` : '';
-                return sessionResult(out.session?.result, { invalid, repeated: duplicateRows,
-                    message: out.duplicate ? `This report was already imported${importedOn}. Nothing was changed.`
-                        : invalid ? `Import complete. ${invalid.toLocaleString('en-IN')} invalid rows were not imported.` : 'Import complete.' });
+                if (out.duplicate) summary.message=`This report was already imported${importedOn}. Nothing was changed.`;
+                if (issueCount) summary.review={id:out.session.id,count:issueCount};
+                return summary;
             }
             if (!rows.length || issues.length) throw new Error('Correct invalid rows before uploading.');
             if (def.backend === 'yarn' && (!period.fromDate || !period.toDate || period.fromDate > period.toDate)) {
@@ -220,16 +231,19 @@ function ImportPage({ def, kind }) {
             if(def.fullOpeningSnapshot && rows.length>10000) throw new Error('The Open Job Cards report can have at most 10,000 rows. Ask your administrator before splitting the file.');
             setProgress({ total: rows.length, indeterminate: true, label: 'Validating and saving report…' });
             if (['yarn', 'greige-u2', 'greige-u3'].includes(def.backend)) {
-                const source = { reportUnit:reportUnit||undefined, stockTime:printedDate&&printedTime||undefined,
+                const source = { reportUnit:reportUnit||undefined, sourceFile:file?.name||'Pasted data',
+                    ...(def.backend === 'greige-u2' && stockTotal ? { stockTotal } : {}), stockTime:printedDate&&printedTime||undefined,
                     ...(def.backend === 'greige-u3' && stockDetail ? { stockDetail } : {}) };
                 const send = mode => def.backend === 'yarn' ? yarnService.createImportedYarnStock(rows, period, false)
-                    : def.backend === 'greige-u2' ? greigeStockService.createU2(rows, reportAsOf, baseline, stockChoice === 'replace', mode, source)
-                    : greigeStockService.createU3(rows, reportAsOf, baseline, stockChoice === 'replace', mode, source);
+                    : def.backend === 'greige-u2' ? greigeStockService.createU2(rows, reportDate, stockChoice === 'replace', mode, source)
+                    : greigeStockService.createU3(rows, reportDate, stockChoice === 'replace', mode, source);
                 return await send(stockChoice === 'merge' ? 'merge' : stockMode);
             }
-            const send = metadata => importsService.postRows(def.endpoint, rows, { ...def.extra, ...(def.fullOpeningSnapshot ?
-                {...metadata,reportFrom:openingFrom||undefined,reportTime:printedDate&&printedTime||undefined,confirmShrink:false,sourceFile:file?.name || ''} : {}) });
-            return saveOpeningAutomatically(send, openingMetadata.payload, def.fullOpeningSnapshot);
+            const saved = await importsService.postRows(def.endpoint, rows, { ...def.extra, reportAsOf: reportDate, ...(def.fullOpeningSnapshot ?
+                {...openingMetadata.payload,reportFrom:openingFrom||undefined,reportTime:printedDate&&printedTime||undefined,sourceFile:file?.name || ''} : {}) });
+            if (!def.fullOpeningSnapshot || !saved?.skippedRows?.length) return saved;
+            return {...saved,skippedRows:saved.skippedRows.map(detail=>({...detail,incoming:rows[detail.row-1],
+                action:detail.slipOnly?'Check the original physical lot and ERP status. This slip adds no production quantity.':'Check the Job Card, lot, quantity and slip in ERP and re-export the corrected allocation.'}))};
         },
         onSuccess: (res) => {
             setUploadError(null);
@@ -238,6 +252,7 @@ function ImportPage({ def, kind }) {
             setFile(null);
             setPaste('');
             if (res?.archivedReferenceRows > 0) toast.warning('Reference archived only — no active Job Cards were saved.');
+            else if (res?.review) toast.warning(res.message);
             else if (res?.skippedRows?.length) toast.warning('Job Cards report saved with exceptions. Review the skipped rows below.');
             else toast.success(String(res?.message ?? 'Import complete'));
             // New ERP data can change any page (dashboard, trackers, stock, reports), so every cached page is refreshed.
@@ -277,10 +292,12 @@ function ImportPage({ def, kind }) {
     }, [def.backend, previewColumns]);
     const errorRows = Array.isArray(result?.error_rows) ? result.error_rows : [];
     const today = todayISO();
-    const reportDatesValid = [printedDate || operatorDate, openingFrom, period.fromDate, period.toDate].every(date=>!date || (isCalendarDate(date) && date<=today));
-    const completeSnapshot = (def.fullOpeningSnapshot && openingMode==='complete') || (isGreige && stockMode==='complete');
+    const defaultMode = isGreige ? defaultStockMode : 'auto';
+    const typeLabel = MODE_LABELS[isGreige ? 'stock' : 'opening'][isGreige ? stockMode : openingMode];
+    const reportDatesValid = [reportDate, openingFrom, period.fromDate, period.toDate].every(date=>!date || (isCalendarDate(date) && date<=today));
+    const missingDate = def.backend !== 'yarn' && !reportDate;
     const canUpload = rows.length > 0 && (!issues.length || !!allowSkippedRows) && !parsing && reportDatesValid &&
-        (def.fullOpeningSnapshot ? openingMetadata.allowed : (!completeSnapshot || !!(printedDate||operatorDate))) &&
+        !missingDate && (!def.fullOpeningSnapshot || openingMetadata.allowed) &&
         !unitMismatch &&
         (def.backend !== 'yarn' || (!!period.fromDate && !!period.toDate && period.fromDate <= period.toDate));
     const showUploadFile = def.source !== 'paste' || def.allowFile;
@@ -290,7 +307,7 @@ function ImportPage({ def, kind }) {
       <ReportImportToolbar
         title={result ? (result.archivedReferenceRows > 0 ? 'Reference report saved' : 'Import completed') : parsing ? 'Validating report…' :
           rows.length ? `${rows.length.toLocaleString('en-IN')} rows ${canUpload ? 'ready to upload' : 'read'}` : 'Choose a file'}
-        message={issues.length
+        message={rows.length>0 && missingDate && !result ? 'Enter the report date to upload.' : issues.length
           ? `${issues.length.toLocaleString('en-IN')} rows need review.`
           : unitMismatch ? 'This report is for another unit.'
             : rows.length>0 && !canUpload && !result ? 'Complete the report details below.' : undefined}
@@ -306,19 +323,19 @@ function ImportPage({ def, kind }) {
           if(canUpload && !savingReport.current){savingReport.current=true;upload.mutate({});}
         }}
         progress={parsing ? {total:1,indeterminate:true,label:'Reading and checking report…'} : progress}>
-        {rows.length > 0 && (def.fullOpeningSnapshot || isGreige) && <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
-          <Field label={isGreige ? 'Stock type' : 'Report type'} htmlFor="import-mode">
-            <Select id="import-mode" value={isGreige ? stockMode : openingMode} disabled={upload.isPending} onChange={e=>{(isGreige?setStockMode:setOpeningMode)(e.target.value);setUploadError(null);}}>
-              <option value="complete" disabled={!isGreige&&!!openingFrom}>{isGreige?'Full stock':'All open Job Cards'}</option><option value="merge">{isGreige?'Stock update':'Partial update'}</option>{!isGreige&&<option value="reference">Save as reference</option>}
-            </Select>
-            {openingFrom && <p className="text-sm text-muted-foreground">The ERP report starts on {formatDate(openingFrom)}.</p>}
-          </Field>
-          {printedDate ? <div className="self-center text-sm text-muted-foreground">Report date: <strong className="text-foreground">{reportDateText}</strong></div> : <Field label="Report date" htmlFor="snapshot-date" hint={completeSnapshot || def.fullOpeningSnapshot&&openingMode!=='reference'?'The date this report was exported from the ERP':'Optional for reference or stock updates'}><Input id="snapshot-date" type="date" max={today} value={operatorDate} disabled={parsing || upload.isPending} onChange={e=>setOperatorDate(e.target.value)}/></Field>}
+        {rows.length > 0 && (def.backend !== 'yarn' || unitMismatch) && <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
+          {printedDate ? <div className="self-center text-sm text-muted-foreground">Report date: <strong className="text-foreground">{reportDateText}</strong></div>
+            : <Field label="Report date" htmlFor="report-date" hint="This file has no report date. Enter the day it was exported from the ERP."><Input id="report-date" type="date" required max={today} value={operatorDate} disabled={parsing || upload.isPending} onChange={e=>setOperatorDate(e.target.value)}/></Field>}
           {def.fullOpeningSnapshot && !printedOpeningUnit && <Field label="Unit" htmlFor="opening-unit"><Select id="opening-unit" value={reportUnit} onChange={e=>setReportUnit(e.target.value)}><option value="">Select unit</option>{['U-1','U-2','U-3'].map(u=><option key={u} value={`(${u})`}>{u}</option>)}</Select></Field>}
+          {(def.fullOpeningSnapshot || isGreige) && <details className="self-center text-sm text-muted-foreground">
+            <summary className="cursor-pointer">{isGreige ? 'Stock type' : 'Report type'}: <strong className="text-foreground">{typeLabel}</strong></summary>
+            <Select id="import-mode" className="mt-2" aria-label={isGreige ? 'Stock type' : 'Report type'} value={isGreige ? stockMode : openingMode} disabled={upload.isPending} onChange={e=>{(isGreige?setStockMode:setOpeningMode)(e.target.value);setUploadError(null);}}>
+              {defaultMode==='auto' && <option value="auto">Detect automatically</option>}
+              <option value="complete" disabled={!isGreige&&!!openingFrom}>{MODE_LABELS[isGreige?'stock':'opening'].complete}</option><option value="merge">{MODE_LABELS[isGreige?'stock':'opening'].merge}</option>{!isGreige&&<option value="reference">Save as reference</option>}
+            </Select>
+            {openingFrom && <p className="mt-1">The ERP report starts on {formatDate(openingFrom)}. Older open cards are kept.</p>}
+          </details>}
           {unitMismatch && <p role="alert" className="text-sm text-red-700">This report is for another unit. Choose the {stockUnit} report.</p>}
-        </div>}
-        {!datedSnapshot && rows.length > 0 && sessionModule && <div className="mt-3 border-t border-border pt-3 text-sm text-muted-foreground">
-          {printedDate ? <p>Report date: {reportDateText}</p> : <details><summary className="cursor-pointer">Report date (optional)</summary><div className="mt-2 max-w-52"><Input aria-label="Actual ERP export date" type="date" max={today} value={operatorDate} disabled={upload.isPending || parsing} onChange={e=>setOperatorDate(e.target.value)}/></div><p className="mt-1 text-xs">Without a date, newer saved values stay unchanged.</p></details>}
         </div>}
         {!reportDatesValid && <p role="alert" className="mt-3 text-sm text-danger">Report dates must be valid and on or before today.</p>}
         {importWarnings.length > 0 && <details className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"><summary className="cursor-pointer font-medium">{importWarnings.length} {importWarnings.length === 1 ? 'note' : 'notes'} about this report</summary><ul className="mt-2 list-disc space-y-1 pl-4">{importWarnings.map((warning,index)=><li key={index}>{warning}</li>)}</ul></details>}
@@ -336,7 +353,7 @@ function ImportPage({ def, kind }) {
               <Field label="Excel data" htmlFor="paste" hint="Select the table in Excel, press Ctrl+C, then paste here (include the header row).">
                 <Textarea id="paste" rows={6} value={paste} onChange={(e) => setPaste(e.target.value)} className="font-mono text-xs" placeholder="Paste tab-separated rows…"/>
               </Field>
-              <div><Button variant="outline" disabled={!paste.trim() || parsing || upload.isPending} onClick={pasteData}><ClipboardPaste aria-hidden="true"/>Preview pasted rows</Button></div>
+              <div><Button variant="outline" disabled={!paste.trim() || parsing || upload.isPending} onClick={pasteData}><ClipboardPaste aria-hidden="true"/>Use pasted rows</Button></div>
           </div></details>}
           {def.backend === 'yarn' && rows.length > 0 && <div className="grid gap-4 rounded-lg border border-border bg-muted/30 p-4 sm:grid-cols-2">
               <Field label="Report from date" htmlFor="report-from"><Input id="report-from" type="date" max={period.toDate && period.toDate<today ? period.toDate : today} disabled={parsing || upload.isPending} value={period.fromDate} onChange={(e) => setPeriod((p) => ({ ...p, fromDate: e.target.value }))}/></Field>
@@ -371,12 +388,28 @@ function ImportPage({ def, kind }) {
           emptyDescription="No ERP rows match your preview search."
           maxHeight="55vh"
       /></div></details>}
+      {result?.review && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <Button size="sm" variant="outline" disabled={downloading} onClick={async()=>{
+              setDownloading(true);
+              try {await downloadImportIssues(result.review);}
+              catch (e) {toast.error(errorMessage(e));}
+              finally {setDownloading(false);}
+          }}>{downloading?'Preparing download…':`Download ${result.review.count} rows with reasons and actions`}</Button>
+      </div>}
       {result && <>
           {def.fullOpeningSnapshot && <div role="status" className="rounded-lg border border-border bg-surface p-4 text-sm">
             <p className="font-semibold">{result.archivedReferenceRows > 0 ? 'Saved for reference' : result.duplicate ? 'Job Cards report already saved' : result.skippedRows?.length ? 'Job Cards report saved with exceptions' : result.completeSnapshot ? 'All open Job Cards saved' : 'Job Cards update saved'}</p>
             <p className="mt-1 text-muted-foreground">{result.archivedReferenceRows > 0 ? 'For planning, export a current Job Cards report for the same unit.' : `${result.created ?? 0} added · ${result.updated ?? 0} updated · ${result.unchanged ?? 0} unchanged. ${result.preservedSlips ? result.preservedSlips+" prior chemical slip dates retained. " : ""}Planning reconciles issued lots automatically.`}</p>
+            {result.scopeReason && <p className="mt-1 text-muted-foreground">{result.scopeReason}</p>}
             {!!result.skippedRows?.length && <details className="mt-2 text-amber-900">
-              <summary className="cursor-pointer">{result.skippedRows.length} Job Card issues · Correct the ERP rows and upload the complete report again</summary>
+              <summary className="cursor-pointer">{result.skippedRows.every(x=>x.slipOnly) ? result.skippedRows.length+' zero-quantity slip reference(s) · Verify the original lot' : result.skippedRows.length+' Job Card exceptions · Check the affected allocations'}</summary>
+              <Button size="sm" variant="outline" onClick={()=>{
+                  const link=document.createElement('a');
+                  link.href=URL.createObjectURL(new Blob([JSON.stringify(result.skippedRows,null,2)],{type:'application/json'}));
+                  link.download='Open-Job-Card-review.json';
+                  link.click();
+                  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+              }}>Download Job Card issues</Button>
               <ul className="max-h-64 overflow-auto">{result.skippedRows.map((x,i)=><li key={i}>{x.orderId && 'Order '+x.orderId+' · '}{x.reason}</li>)}</ul>
             </details>}
             <div className="mt-2"><Link className="font-medium text-primary hover:underline" to="/planning/jki-dyeing">Open Planning Overview</Link></div>

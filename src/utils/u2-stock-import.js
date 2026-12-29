@@ -94,6 +94,7 @@ export function readU2StockTable(tables, names = [], sheetInfo = []) {
   if (result.errors.length) throw new Error(result.errors.slice(0,5).map(e => e.replace(/Data row (\d+)/, (_, i) => `Worksheet row ${sourceRows[Number(i)-1]}`)).join(' '));
   if (!result.rows.length) throw new Error('No U-2 stock fabrics found.');
   const detailTotal = detail.reduce((s,r)=>s+r.qty,0);
+  let omitted = 0;
   if (declaredTotal !== null && Math.abs(detailTotal-declaredTotal)>0.05) {
     // Only accept an incorrect total when the actual SUM formula proves that
     // trailing detail rows were omitted and its cached total agrees with that range.
@@ -103,11 +104,14 @@ export function readU2StockTable(tables, names = [], sheetInfo = []) {
     const expected = address.match(/^([A-Z]+)(\d+)$/i);
     const range = formula.match(/^=?SUM\(\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)\)$/i);
     const end = range ? Number(range[4]) : 0;
-    const omitted = detail.filter(r=>rowNumber(r.index)>end);
+    const missed = detail.filter(r=>rowNumber(r.index)>end);
     const covered = detail.filter(r=>rowNumber(r.index)<=end).reduce((s,r)=>s+r.qty,0);
-    const proved = expected && range && range[1].toUpperCase()===expected[1].toUpperCase() && range[3].toUpperCase()===expected[1].toUpperCase() && Number(range[2])===Number(expected[2]) && end>=Number(expected[2]) && end<rowNumber(totalIndex)-1 && omitted.length && omitted.every(r=>r.index<totalIndex && !r.excluded) && Math.abs(covered-declaredTotal)<=0.05;
+    const proved = expected && range && range[1].toUpperCase()===expected[1].toUpperCase() && range[3].toUpperCase()===expected[1].toUpperCase() && Number(range[2])===Number(expected[2]) && end>=Number(expected[2]) && end<rowNumber(totalIndex)-1 && missed.length && missed.every(r=>r.index<totalIndex && !r.excluded) && Math.abs(covered-declaredTotal)<=0.05;
     if (!proved) throw new Error('Current Stock sum does not match the worksheet total. Recalculate and save the workbook before importing.');
-    warnings.push(`Row ${rowNumber(totalIndex)}: total formula omits ${omitted.length} detail row(s) with source quantity ${omitted.reduce((s,r)=>s+r.qty,0).toLocaleString('en-IN',{maximumFractionDigits:3})}. All named detail rows are included.`);
+    omitted = Math.round(missed.reduce((s,r)=>s+r.qty,0)*1000)/1000;
+    warnings.push(`Row ${rowNumber(totalIndex)}: total formula omits ${missed.length} detail row(s) with source quantity ${omitted.toLocaleString('en-IN',{maximumFractionDigits:3})}. All named detail rows are included.`);
   }
-  return {rows:result.rows, sheetName:name, tableIndex:index, warnings};
+  const sum = list => Math.round(list.reduce((s,r)=>s+r.qty,0)*1000)/1000;
+  return {rows:result.rows, sheetName:name, tableIndex:index, warnings,
+    stockTotal:declaredTotal === null ? null : {printed:declaredTotal, excluded:sum(detail.filter(r=>r.excluded)), omitted}};
 }

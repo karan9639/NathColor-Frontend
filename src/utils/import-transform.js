@@ -1,6 +1,6 @@
 import { normalizeU2Rows } from './u2-stock-import.js';
 import { humanizeKey } from './format.js';
-import { normalizeDyeingRecords, normalizeYarnRecords } from './import-mappers.js';
+import { normalizeOrderBookRecords, normalizeDyeingRecords, normalizeYarnRecords } from './import-mappers.js';
 import { preflightClosingRows } from './closing-preflight.js';
 import { preflightJobCards } from './jobcard-import-preview.js';
 
@@ -21,6 +21,7 @@ export function normalizeRecords(def, sourceRows) {
     if (!Array.isArray(sourceRows)) throw new Error('Parser did not return an array of ERP data rows. Check that the selected file matches this import type.');
     if (def.endpoint === '/insertClosedJobCards') return preflightClosingRows(sourceRows);
     if (def.endpoint === '/insertJobCards') return preflightJobCards(sourceRows);
+    if (def.backend === 'orderbook') return normalizeOrderBookRecords(sourceRows);
     if (def.backend === 'dyeing') return normalizeDyeingRecords(sourceRows);
     if (def.backend === 'greige-u2') return normalizeU2Rows(sourceRows);
     if (def.backend === 'yarn') return normalizeYarnRecords(sourceRows);

@@ -1,3 +1,4 @@
+import { parseStockNumber } from './stock-number.js';
 import { toIsoDate } from './erp-date.js';
 
 /** Convert an ERP/Excel column label to a stable lookup key. */
@@ -179,13 +180,14 @@ const orderBookNumericFields = new Set([
 export function normalizeOrderBookRecords(records) {
     const rows = [], errors = [];
     records.forEach((row, index) => {
+        const before=errors.length;
         const result = {};
         const get = row && typeof row === 'object' && !Array.isArray(row) ? readFields(row) : () => '';
         for (const [field, headers] of Object.entries(orderBookFields)) {
             const value = get(field, ...headers);
             if (orderBookNumericFields.has(field)) {
                 if (asText(value) === '') continue;
-                const numeric = asNumber(value);
+                const numeric = parseStockNumber(value);
                 if (!Number.isFinite(numeric)) {
                     errors.push(`Data row ${index + 1}: ${field} must be numeric`);
                     continue;
@@ -202,10 +204,12 @@ export function normalizeOrderBookRecords(records) {
             }
         }
         // ERP reports may contain repeated headings, blank lines and totals.
-        if (!result.orderId || headerKey(result.orderId) === 'orderid' || /^total\b/i.test(result.orderId)) return;
+        if (headerKey(result.orderId) === 'orderid' || /^total\b/i.test(result.orderId)) {errors.length=before;return;}
+        if (!result.orderId || /^0+$/.test(result.orderId)) errors.push(`Data row ${index+1}: missing or zero Order ID`);
         const missing = ['customerName', 'itemName'].filter((field) => !result[field]);
         if (missing.length) errors.push(`Data row ${index + 1}: missing ${missing.join(', ')}`);
-        else rows.push(result);
+        if (errors.length===before) rows.push(result);
+        else errors.splice(before,errors.length-before,errors.slice(before).join('; '));
     });
     return { rows, errors };
 }
