@@ -16,13 +16,13 @@ export const productionService = {
         const { data } = await legacyHttp.post(endpoint, payload);
         return data;
     },
-    async productionStages({page=1,limit=50,status='ALL',signal}={}) {
-        const {data}=await legacyHttp.get('/production_stages',{params:{paged:1,page,limit,status},signal});
+    async productionStages({owners,page=1,limit=50,status='ALL',signal}={}) {
+        const {data}=await legacyHttp.get('/production_stages',{params:{owners,paged:1,page,limit,status},signal});
         return data?.data??{rows:[],summary:{},pagination:{currentPage:page,limit,totalEntries:0,totalPages:1}};
     },
-    async tracker({ page = 1, limit = 50, status = 'All', search = '', signal } = {}) {
+    async tracker({ owners,page = 1, limit = 50, status = 'All', search = '', signal } = {}) {
         const { data } = await legacyHttp.get('/vtracker', {
-            params: { paged: 1, page, limit, status, search }, signal,
+            params: { owners,paged: 1, page, limit, status, search }, signal,
         });
         return data?.data ?? { rows: [], summary: {}, pagination: { totalEntries: 0, totalPages: 1, currentPage: page, limit } };
     },

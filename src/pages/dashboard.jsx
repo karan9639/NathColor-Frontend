@@ -1,3 +1,4 @@
+import {useOwners} from '@/components/merch/scope';
 import { Suspense, useState } from 'react';
 import { lazy } from '@/utils/lazy-page';
 import { useQuery } from '@tanstack/react-query';
@@ -12,7 +13,8 @@ import { sourceHref } from '@/constants/navigation';
 import { plannerHref } from '@/planner/navigation';
 import { formatDate, formatNumber, todayISO } from '@/utils/format';
 import { machineStatusMetrics } from '@/utils/machine-status';
-import { errorMessage } from '@/services/http/client';
+import {DataTable} from '@/components/ui/data-table';
+import { http,errorMessage } from '@/services/http/client';
 
 const ThroughputChart=lazy(()=>import('@/components/dashboard/throughput-chart'));
 const throughputStages=[
@@ -110,6 +112,33 @@ function Freshness({rows}) {
 }
 
 export default function DashboardPage() {
+  const {merch,owners}=useOwners();
+  return merch||owners!=='all'?<MerchDashboard/>:<FactoryDashboard/>;
+}
+const labels={customers:'Customers',orders:'Orders',pending:'Pending orders',planned:'Planned orders',issued:'Issued orders',
+ production:'In production',overdue:'Overdue orders',shortage:'Stock shortage',approval:'Pending pre-plan approval',
+ swatch:'Pending swatch requirements',ready:'Ready for dispatch',completed:'Completed orders'};
+function MerchDashboard(){
+ const {owners}=useOwners();
+ const read=useQuery({queryKey:['merch-dashboard',owners],refetchInterval:30000,queryFn:async({signal})=>
+  (await http.get('/merch/dashboard',{params:{owners},signal})).data.data});
+ if(read.isError)return <ErrorState message={errorMessage(read.error)} onRetry={read.refetch}/>;
+ if(!read.data)return <LoadingState/>;
+ const {counts,customers,owners:groups}=read.data;
+ return <>
+ <PageHeader title="Customer orders" actions={<div className="flex gap-4 text-sm text-primary">
+ <ContextLink to={plannerHref('orders')}>Dyeing requirements</ContextLink><ContextLink to={plannerHref('preplan')}>Pre-plan and Excel</ContextLink></div>}/>
+ <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{Object.entries(labels).map(([key,label])=>
+ <SummaryCard key={key} label={owners==='mine'&&['customers','orders'].includes(key)?'My '+label.toLowerCase():label} value={counts[key]||0}
+ to={'/orders?'+new URLSearchParams({owners,segment:key==='customers'?'orders':key,...(key==='customers'?{sort:'customer'}:{})})}/>)}</div>
+ {!counts.orders&&<p>No orders in this view. Choose another filter or assign customers.</p>}
+ {[['Customers',customers],['Merchandisers',groups]].map(([title,rows])=><DataTable key={title} title={title} rows={rows}
+ description="Shared customers appear once under the team responsible. Quantities are current ERP dyeing requirements."
+ columns={[{key:'label',label:title,render:r=><ContextLink className="text-primary underline" to={'/orders?'+new URLSearchParams({owners,...(title==='Customers'?{customerId:r.id}:{team:r.id})})}>{r.label}</ContextLink>},
+ {key:'orders',label:'Orders'},{key:'quantities',label:'Requirement',render:r=>Object.entries(r.quantities).map(([u,n])=>formatNumber(n)+' '+u).join(' · ')||'—'}]}/>)}
+ </>
+}
+function FactoryDashboard() {
   const overview=useQuery({queryKey:['dashboard-overview'],staleTime:15_000,refetchInterval:30_000,
     queryFn:({signal})=>dashboardService.overview({signal})});
   const jobCards=useQuery({queryKey:['dashboard-job-card-counts'],staleTime:30_000,enabled:overview.isSuccess,

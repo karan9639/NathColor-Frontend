@@ -34,6 +34,7 @@ const UnifiedOrders = lazy(() => import('@/pages/unified-orders'));
 const JobCardDetail = lazy(() => import('@/pages/job-card-detail'));
 const ChangePassword = lazy(() => import('@/pages/change-password'));
 const Profile = lazy(() => import('@/pages/profile'));
+const CustomerAssignments=lazy(()=>import('@/pages/customer-assignments'));
 const Administration = lazy(() => import('@/pages/administration'));
 const SourceReport = lazy(() => import('@/pages/source-report'));
 const PendencyUpload = lazy(() => import('@/pages/pendency-upload'));
@@ -121,6 +122,7 @@ export function App() {
           <Route path="orders/domestic" element={<RouteAlias to="/orders/pendency" fixed={{classification:'domestic'}}/>}/>
           <Route path="orders/brands" element={<RouteAlias to="/orders/pendency" fixed={{classification:'brand'}}/>}/>
           {['master-data/order-classification','planning/jki-dyeing/classes'].map(path=><Route key={path} path={path} element={<RouteAlias to={plannerHref('rules')} fixed={{tab:'classes'}}/>}/>)}
+          <Route path="planning/jki-dyeing/merch" element={<Guard><CustomerAssignments/></Guard>}/>
           <Route path="planning/jki-dyeing/users" element={<RouteAlias to="/administration"/>}/>
           <Route path="planning/jki-dyeing/jobwork" element={<RouteAlias to={JOBWORK_PATH}/>}/>
           {['search','today','nath'].map(section=><Route key={section} path={'planning/jki-dyeing/'+section} element={<PlannerAlias section={section}/>}/>)}

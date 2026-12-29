@@ -1,3 +1,4 @@
+import ShadeRecords from './shade-records.jsx';
 import { todayISO } from '../utils/plant-date.js';
 import { useEffect, useRef, useState, useId } from 'react';
 import { Dialog } from '@/components/ui/dialog';
@@ -260,6 +261,7 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
             {lot.ids&&<div><dt>Order IDs</dt><dd>{lot.ids}</dd></div>}
             <div><dt>Lot reference</dt><dd>{lot.ref}</dd></div>
           </dl>
+          <ShadeRecords standards={lot.standards}/>
           {lot.lotMakingLocked && <p className="text-sm text-muted-foreground">
             Production has recorded work for this lot. <a className="font-medium text-primary underline" href={plannerHref('closings/'+day)}>Review closing</a>.
           </p>}

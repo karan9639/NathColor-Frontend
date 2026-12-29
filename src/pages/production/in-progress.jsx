@@ -1,3 +1,4 @@
+import {useOwners} from '@/components/merch/scope';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { productionService } from '@/services/production.service';
@@ -29,12 +30,13 @@ const columns = [
     { key: 'FINISHING_MACHINE', label: 'Fin. stenter' },
 ];
 export default function InProgressPage() {
+    const {owners}=useOwners();
     const [active, setActive] = useState(null);
     const [page, setPage] = useState(1);
     const [limit, setLimit] = useState(50);
     const query = useQuery({
-      queryKey:['production-stages',page,limit,active],
-      queryFn:({signal})=>productionService.productionStages({page,limit,status:active||'ALL',signal}),
+      queryKey:['production-stages',owners,page,limit,active],
+      queryFn:({signal})=>productionService.productionStages({owners,page,limit,status:active||'ALL',signal}),
       refetchInterval:120_000,
       placeholderData:(previous)=>previous,
     });

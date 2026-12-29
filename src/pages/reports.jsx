@@ -1,3 +1,4 @@
+import {useOwners} from '@/components/merch/scope';
 import { ImportStatus } from '@/components/ui/import-status';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router';
@@ -54,7 +55,8 @@ const REPORTS = {
 export default function ReportPages() {
     const { report = '' } = useParams();
     const def = REPORTS[report];
-    const query = useQuery({ queryKey: ['report', report], queryFn: def?.queryFn ?? (async () => []), enabled: !!def });
+    const {owners}=useOwners();
+    const query = useQuery({ queryKey: ['report', report,owners], queryFn: ({signal})=>def.queryFn({signal,owners}), enabled: !!def });
     if (!def)
         return <EmptyState title="Report not found"/>;
     const rows = query.data ?? [];

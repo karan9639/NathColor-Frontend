@@ -192,6 +192,7 @@ export default function IssuePlan({ HoldLines, Swatch, Drawer, issue, canEdit, r
           </button>
         </div>}
       </div>
+      {issue.filtered&&<p>Filtered view. Capacity and empty slots cover the factory.</p>}
       <p role="status">{issue.issued ? 'This date is issued.' : eligible + ' ready to issue · ' + dayWaiting.length + ' pending on this day'}</p>
       {facts.length > 0 && <dl className="issue-facts row wrap gap12">{facts.map(([label, value]) =>
         <div key={label} className="col"><dt className="small muted">{label}</dt><dd><strong>{value}</strong></dd></div>)}</dl>}

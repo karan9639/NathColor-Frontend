@@ -1,3 +1,4 @@
+import {useOwners} from '@/components/merch/scope';
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
@@ -51,6 +52,7 @@ const orderBookColumns = [
 ];
 export default function OrdersPage() {
   const {can}=useAuth();
+  const {owners}=useOwners();
   const [params,update]=useWorkspaceQuery();
   const search=params.get('q')||'';
   const [draft,setDraft]=useState(search);
@@ -59,8 +61,8 @@ export default function OrdersPage() {
   const limit=params.get('limit')==='all'?'all':Number(params.get('limit'))||50;
   const sortKey=params.get('sort'),sortDir=params.get('dir');
   const query=useQuery({
-    queryKey:['order-book',page,limit,search,sortKey,sortDir],
-    queryFn:({signal})=>ordersService.fetchOrderBook(page,search,limit,sortKey?{key:sortKey,dir:sortDir}:null,signal),
+    queryKey:['order-book',owners,page,limit,search,sortKey,sortDir],
+    queryFn:({signal})=>ordersService.fetchOrderBook(page,search,limit,sortKey?{key:sortKey,dir:sortDir}:null,signal,owners),
     staleTime:30_000,retry:retryReadOnce,
   });
   const rows=query.data?.rows||[], pagination=query.data?.pagination, summary=query.data?.summary;

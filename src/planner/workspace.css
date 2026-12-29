@@ -303,3 +303,4 @@
 .issue-facts { margin: 0; }
 .issue-facts > div { min-width: 96px; }
 .issue-facts dd { margin: 0; font-size: 1.1rem; }
+.planner-merch-export a[href*=".xlsx"]:not([href*="/export/preplan"]):not([href*="/export/lines.xlsx"]):not([href*="/export/lots.xlsx"]) { display: none; }

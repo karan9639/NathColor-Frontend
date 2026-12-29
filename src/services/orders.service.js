@@ -30,9 +30,9 @@ export { normalizeOrderBookRows };
 
 export const ordersService = {
     /** Fetch the order book saved by POST /order/create-order. */
-    async fetchOrderBook(page = 1, search = '', limit = 50, sorting = null, signal) {
+    async fetchOrderBook(page = 1, search = '', limit = 50, sorting = null, signal,owners) {
     const params = {
-        page,
+        owners,page,
         limit,
     };
     if (sorting?.key) {

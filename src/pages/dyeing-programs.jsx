@@ -1,3 +1,4 @@
+import {useOwners} from '@/components/merch/scope';
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { dyeingService } from "@/services/dyeing.service";
@@ -110,10 +111,11 @@ const columns = [
 ];
 
 export default function DyeingProgramsPage() {
+  const {owners}=useOwners();
   const [params, setParams] = useState({ page: 1, limit: 50 });
   const query = useQuery({
-    queryKey: ["dyeing-programs", params],
-    queryFn: ({ signal }) => dyeingService.dyeingPrograms(params, signal),
+    queryKey: ["dyeing-programs", params,owners],
+    queryFn: ({ signal }) => dyeingService.dyeingPrograms({...params,owners}, signal),
     staleTime: 30_000,
     retry: retryReadOnce,
   });

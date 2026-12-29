@@ -52,6 +52,13 @@ const U2WeightEvidence = lazy(() => import("./policy-controls.js").then(module =
 const MesPage = lazy(() => import("./mes-page.js").then(module => ({default:module.MesPage})));
 
 const Z=useState, s=useEffect, Ki=useRef, si=useMemo, Ua=useCallback, Rp=createContext, Lp=useContext, X=Fragment;
+import {useOwners} from '@/components/merch/scope';
+import ShadeRecords from './shade-records.jsx';
+import {RequestDialog,exportRequests,downloadRequestTemplate} from '@/components/merch/request-dialog';
+function scopedPath(path,owners){
+  if(!path||path.includes('owners=')||!/^\/api\/(plan\/|preplan|tracker|requests|issue|holds|dashboard|production\/search|live|stages|redye|finishing|export\/)/.test(path))return path;
+  return path+(path.includes('?')?'&':'?')+'owners='+encodeURIComponent(owners);
+}
 const PlannerRoute=createContext({page:'',args:[],q:new URLSearchParams()});
 let nathSession=null, plannerRoot=null, navigatePlanner=()=>{}, navigateHost=()=>{};
 const attrMap={class:'className',for:'htmlFor',tabindex:'tabIndex',autofocus:'autoFocus',readonly:'readOnly',colspan:'colSpan',rowspan:'rowSpan',maxlength:'maxLength',autocomplete:'autoComplete','stroke-width':'strokeWidth','stroke-linecap':'strokeLinecap','stroke-linejoin':'strokeLinejoin','stroke-dasharray':'strokeDasharray','stroke-dashoffset':'strokeDashoffset','fill-rule':'fillRule','clip-rule':'clipRule','clip-path':'clipPath','text-anchor':'textAnchor','font-size':'fontSize','font-weight':'fontWeight','dominant-baseline':'dominantBaseline','stop-color':'stopColor','stop-opacity':'stopOpacity'};
@@ -283,6 +290,7 @@ function sharedRead(path, refresh) {
   return request;
 }
 function B(p, a = [], { live: o = true } = {}) {
+  const {owners}=useOwners();
   const revision=_r(o), [state,setState]=Z({data:null,loading:true,error:"",requestKey:p});
   const sequence=Ki(0);
   const load=Ua(async (refresh) => {
@@ -290,15 +298,15 @@ function B(p, a = [], { live: o = true } = {}) {
     const id=++sequence.current;
     setState(old=>old.requestKey===p?{...old,loading:!old.data,refreshing:!!old.data}
       :{data:null,loading:true,error:"",requestKey:p});
-    const result=await sharedRead(p,refresh);
+    const result=await sharedRead(scopedPath(p,owners),refresh);
     if(id!==sequence.current)return;
     if(result.ok===false) {
       setState(old=>({data:old.requestKey===p?old.data:null,loading:false,refreshing:false,error:result.error,requestKey:p}));
     } else setState({data:result,loading:false,refreshing:false,error:"",requestKey:p});
     return result;
-  },[p]);
+  },[p,owners]);
   const reload=Ua(()=>load(true),[load]);
-  s(()=>{load(false);return ()=>{sequence.current++;};},[p,o?revision:0,...a]);
+  s(()=>{load(false);return ()=>{sequence.current++;};},[p,owners,o?revision:0,...a]);
   return {...(state.requestKey===p?state:{data:null,loading:!!p,error:"",requestKey:p}),reload};
 }
 function Ra() { return Lp(PlannerRoute); }
@@ -2333,7 +2341,7 @@ var x = ({ href: p, children: a, kind: o = "", size: r = "sm" }) =>
     "a",
     {
       class: `btn ${o} ${r}`,
-      href: p,
+      href: scopedPath(p,useOwners().owners),
       download: !0,
       children: [i(F, { n: "download" }, void 0, !1, void 0, this), a],
     },
@@ -9621,6 +9629,7 @@ function bo({ l: p, day: a, canEdit: o, canExempt, onSaved: r }) {
           this,
         ),
         p.swatch && i(Wi, { text: p.swatch }),
+        p.standards && i(ShadeRecords,{standards:p.standards}),
         i(
           "div",
           {
@@ -10276,7 +10285,7 @@ Only possible while the dye house has not closed anything of it.`,
       C();
     };
   if (m.automaticIssue) return i(IssuePlan, {
-    issue:m, canEdit:g, request:L, reload:retry, notify:C,
+    issue:m, canEdit:g&&!m.filtered, request:L, reload:retry, notify:C,
     HoldLines:Hi, Swatch:po, Drawer:wi,
     date:day=>I(day,"dddd dd-mmm-yyyy"), shortDate:day=>I(day,"dd-mmm-yyyy"),
     undo:m.canUndoLast ? y : undefined, undoBusy:!!c,
@@ -12354,14 +12363,14 @@ function BulkOrderDialog({action, ids: originalIds, revision, close, done}) {
 }
 function nr({user:p,route:a}) {
   const toast=u(), [url,update]=useWorkspaceQuery();
-  const keys=['q','customer','brand','fabric','colour','status','risk','merch','all','pending','order','oid','lot','sort','dir'];
+  const keys=['q','customer','brand','fabric','colour','status','risk','all','pending','order','oid','lot','sort','dir'];
   const filters=Object.fromEntries(keys.map(key=>[key,url.get(key)||(key==='customer'?url.get('cust'):null)||'']));
   const page=Math.max(0,Math.trunc(Number(url.get('page'))||1)-1);
   const size=[50,100,250].includes(Number(url.get('limit'))) ? Number(url.get('limit')) : 100;
   const setPage=index=>update({page:index ? index+1 : null});
   const setSize=limit=>update({limit,page:null});
   const [selection,setSelection]=Z(new Set()),[selectedRevision,setSelectedRevision]=Z(''),[detail,setDetail]=Z(null),[action,setAction]=Z(''),[selecting,setSelecting]=Z(false);
-  const advanced=['brand','fabric','colour','order','lot','risk','merch','sort'].some(key=>filters[key]);
+  const advanced=['brand','fabric','colour','order','lot','risk','sort'].some(key=>filters[key]);
   const serialized=new URLSearchParams(filters).toString(), search=Qi(serialized,300);
   const params=new URLSearchParams(search);params.set('limit',String(size));params.set('offset',String(page*size));
   const requestKey='/api/plan/lines?'+params;
@@ -12369,20 +12378,20 @@ function nr({user:p,route:a}) {
   const facets=B('/api/plan/facets');
   const K=request.data, Q=facets.data||{}, planner=p.role==='planner', merch=p.role==='merch', editable=planner||merch;
   const waiting=request.loading||search!==serialized||request.requestKey!==requestKey;
-  const currentSelectionContext=Ki(''); currentSelectionContext.current=serialized+'|'+(K?.revision||'');
-  const ready=!!(K&&!waiting&&!request.error&&!K.draftOnly&&!K.stale);
+  const currentSelectionContext=Ki(''); currentSelectionContext.current=p.owners+'|'+serialized+'|'+(K?.revision||'');
+  const ready=!!(K&&!waiting&&!request.error&&(merch||!K.draftOnly)&&!K.stale);
   const activeSelection=ready&&K.revision===selectedRevision?selection:new Set();
-  s(()=>{setSelection(new Set());setSelectedRevision('');},[serialized]);
+  s(()=>{setSelection(new Set());setSelectedRevision('');},[serialized,p.owners]);
   const rows=Array.isArray(K?.rows)?K.rows:[], selectable=rows.filter(x=>x.selectable), total=K?.total||0;
   const bulkLimit=K?.bulkLimit||500;
   const resetSelection=()=>{setSelection(new Set());setSelectedRevision('');};
   const change=(key,value)=>{resetSelection();update({[key]:value,page:null,...(key==='customer'?{cust:null}:{})});};
   const clear=()=>{resetSelection();update({...Object.fromEntries(keys.map(key=>[key,null])),cust:null,page:null});};
   const choose=values=>{if(!ready)return;if(values.size>bulkLimit){toast('Select up to '+bulkLimit+' orders per bulk operation.','warn');return;}setSelection(values);setSelectedRevision(K.revision);};
-  const allMatches=async()=>{const context=currentSelectionContext.current;setSelecting(true);const q=new URLSearchParams(search);q.set('selection','1');const result=await L('/api/plan/lines?'+q);setSelecting(false);if(context!==currentSelectionContext.current)return;if(result.ok&&!result.draftOnly&&!result.stale&&result.revision===K.revision)choose(new Set(result.ids));else toast(result.error||'Plan changed. Refresh the search.','err');};
+  const allMatches=async()=>{const context=currentSelectionContext.current;setSelecting(true);const q=new URLSearchParams(search);q.set('selection','1');const result=await L(scopedPath('/api/plan/lines?'+q,p.owners));setSelecting(false);if(context!==currentSelectionContext.current)return;if(result.ok&&!result.draftOnly&&!result.stale&&result.revision===K.revision)choose(new Set(result.ids));else toast(result.error||'Plan changed. Refresh the search.','err');};
   const datalist=(key,label,options)=>i(N,{label,children:i(X,{children:[i('input',{class:'input',value:filters[key],list:'order-filter-'+key,placeholder:'All '+label.toLowerCase(),onInput:e=>change(key,e.target.value)}),i('datalist',{id:'order-filter-'+key,children:(options||[]).map(v=>i('option',{value:v},v))})]})});
   const dropdown=(key,label,options)=>i(N,{label,children:i('select',{class:'input',value:filters[key],onChange:e=>change(key,e.target.value),children:[i('option',{value:'',children:'All'}),...(options||[]).map(v=>i('option',{value:v,children:v},v))]})});
-  const cols=[['Customer',x=>x.cust],['Order No.',x=>x.order],['Order ID',x=>x.jw ? i('a',{href:'#/jobwork?q='+encodeURIComponent(x.oid),onClick:e=>e.stopPropagation(),children:x.oid}) : i('a',{href:'/orders/detail/'+encodeURIComponent(x.oid),onClick:e=>e.stopPropagation(),children:x.oid})],['Source',x=>x.jw?'Jobwork':x.existingOnly?'Existing Job Card':x.carryQty>0?'Pendency and carry-forward':'ERP Pendency'],['Job Cards',x=>x.jcNos],['Existing KG',x=>P(x.openKg,2)],['Fresh requirement',x=>P(x.newQty,2)],['Planned KG',x=>P(x.planKg,2)],['Brand',x=>x.brand],['Fabric / Article',x=>[x.fabric,x.article&&x.article!==x.fabric?x.article:''].filter(Boolean).join(' / ')],['Colour',x=>x.colour],['UOM',x=>x.uom],['Qty to dye',x=>P(x.pendQty||0,2)],['Pending KG',x=>R(x.pendKg||0)],['Delivery',x=>I(x.del,'dd-mmm-yy')],['Group',x=>x.grp],['Fabric req. by',x=>I(x.req,'dd-mmm-yy')],['Dye by',x=>I(x.dyeDeadline,'dd-mmm-yy')],['Dye from',x=>I(x.start,'dd-mmm-yy')],['Dye to',x=>I(x.end,'dd-mmm-yy')],['Lot refs',x=>x.ref],['Open lots',x=>x.openLots],['Status',x=>i('div',{class:'row wrap gap4',children:[i(M,{children:x.status}),x.waitDetail&&i('details',{children:[i('summary',{children:'Machine limits'}),x.waitDetail]}),x.stockStatus?.includes('shortage')&&i(M,{kind:'warn',children:x.stockStatus}),x.prePlan&&i(M,{kind:'info',children:x.prePlan})]})],['Dye deadline check',x=>i(Ti,{r:x.risk})],...(!merch?[['Merch.',x=>x.merch]]:[])];
+  const cols=[['Customer',x=>x.cust],['Order No.',x=>x.order],['Order ID',x=>x.jw ? i('a',{href:'#/jobwork?q='+encodeURIComponent(x.oid),onClick:e=>e.stopPropagation(),children:x.oid}) : i('a',{href:'/orders/detail/'+encodeURIComponent(x.oid),onClick:e=>e.stopPropagation(),children:x.oid})],['Source',x=>x.jw?'Jobwork':x.existingOnly?'Existing Job Card':x.carryQty>0?'Pendency and carry-forward':'ERP Pendency'],['Job Cards',x=>x.jcNos],['Existing KG',x=>P(x.openKg,2)],['Fresh requirement',x=>P(x.newQty,2)],['Planned KG',x=>P(x.planKg,2)],['Brand',x=>x.brand],['Fabric / Article',x=>[x.fabric,x.article&&x.article!==x.fabric?x.article:''].filter(Boolean).join(' / ')],['Colour',x=>x.colour],['UOM',x=>x.uom],['Qty to dye',x=>P(x.pendQty||0,2)],['Pending KG',x=>R(x.pendKg||0)],['Delivery',x=>I(x.del,'dd-mmm-yy')],['Group',x=>x.grp],['Fabric req. by',x=>I(x.req,'dd-mmm-yy')],['Dye by',x=>I(x.dyeDeadline,'dd-mmm-yy')],['Dye from',x=>I(x.start,'dd-mmm-yy')],['Dye to',x=>I(x.end,'dd-mmm-yy')],['Lot refs',x=>x.ref],['Open lots',x=>x.openLots],['Status',x=>i('div',{class:'row wrap gap4',children:[i(M,{children:x.status}),x.waitDetail&&i('details',{children:[i('summary',{children:'Machine limits'}),x.waitDetail]}),x.stockStatus?.includes('shortage')&&i(M,{kind:'warn',children:x.stockStatus}),x.prePlan&&i(M,{kind:'info',children:x.prePlan})]})],['Dye deadline check',x=>i(Ti,{r:x.risk})],['Merchandisers',x=>x.merch]];
   const checked=selectable.length>0&&selectable.every(x=>activeSelection.has(String(x.oid)));
   const pages=Math.max(1,Math.ceil(total/size));
   s(()=>{if(!waiting&&page>=pages)setPage(pages-1);},[waiting,page,pages]);
@@ -12397,18 +12406,18 @@ function nr({user:p,route:a}) {
       i('div',{class:'order-filters',children:[
         datalist('brand','Brand',Q.brands),datalist('fabric','Fabric / Article',Q.fabrics),datalist('colour','Colour',Q.colours),
         ...[['order','Order number'],['lot','Manual lot or lot reference']].map(([key,label])=>i(N,{label,children:i('input',{class:'input',value:filters[key],onInput:e=>change(key,e.target.value)})},key)),
-        dropdown('risk','Dye deadline check',Q.risks),!merch&&dropdown('merch','Merchandiser',['(none)',...(Q.merchs||[])]),
+        dropdown('risk','Dye deadline check',Q.risks),
         i(N,{label:'Sort by',children:i('select',{class:'input',value:filters.sort,onChange:e=>change('sort',e.target.value),children:[['','Plan sequence'],['cust','Customer'],['order','Order number'],['oid','Order ID'],['fabric','Fabric'],['colour','Colour'],['pendKg','Pending KG'],['req','Requirement date'],['del','Delivery date'],['status','Status']].map(([value,label])=>i('option',{value,children:label},value))})}),
         i(N,{label:'Sort direction',children:i('select',{class:'input',value:filters.dir||'asc',onChange:e=>change('dir',e.target.value),disabled:!filters.sort,children:[i('option',{value:'asc',children:'Ascending'}),i('option',{value:'desc',children:'Descending'})]})})
       ]})
     ]}),filters.pending==='1'&&i('div',{class:'small muted',children:'Pending to dye · includes held, carried and issued lines'}),filters.all==='1'&&i('div',{class:'small muted',children:'All ERP lines — bulk actions apply only to eligible dyeing orders.'}),facets.error&&i(V,{kind:'warn',children:facets.error})]}),
     K&&!waiting&&i('div',{class:'order-summary',children:[['Order lines',total],['Planned',summary.planned||0],['Pending KG',R(K.kg||0)],['Dye deadline passed',summary.overdue||0],['Dyed late (recorded)',summary.dyedLate||0],['With open lots',summary.openLots||0]].map(([label,value])=>i('div',{class:'card order-stat',children:[i('span',{class:'muted small',title:label==='Dyed late (recorded)'?'Orders with an actual recorded dyeing date after the required date. Unknown actual dates are not counted.':undefined,children:label}),i('strong',{children:value})]},label))}),
-    K?.draftOnly&&i(V,{kind:'info',children:'Draft from saved planning data. Bulk changes require a current machine plan.'}),
+    K?.draftOnly&&i(V,{kind:'info',children:merch?'Draft plan. Requests are checked against current ERP demand before approval.':'Draft from saved planning data. Bulk changes require a current machine plan.'}),
     K?.stale&&i(V,{kind:'warn',children:'Saved plan is stale. Search is read-only until Generate / Re-plan succeeds.'}),
     K?.missing?.length>0&&i(V,{kind:'warn',children:'IDs not found in these filters: '+K.missing.join(', ')}),
-    editable&&i('div',{class:'card order-actions row wrap gap8',children:[i('b',{children:activeSelection.size+' selected'}),i(U,{size:'sm',disabled:!ready||selecting||!K?.selectable||K.selectable>bulkLimit,onClick:allMatches,title:K?.selectable>bulkLimit?'Narrow filters to '+bulkLimit+' or fewer, or select pages manually.':'Select all eligible matching Order IDs',children:selecting?'Selecting…':'Select matching ('+(K?.selectable||0)+')'}),i(U,{size:'sm',disabled:!activeSelection.size||selecting,onClick:resetSelection,children:'Clear selection'}),i('div',{class:'grow'}),...(planner?[['hold','Hold'],['release','Release'],['preplan','Pre-plan'],['swatch','Swatch'],['redye','Re-dye / Rejection']]:[['request','Request hold']]).map(([k,label])=>i(U,{size:'sm',disabled:!activeSelection.size||selecting,onClick:()=>setAction({kind:k,ids:[...activeSelection],revision:selectedRevision}),children:label},k))]}),
+    editable&&i('div',{class:'card order-actions row wrap gap8',children:[i('b',{children:activeSelection.size+' selected'}),i(U,{size:'sm',disabled:!ready||selecting||!K?.selectable||K.selectable>bulkLimit,onClick:allMatches,title:K?.selectable>bulkLimit?'Narrow filters to '+bulkLimit+' or fewer, or select pages manually.':'Select all eligible matching Order IDs',children:selecting?'Selecting…':'Select matching ('+(K?.selectable||0)+')'}),i(U,{size:'sm',disabled:!activeSelection.size||selecting,onClick:resetSelection,children:'Clear selection'}),i('div',{class:'grow'}),...(planner?[['hold','Hold'],['release','Release'],['preplan','Pre-plan'],['swatch','Swatch'],['redye','Re-dye / Rejection']]:[['priorityRequest','Pre-plan'],['shadeRequest','Swatch'],...(K?.draftOnly?[]:[['request','Request hold']])]).map(([k,label])=>i(U,{size:'sm',disabled:!activeSelection.size||selecting,onClick:()=>setAction({kind:k,ids:[...activeSelection],revision:selectedRevision}),children:label},k))]}),
     i('div',{class:'card',children:request.error?i(PlanRequestError,{message:request.error,retry:request.reload}):waiting?i(T,{}):!rows.length?i(S,{title:'No order lines match',children:'Clear filters or generate a saved machine plan in Planning Data.'}):i(X,{children:[i('div',{class:'tablewrap max order-results',children:i('table',{class:'t',children:[i('thead',{children:i('tr',{children:[editable&&i('th',{class:'cb',children:i('input',{type:'checkbox','aria-label':'Select this page',disabled:!ready||!selectable.length,checked,onChange:()=>{const next=new Set(activeSelection);selectable.forEach(x=>checked?next.delete(String(x.oid)):next.add(String(x.oid)));choose(next);}})}),...cols.map(([label])=>i('th',{children:label},label))]})}),i('tbody',{children:rows.map((row,index)=>i('tr',{class:'click '+(activeSelection.has(String(row.oid))?'sel':''),onClick:e=>{if(!e.target.closest('input,button'))setDetail({...row,searchRevision:K.revision});},children:[editable&&i('td',{children:i('input',{type:'checkbox','aria-label':'Select '+row.oid,disabled:!ready||!row.selectable,checked:activeSelection.has(String(row.oid)),onChange:e=>{const next=new Set(activeSelection);e.target.checked?next.add(String(row.oid)):next.delete(String(row.oid));choose(next);}})}),...cols.map(([label,fn])=>i('td',{children:fn(row)},label))]},String(row.i??row.row??index)))})]})}),i('div',{class:'table-foot row wrap gap8',children:[i('span',{class:'small muted',children:`${page*size+1}–${Math.min((page+1)*size,total)} of ${total}`}),i('div',{class:'grow'}),i('select',{class:'input','aria-label':'Rows per page',value:size,onChange:e=>setSize(Number(e.target.value)),children:[50,100,250].map(n=>i('option',{value:n,children:n+' / page'},n))}),i(U,{size:'sm',disabled:page===0,onClick:()=>setPage(page-1),children:'Previous'}),i('span',{children:`${page+1} / ${pages}`}),i(U,{size:'sm',disabled:page+1>=pages,onClick:()=>setPage(page+1),children:'Next'})]})]})}),
-    detail&&i(ep,{line:detail,user:ready&&detail.selectable&&detail.searchRevision===K.revision?p:{...p,role:'director'},onClose:()=>setDetail(null)}),action?.kind==='request'&&i(Hi,{ids:action.ids,request:true,onClose:()=>setAction(''),onDone:resetSelection}),action&&action.kind!=='request'&&i(BulkOrderDialog,{action:action.kind,ids:action.ids,revision:action.revision,close:()=>setAction(''),done:()=>{resetSelection();request.reload();}})
+    detail&&i(ep,{line:detail,user:ready&&detail.selectable&&detail.searchRevision===K.revision?p:{...p,role:'director'},onClose:()=>setDetail(null)}),action?.kind==='request'&&i(Hi,{ids:action.ids,request:true,onClose:()=>setAction(''),onDone:resetSelection}),merch&&action&&action.kind!=='request'&&i(RequestDialog,{ids:action.ids,initial:action.kind==='shadeRequest'?'SWATCH':'FIRST',close:()=>setAction(''),done:()=>{resetSelection();request.reload();}}),planner&&action&&action.kind!=='request'&&i(BulkOrderDialog,{action:action.kind,ids:action.ids,revision:action.revision,close:()=>setAction(''),done:()=>{resetSelection();request.reload();}})
   ]});
 }
 function vr({ user: p, route }) {
@@ -15885,7 +15894,7 @@ function br() {
                 {
                   class: "muted small",
                   children:
-                    "No merchandisers yet - assign customers in Setup > Merchandisers.",
+                    "No active merchandisers. Review roles in User Management.",
                 },
                 void 0,
                 !1,
@@ -15901,9 +15910,8 @@ function br() {
                       x,
                       {
                         href:
-                          "/api/export/lines.xlsx?merch=" +
-                          encodeURIComponent(o),
-                        children: o,
+                          "/api/export/lines.xlsx?owners=" + encodeURIComponent(o.id),
+                        children: o.name+" ("+o.loginId+")",
                       },
                       void 0,
                       !1,
@@ -18627,368 +18635,6 @@ function Ro({ planner: p, totB: a }) {
                         ),
                     },
                   ],
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
-}
-function er({ user: p }) {
-  let a = u(),
-    { data: o, reload: r, error: readError } = zp(),
-    [n, v] = Z(null),
-    [c, d] = Z({}),
-    [h, l] = Z(""),
-    [f, t] = Z("all"),
-    [g, m] = Z("");
-  if (
-    (s(() => {
-      if (o) {
-        let k = [...new Set(o.merch.map(($) => $.merch).filter(Boolean))];
-        v([...new Set([...(o.merchNames || []), ...k])]), d({});
-      }
-    }, [o]),
-    !o || !n)
-  )
-    return i(T, { read: { error: readError, reload: r } }, void 0, !1, void 0, this);
-  let b = p.role === "planner",
-    w = o.merch
-      .map((k) => ({
-        ...k,
-        merch: c[k.customer] !== void 0 ? c[k.customer] : k.merch,
-      }))
-      .filter(
-        (k) =>
-          (f === "all" || (f === "assign" && !k.merch && k.lines > 0)) &&
-          (!g || k.customer.toUpperCase().includes(g.toUpperCase())),
-      ),
-    J = o.merch.filter((k) => !k.merch && k.lines > 0).length,
-    e = async () => {
-      let k = await L("/api/masters/merch", {
-        rows: Object.entries(c).map(([$, z]) => ({ customer: $, merch: z })),
-        names: n,
-      });
-      if (!k.ok) return a(k.error, "err");
-      a("Saved", "ok");
-      r(), C();
-    };
-  return i(
-    "div",
-    {
-      class: "col gap16",
-      children: [
-        i(Wp, { user: p }, void 0, !1, void 0, this),
-        i(
-          "div",
-          {
-            class: "card",
-            children: [
-              i(
-                "div",
-                {
-                  class: "hd",
-                  children: i(
-                    "h3",
-                    { children: "Merchandisers" },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: "bd",
-                  children: [
-                    i(
-                      "div",
-                      {
-                        class: "row wrap gap8",
-                        children: [
-                          n.map((k) =>
-                            i(
-                              "span",
-                              {
-                                class: "chip",
-                                children: [
-                                  k,
-                                  b &&
-                                    i(
-                                      "span",
-                                      {
-                                        style: { cursor: "pointer" },
-                                        title: "Remove",
-                                        onClick: () =>
-                                          v(n.filter(($) => $ !== k)),
-                                        children: i(
-                                          F,
-                                          { n: "x", size: 14 },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                      },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                          ),
-                          b &&
-                            i(
-                              X,
-                              {
-                                children: [
-                                  i(
-                                    "input",
-                                    {
-                                      class: "input",
-                                      style: { width: "180px" },
-                                      placeholder: "New name",
-                                      value: h,
-                                      onInput: (k) => l(k.target.value),
-                                    },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                                  i(
-                                    U,
-                                    {
-                                      icon: "plus",
-                                      onClick: () => {
-                                        if (h.trim())
-                                          v([...n, h.trim()]), l("");
-                                      },
-                                      children: "Add",
-                                    },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "small muted mt8",
-                        children:
-                          "A merchandiser who signs in sees only the customers given to him / her here. Give the same name in People & PINs.",
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "card",
-            children: [
-              i(
-                "div",
-                {
-                  class: "hd",
-                  children: [
-                    i(
-                      "h3",
-                      { class: "grow", children: "Customers" },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      pi,
-                      {
-                        value: f,
-                        onChange: t,
-                        options: [
-                          ["all", "All"],
-                          ["assign", `Needs a merchandiser (${J})`],
-                        ],
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "input",
-                      {
-                        class: "input",
-                        style: { width: "200px" },
-                        placeholder: "Find customer",
-                        value: g,
-                        onInput: (k) => m(k.target.value),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    b &&
-                      i(
-                        U,
-                        {
-                          kind: "primary",
-                          onClick: e,
-                          disabled:
-                            !Object.keys(c).length &&
-                            JSON.stringify(n) === JSON.stringify(o.merchNames),
-                          children: "Save",
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: "bd",
-                  children: i(
-                    j,
-                    {
-                      rows: w,
-                      keyOf: (k) => k.customer,
-                      cols: [
-                        {
-                          h: "Customer",
-                          r: (k) =>
-                            i(
-                              "b",
-                              { children: k.customer },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                        },
-                        { h: "Lines in plan", n: !0, r: (k) => k.lines || "" },
-                        {
-                          h: "Merchandiser",
-                          r: (k) =>
-                            i(
-                              "select",
-                              {
-                                class: "input",
-                                value: k.merch,
-                                disabled: !b,
-                                onChange: ($) =>
-                                  d({ ...c, [k.customer]: $.target.value }),
-                                children: [
-                                  i(
-                                    "option",
-                                    { value: "", children: "- none -" },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                                  n.map(($) =>
-                                    i(
-                                      "option",
-                                      { value: $, children: $ },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                  ),
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                        },
-                        {
-                          h: "",
-                          r: (k) =>
-                            !k.merch && k.lines > 0
-                              ? i(
-                                  M,
-                                  { kind: "warn", children: "Assign" },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                )
-                              : "",
-                        },
-                      ],
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
                 },
                 void 0,
                 !1,
@@ -21817,595 +21463,6 @@ function No({ onAdd: p }) {
     },
     void 0,
     !0,
-    void 0,
-    this,
-  );
-}
-var zr = {
-  planner: "Imports, plans, holds, issues, sets up everything.",
-  dyehouse: "Sees the issued days and closes the lots on a phone / tablet.",
-  greige:
-    "Greige store: makes the lots of the issued days (lot made + manual lot no., or greige short); imports the greige stock report.",
-  lab: "Lab: marks the lab dips of the issued days OK / not OK.",
-  finishing:
-    "Finishing (stenter): sees the dyed lots ready for finishing; enters finished date and metres.",
-  merch:
-    "Sees only his / her customers; can ask for a hold; sets the swatch standard; downloads the plan.",
-  director:
-    "Sees everything (dashboard, plan, tracker, live board) - cannot change.",
-};
-function Wr({ user: p }) {
-  let a = u(),
-    { data: o, reload: r, error: readError } = B("/api/users", [], { live: !1 }),
-    [n, v] = Z(null),
-    [c, d] = Z(null);
-  if (!o) return i(T, { read: { error: readError, reload: r } }, void 0, !1, void 0, this);
-  return i(
-    "div",
-    {
-      class: "col gap16",
-      style: { maxWidth: "1000px" },
-      children: [
-        i(
-          "div",
-          {
-            class: "card",
-            children: [
-              i(
-                "div",
-                {
-                  class: "hd",
-                  children: [
-                    i(
-                      "h3",
-                      { class: "grow", children: "People who sign in" },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      U,
-                      {
-                        kind: "primary",
-                        icon: "plus",
-                        onClick: () =>
-                          v({
-                            name: "",
-                            role: "dyehouse",
-                            pin: "",
-                            merch: "",
-                            active: 1,
-                          }),
-                        children: "Add person",
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: "bd",
-                  children: [
-                    i(
-                      j,
-                      {
-                        max: !1,
-                        rows: o.users,
-                        keyOf: (h) => h.id,
-                        onRow: (h) => v({ ...h, pin: "" }),
-                        cols: [
-                          {
-                            h: "Name",
-                            r: (h) =>
-                              i(
-                                "b",
-                                { children: h.name },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                          },
-                          { h: "Role", r: (h) => Ui[h.role] },
-                          {
-                            h: "Sees customers of",
-                            r: (h) => (h.role === "merch" ? h.merch : ""),
-                          },
-                          {
-                            h: "Active",
-                            r: (h) =>
-                              h.active
-                                ? i(
-                                    M,
-                                    { kind: "good", children: "Active" },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  )
-                                : i(
-                                    M,
-                                    { children: "Off" },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                          },
-                          {
-                            h: "Last sign-in",
-                            r: (h) =>
-                              i(
-                                "span",
-                                {
-                                  class: "small muted",
-                                  children: h.last_login
-                                    ? new Date(
-                                        h.last_login * 1000,
-                                      ).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })
-                                    : "never",
-                                },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                          },
-                        ],
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "grid g2 mt16",
-                        children: Object.entries(zr).map(([h, l]) =>
-                          i(
-                            "div",
-                            {
-                              class: "small",
-                              children: [
-                                i(
-                                  "b",
-                                  { children: Ui[h] },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                                " - ",
-                                i(
-                                  "span",
-                                  { class: "ink2", children: l },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                        ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            children: i(
-              U,
-              {
-                icon: "lock",
-                onClick: () => d({ old: "", pin: "" }),
-                children: "Change my PIN",
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-          },
-          void 0,
-          !1,
-          void 0,
-          this,
-        ),
-        n &&
-          i(
-            Mo,
-            {
-              u: n,
-              names: o.merchNames,
-              onClose: () => v(null),
-              onSaved: () => {
-                v(null), r();
-              },
-            },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-        c &&
-          i(
-            wi,
-            {
-              title: "Change my PIN",
-              onClose: () => d(null),
-              footer: i(
-                U,
-                {
-                  kind: "primary",
-                  onClick: async () => {
-                    let h = await L("/api/me/pin", c);
-                    if (h.ok) a("PIN changed", "ok"), d(null);
-                    else a(h.error, "err");
-                  },
-                  children: "Save",
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-              children: i(
-                "div",
-                {
-                  class: "col gap12",
-                  children: [
-                    i(
-                      N,
-                      {
-                        label: "Current PIN",
-                        children: i(
-                          "input",
-                          {
-                            class: "input",
-                            type: "password",
-                            inputMode: "numeric",
-                            value: c.old,
-                            onInput: (h) => d({ ...c, old: h.target.value }),
-                          },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      N,
-                      {
-                        label: "New PIN (4-8 digits)",
-                        children: i(
-                          "input",
-                          {
-                            class: "input",
-                            type: "password",
-                            inputMode: "numeric",
-                            value: c.pin,
-                            onInput: (h) =>
-                              d({
-                                ...c,
-                                pin: h.target.value.replace(/\D/g, ""),
-                              }),
-                          },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
-}
-function Mo({ u: p, names: a, onClose: o, onSaved: r }) {
-  let n = u(),
-    [v, c] = Z(p),
-    d = (l, f) => c({ ...v, [l]: f }),
-    h = async () => {
-      let l = await L("/api/users/save", {
-        id: v.id,
-        name: v.name,
-        role: v.role,
-        pin: v.pin,
-        merch: v.merch,
-        active: v.id ? !!v.active : void 0,
-      });
-      if (l.ok) n("Saved", "ok"), r();
-      else n(l.error, "err");
-    };
-  return i(
-    wi,
-    {
-      title: v.id ? v.name : "Add person",
-      onClose: o,
-      footer: i(
-        X,
-        {
-          children: [
-            i(U, { onClick: o, children: "Cancel" }, void 0, !1, void 0, this),
-            i(
-              U,
-              { kind: "primary", onClick: h, children: "Save" },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-      children: i(
-        "div",
-        {
-          class: "col gap12",
-          children: [
-            i(
-              N,
-              {
-                label: "Name",
-                children: i(
-                  "input",
-                  {
-                    class: "input",
-                    value: v.name,
-                    onInput: (l) => d("name", l.target.value),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            i(
-              N,
-              {
-                label: "Role",
-                children: i(
-                  "div",
-                  {
-                    class: "col gap8",
-                    children: Object.entries(Ui).map(([l, f]) =>
-                      i(
-                        "label",
-                        {
-                          class: "check",
-                          children: [
-                            i(
-                              "input",
-                              {
-                                type: "radio",
-                                name: "role",
-                                checked: v.role === l,
-                                onChange: () => d("role", l),
-                              },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                            i(
-                              "span",
-                              {
-                                children: [
-                                  i(
-                                    "b",
-                                    { children: f },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                                  " ",
-                                  i(
-                                    "span",
-                                    {
-                                      class: "small muted",
-                                      children: ["- ", zr[l]],
-                                    },
-                                    void 0,
-                                    !0,
-                                    void 0,
-                                    this,
-                                  ),
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                          ],
-                        },
-                        void 0,
-                        !0,
-                        void 0,
-                        this,
-                      ),
-                    ),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            v.role === "merch" &&
-              i(
-                N,
-                {
-                  label: "Merchandiser name",
-                  hint: "Customers are given to this name in Setup > Merchandisers",
-                  children: [
-                    i(
-                      "input",
-                      {
-                        class: "input",
-                        list: "mnames",
-                        value: v.merch,
-                        onInput: (l) => d("merch", l.target.value),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "datalist",
-                      {
-                        id: "mnames",
-                        children: (a || []).map((l) =>
-                          i("option", { value: l }, void 0, !1, void 0, this),
-                        ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            i(
-              N,
-              {
-                label: v.id ? "New PIN (empty = keep)" : "PIN (4-8 digits)",
-                children: i(
-                  "input",
-                  {
-                    class: "input",
-                    type: "password",
-                    inputMode: "numeric",
-                    value: v.pin,
-                    onInput: (l) => d("pin", l.target.value.replace(/\D/g, "")),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            v.id &&
-              i(
-                "label",
-                {
-                  class: "check",
-                  children: [
-                    i(
-                      "input",
-                      {
-                        type: "checkbox",
-                        checked: !!v.active,
-                        onChange: (l) => d("active", l.target.checked ? 1 : 0),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    "Can sign in",
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-    },
-    void 0,
-    !1,
     void 0,
     this,
   );
@@ -25985,7 +25042,7 @@ function nathMode(x) {
   nathSession = x;
   for(const groups of Object.values(Ir))for(const group of groups)group[1]=group[1].filter(page=>page!=="stock");
   for(const role of Object.keys(Eo))Eo[role]=Eo[role].filter(page=>page!=="stock");
-  Op.users.t = "People";
+
   Op.system.t = "Data";
 }
 function nathSignedOut(to) {
@@ -26378,15 +25435,17 @@ function FixedDateTable({list,canEdit,onChanged,title}) {
 }
 const REQ_STATUS={pending:["warn","Waiting for planning"],approved:["good","Approved"],modified:["good","Approved with changes"],rejected:["crit","Rejected"],withdrawn:["","Withdrawn"]};
 function RequestsPanel({user}) {
-  const toast=u(),merch=user.role==="merch",{data,error,reload}=B("/api/requests"),{data:pre}=B(merch?"/api/preplan":null);
-  const blank={kind:"DYEON",key:"",day:"",note:"",cust:"",fabric:"",colour:"",kg:"",expires:"",swatchType:"CUSTOMER",swatchLot:"",target:""};
+  const toast=u(),merch=useOwners().merch,{data,error,reload}=B("/api/requests"),{data:pre}=B(merch?"/api/preplan":null);
+  const [dialog,setDialog]=Z(null),[selected,pick]=Z([]),[photo,setPhoto]=Z('');
+  s(()=>{pick([]);setDialog(null);setPhoto('');},[user.owners]);
+  const blank={kind:"BOOKING",key:"",day:"",note:"",cust:"",fabric:"",colour:"",kg:"",expires:"",swatchType:"CUSTOMER",swatchLot:"",target:""};
   const [form,setForm]=Z(blank),[busy,setBusy]=Z(""),[edit,setEdit]=Z({}),[history,setHistory]=Z(false);
   if(error)return i(V,{kind:"warn",children:error});
   if(!data)return i(T,{});
   const rows=data.rows||[],pending=rows.filter(r=>r.status==="pending"),done=rows.filter(r=>r.status!=="pending");
   const field=(k,v)=>setForm(o=>({...o,[k]:v}));
   const iso=d=>d?I(d,"iso"):"",minDay=iso(data.firstOpenDay);
-  const what=r=>r.kind==="BOOKING"?`${r.cust} · ${r.fabric} · ${r.colour} · ${R(r.kg)} kg`:r.kind==="CANCEL"?`Cancel ${r.oid||(r.so?"SO "+r.so:"booking "+r.target)}`:`${r.oid||(r.so?"SO "+r.so:"")}${r.cust?" · "+r.cust:""}${r.colour?" · "+r.colour:""}${r.kind==="SWATCH"?` · ${r.swatch_type==="LAST"?"Last supply "+r.swatch_lot:"Customer swatch"}`:""}`;
+  const what=r=>r.kind==="BOOKING"?`${r.cust} · ${r.fabric} · ${r.colour} · ${R(r.kg)} kg`:r.kind==="CANCEL"?`Cancel ${r.oid||(r.so?"SO "+r.so:"booking "+r.target)}`:`${r.oid||(r.so?"SO "+r.so:"")}${r.cust?" · "+r.cust:""}${r.colour?" · "+r.colour:""}${r.kind==="SWATCH"?` · ${[r.swatch_type,r.swatch_lot].filter(Boolean).join(" ")}`:""}`;
   const when=r=>r.kind==="FIRST"?"FIRST":r.day?I(r.day,"ddd dd-mmm-yyyy"):"";
   const submit=async e=>{
     e.preventDefault();
@@ -26404,7 +25463,7 @@ function RequestsPanel({user}) {
     toast(r.message||"Request sent to planning.","ok",7000);
     setForm({...blank,kind:f.kind});reload();
   };
-  const withdraw=async r=>{setBusy("w"+r.id);const x=await L("/api/requests/withdraw",{id:r.id});setBusy("");if(!x.ok)return toast(x.error||"Could not withdraw.","err",8000);toast("Request withdrawn.","ok");reload();};
+  const withdraw=async r=>{setBusy("w"+r.id);const x=await L("/api/requests/withdraw",{id:r.id,rev:r.rev});setBusy("");if(!x.ok)return toast(x.error||"Could not withdraw.","err",8000);toast("Request withdrawn.","ok");reload();};
   const setE=(id,k,v)=>setEdit(o=>({...o,[id]:{...o[id],[k]:v}}));
   const decide=async(r,action)=>{
     const e=edit[r.id]||{};
@@ -26431,18 +25490,37 @@ function RequestsPanel({user}) {
   const list=(items,decideMode)=>i("div",{class:"tablewrap",children:i("table",{class:"t",children:[
     i("thead",{children:i("tr",{children:["#","Request","Order / booking","Date","Merchandiser","Status",decideMode?"Planning decision":"Plan"].map(h=>i("th",{children:h},h))})}),
     i("tbody",{children:items.map(r=>i("tr",{children:[
-      i("td",{class:"n",children:r.id}),
-      i("td",{children:[r.label,r.note&&i("div",{class:"tiny muted",children:r.note})]}),
+      i("td",{class:"n",children:[merch&&r.mine&&r.status==="pending"&&i("input",{type:"checkbox","aria-label":"Select request "+r.id,checked:selected.some(x=>x.id===r.id),onChange:e=>pick(e.target.checked?[...selected,{id:r.id,rev:r.rev}]:selected.filter(x=>x.id!==r.id))}),r.id]}),
+      i("td",{children:[r.label,r.attached?i(U,{size:'sm',onClick:async()=>{const x=await L('/api/requests/attachment?id='+r.id);if(x.ok)setPhoto(x.attachment);else toast(x.error,'err')},children:'View photo'}):null,
+      i('div',{class:'tiny muted',children:'Submitted '+I(r.at,'dd-mmm-yyyy')}),
+      r.history?.length>1&&i('details',{children:[i('summary',{children:'Changes'}),r.history.map((h,n)=>i('div',{children:[I(h.at,'dd-mmm-yyyy'),h.action,h.kind,h.day&&I(h.day,'dd-mmm-yyyy'),h.note].filter(Boolean).join(' · ')},n))]}),r.note&&i("div",{class:"tiny muted",children:r.note})]}),
       i("td",{class:"small",children:what(r)}),
-      i("td",{class:"nowrap",children:when(r)}),
+      i("td",{class:"nowrap",children:[when(r),r.requestedDay&&r.requestedDay!==r.day&&i("div",{class:"tiny",children:"Requested "+I(r.requestedDay,"dd-mmm-yyyy")})]}),
       i("td",{children:r.merch}),
       i("td",{children:[badge(r),r.decision&&i("div",{class:"tiny muted",children:r.decision}),r.decided_by&&r.status!=="withdrawn"&&i("div",{class:"tiny muted",children:"by "+r.decided_by})]}),
-      i("td",{children:decideMode?decideCell(r,edit[r.id]||{}):[r.result?.status&&i("span",{class:"tiny",children:`${r.result.status}${r.result.refs?" · "+r.result.refs:""}`}),merch&&r.status==="pending"&&i(U,{size:"sm",kind:"ghost",disabled:busy==="w"+r.id,onClick:()=>withdraw(r),children:"Withdraw"})]})
+      i("td",{children:decideMode?decideCell(r,edit[r.id]||{}):[r.result?.status&&i("span",{class:"tiny",children:`${r.result.status}${r.result.refs?" · "+r.result.refs:""}`}),r.planning&&i("div",{class:"small",children:[r.planning.state,r.planning.from&&I(r.planning.from,"dd-mmm-yyyy"),r.planning.machines?.join(", "),r.planning.refs?.join(", "),r.planning.reason].filter(Boolean).join(" · ")}),
+      merch&&r.mine&&r.status==="pending"&&i(U,{size:"sm",onClick:()=>setDialog(r),children:"Edit"}),
+      merch&&r.mine&&r.status==="pending"&&i(U,{size:"sm",kind:"ghost",disabled:busy==="w"+r.id,onClick:()=>withdraw(r),children:"Withdraw"})]})
     ]},r.id))})
   ]})});
-  const kinds=data.kinds||[],myPre=pre?.rows||[];
+  const kinds=(data.kinds||[]).filter(k=>['BOOKING','CANCEL'].includes(k.key)),myPre=pre?.rows||[];
+  const remove=async()=>{
+    setBusy('remove');
+    const answer=await L('/api/requests/remove',{rows:selected});
+    setBusy('');pick([]);reload();
+    toast(answer.error||answer.rows?.find(r=>!r.ok)?.error||answer.saved+' withdrawn',answer.saved?'ok':'err');
+  };
   return i("div",{class:"col gap12 mb12 requests-panel",children:[
-    data.canSubmit&&i("form",{class:"card pad col gap8",onSubmit:submit,children:[
+    dialog&&i(RequestDialog,{excelImport:dialog==='excel',old:dialog.id?dialog:null,close:()=>setDialog(null),done:()=>{pick([]);reload()}}),
+    data.canSubmit&&i('div',{class:'row wrap gap8',children:[
+      i(U,{kind:'primary',icon:'plus',onClick:()=>setDialog({}),children:'New Request'}),
+      i(U,{icon:'upload',onClick:()=>setDialog('excel'),children:'Import Excel'}),
+      i(U,{icon:'file',onClick:()=>downloadRequestTemplate().catch(()=>toast('Template download failed. Please try again.','err')),children:'Download Template'}),
+      i(U,{icon:'download',onClick:()=>exportRequests(rows).catch(()=>toast('Export failed. Reload and retry.','err')),children:'Export Excel'}),
+      i(U,{disabled:!!busy||!selected.length,onClick:remove,children:'Withdraw selected ('+selected.length+')'})
+    ]}),
+    photo&&i('div',{class:'card pad',children:[i(U,{onClick:()=>setPhoto(''),children:'Close photo'}),i('img',{src:photo,alt:'Swatch reference',style:{maxWidth:'100%',maxHeight:'40vh'}})]}),
+    data.canSubmit&&i("details",{class:"card pad",children:[i("summary",{children:"Capacity booking or cancellation"}),i("form",{class:"col gap8",onSubmit:submit,children:[
       i("h3",{children:"New request to planning"}),
       i("p",{class:"small muted",children:"Planning approval is required."}),
       i("div",{class:"req-form",children:[
@@ -26460,9 +25538,9 @@ function RequestsPanel({user}) {
         i(N,{label:"Note (optional)",children:i("input",{class:"input",value:form.note,maxLength:300,onInput:e=>field("note",e.target.value)})})
       ]}),
       i("div",{class:"row gap8",children:i(U,{kind:"primary",type:"submit",disabled:busy==="submit",children:busy==="submit"?"Sending…":"Send to planning"})})
-    ]}),
+    ]})]}),
     data.canDecide&&pending.length>0&&i("section",{class:"card pad col gap8",children:[i("h3",{children:`${pending.length} merchandiser request${pending.length===1?"":"s"} waiting`}),list(pending,true)]}),
-    !data.canDecide&&pending.length>0&&i("section",{class:"card pad col gap8",children:[i("h3",{children:merch?"My requests waiting for planning":"Requests waiting for planning"}),list(pending,false)]}),
+    !data.canDecide&&pending.length>0&&i("section",{class:"card pad col gap8",children:[i("h3",{children:merch?"Requests waiting for planning":"Requests waiting for planning"}),list(pending,false)]}),
     data.canDecide&&(data.bookings||[]).length>0&&i("details",{class:"card pad",children:[i("summary",{children:`${data.bookings.length} capacity booking${data.bookings.length===1?"":"s"} waiting for one matching ERP order`}),i("div",{class:"tablewrap",children:i("table",{class:"t",children:[i("thead",{children:i("tr",{children:["Booking","Customer","Fabric","Colour","KG","ERP orders found"].map(h=>i("th",{children:h},h))})}),i("tbody",{children:data.bookings.map(b=>i("tr",{children:[i("td",{children:"BOOK-"+b.id}),i("td",{children:b.cust}),i("td",{children:b.fabric}),i("td",{children:b.colour}),i("td",{class:"n",children:R(b.kg)}),i("td",{class:"small",children:b.candidates?.length?b.candidates.map(c=>c.oid||"SO "+c.order).join(", ")+(b.status==="ambiguous"?" (choose one: edit the pre-plan)":""):"None yet"})]},b.id))})]})})]}),
     done.length>0&&i("details",{class:"card pad",open:history,onToggle:e=>setHistory(e.currentTarget.open),children:[i("summary",{children:`Decided requests (${done.length})`}),history&&list(done,false)]})
   ]});
@@ -26913,82 +25991,6 @@ function NathStock({user:p}) {
     p.role==="planner"&&i("a",{class:"btn ghost",href:"#/nath",children:"Planning Data"})
   ]});
 }
-// People: NathColor accounts
-function WrN(p) {
-  return nathSession ? i(NathPeople, p) : i(Wr, p);
-}
-function NathPeople({ user: p }) {
-  let a = u(),
-    { data: o, reload: r, error: readError } = B("/api/users", [], { live: !1 }),
-    [v, c] = Z("");
-  if (!o) return i(T, { read: { error: readError, reload: r } });
-  let save = async (w, ch) => {
-      c(String(w.id));
-      let q = await L("/api/users/save", { id: w.id, ...ch });
-      c("");
-      if (q.ok) a(`${w.name}: saved`, "ok");
-      else a(q.error, "err", 9000);
-      r();
-    },
-    nr = o.nathRoles || {};
-  return i("div", {
-    class: "col gap16",
-    style: { maxWidth: "1100px" },
-    children: [
-      i("div", {
-        class: "card",
-        children: [
-          i("div", { class: "hd", children: i("div", { class: "grow", children: [i("h3", { children: "People" }),
-            i("div", { class: "small muted", children: "People sign in with their NathColor account. The first time they open the planner they are added here with the planner role of their NathColor role - change it here (a planner role set here stays)." })] }) }),
-          i("div", {
-            class: "bd",
-            children: i("div", {
-              class: "tablewrap",
-              children: i("table", {
-                class: "t",
-                children: [
-                  i("thead", { children: i("tr", { children: ["Name", "NathColor", "Planner role", "Merchandiser name", "On", "Last sign-in"].map((h) => i("th", { children: h })) }) }),
-                  i("tbody", {
-                    children: o.users.map((w) =>
-                      i("tr", {
-                        class: w.active ? "" : "muted",
-                        children: [
-                          i("td", { children: [i("b", { children: w.name }), !w.ext && i("div", { class: "tiny muted", children: "from the planner computer - not signed in to NathColor yet" })] }),
-                          i("td", { class: "small", children: [w.email || "-", w.nath_role && i("div", { class: "tiny muted", children: `role ${w.nath_role} -> ${Ui[nr[w.nath_role]] || "Director"}` })] }),
-                          i("td", {
-                            children: i("select", {
-                              class: "input",
-                              disabled: v === String(w.id),
-                              value: w.role_set || !w.ext ? w.role : "",
-                              onChange: (t) => save(w, t.target.value ? { role: t.target.value } : { nathRole: !0 }),
-                              children: [
-                                w.ext && i("option", { value: "", children: `As NathColor (${Ui[nr[w.nath_role]] || "Director"})` }),
-                                ...Object.entries(o.roles).map(([k, t]) => i("option", { value: k, children: t })),
-                              ],
-                            }),
-                          }),
-                          i("td", {
-                            children: w.role === "merch"
-                              ? i("input", { class: "input", defaultValue: w.merch || "", onBlur: (t) => t.target.value !== (w.merch || "") && save(w, { merch: t.target.value }) })
-                              : i("span", { class: "muted", children: "-" }),
-                          }),
-                          i("td", { children: i("input", { type: "checkbox", checked: !!w.active, disabled: w.id === p.id, onChange: (t) => save(w, { active: t.target.checked }) }) }),
-                          i("td", { class: "small muted", children: w.last_login ? new Date(w.last_login * 1000).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "-" }),
-                        ],
-                      }),
-                    ),
-                  }),
-                ],
-              }),
-            }),
-          }),
-        ],
-      }),
-      i(V, { kind: "info", children: "NathColor role -> planner role: admin, dyeing = Planner · jobcard, unit2, unit3 = Greige / lot making · recipe = Lab dip · closing = Finishing · order = Merchandiser · billing, yarn = Director (view only)." }),
-    ],
-  });
-}
-// Data: the planner computer's data (planner.db) -> NathColor, one time
 function NathRestore({ user: p }) {
   let a = u(),
     o = vi(),
@@ -27040,10 +26042,10 @@ var Op = {
     tracker: { t: "Tracker", i: "tracker", c: gr },
     downloads: { t: "Downloads", i: "download", c: br },
     machines: { t: "Machines", i: "machine", c: kr },
-    merch: { t: "Merchandisers", i: "merch", c: er },
+
     colours: { t: "Colours", i: "colour", c: $r },
     settings: { t: "Settings", i: "settings", c: Jr },
-    users: { t: "People & PINs", i: "users", c: WrN },
+
     nath: { t: "Planning Data", i: "data", c: NathPage },
     system: { t: "Data & backup", i: "data", c: Yr },
     greige: { t: "Lot making & greige", i: "roll", c: Da },
@@ -27066,7 +26068,7 @@ var Op = {
       ["Reports", ["dashboard", "tracker", "downloads", "compare"]],
       [
         "Setup",
-        ["machines", "merch", "colours", "settings", "users", "system"],
+        ["machines", "colours", "settings", "system"],
       ],
     ],
     director: [
@@ -27182,15 +26184,16 @@ function TvWorkspace({root}) {
 function PlannerShell({user,app,route,root}) {
   const toast=u();
   const roles = user.plannerRoles || [user.role];
-  const editRole = {greige:'greige',labdip:'lab',closings:'dyehouse',finishing:'finishing',quality:'quality',preplan:'merch'}[route.page];
-  const role = editRole && roles.includes(editRole) ? editRole : user.role;
+  const {owners}=useOwners();
+  const editRole = {orders:'merch',greige:'greige',labdip:'lab',closings:'dyehouse',finishing:'finishing',quality:'quality',preplan:'merch'}[route.page];
+  const role = !roles.includes('planner') && editRole && roles.includes(editRole) ? editRole : user.role;
   const viewRole = user.globalView && !roles.includes('planner') && role !== editRole ? 'director' : role;
-  const viewUser = {...user,role:viewRole,canSeeRequests:roles.some(item=>['planner','director','merch'].includes(item))};
+  const viewUser = {...user,owners,role:viewRole,canSeeRequests:roles.some(item=>['planner','director','merch'].includes(item))};
   const base=(Ir[role]||[]).map(([name,pages])=>[name,name==='Daily'&&pages.includes('nath')?['nath',...pages.filter(id=>id!=='nath')]:pages]);
   const groups = base.map(([name,pages])=>[name==='My customers'?'Planning':name,pages.filter(id=>id!=='users' && (id!=='system'||user.admin))]).filter(([,pages])=>pages.length);
   if (user.globalView) {
     const readPages=['today','machine','issue','orders','lots','preplan','rules','holds','calendar','dashboard','tracker','nath',
-      'greige','labdip','finishing','redye','jobwork','live','quality','mes','closings','machines','merch','colours','settings','compare'];
+      'greige','labdip','finishing','redye','jobwork','live','quality','mes','closings','machines','colours','settings','compare'];
     const current=new Set(groups.flatMap(([,pages])=>pages));
     const additional=readPages.filter(id=>!current.has(id));
     if (additional.length) groups.push(['Operational views',additional]);
@@ -27209,12 +26212,12 @@ function PlannerShell({user,app,route,root}) {
   if(!allowed.has(page))return i(S,{title:'Planner access restricted',children:'Contact your administrator.'});
   const tv=page==='live'&&route.q.get('tv')==='1';
   if(tv)return i(up,{children:i(TvWorkspace,{root})});
-  return i(up,{children:i('div',{class:'planner-scroll'+(route.embedded?' planner-inline':'')+(user.canExport?'':' planner-view-only-export'),children:[
+  return i(up,{children:i('div',{class:'planner-scroll'+(route.embedded?' planner-inline':'')+(user.canExport?'':user.nathRoles?.includes('merch')?' planner-merch-export':' planner-view-only-export'),children:[
     !route.embedded&&i('header',{class:'planner-heading noprint',children:[
       i('div',{class:'planner-title',children:i('h1',{children:title(page)})}),
       null
     ]}),
-    i(route.embedded?'section':'main',{class:'content planner-content',children:i(Op[page].c,{user:viewUser,route:{...route,page},app},page)})
+    i(route.embedded?'section':'main',{class:'content planner-content',children:i(Op[page].c,{user:viewUser,route:{...route,page},app},page+owners)})
   ]})});
 }
 export function PlannerRuntime({route,onNavigate,onNavigateHost,root}) {

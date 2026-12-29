@@ -1,3 +1,5 @@
+import {useOwners} from '@/components/merch/scope';
+import {OrderActions} from '@/components/merch/request-dialog';
 import { ExpandableDetails } from '@/components/ui/expandable-details';
 import { useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -22,6 +24,7 @@ const fields=[['customer','Customer'],['brand','Brand'],['fabric','Fabric'],['co
 
 export default function UnifiedOrders({pendency=false,toolbar}) {
   const {can} = useAuth();
+  const {owners,merch}=useOwners();
   const canPlan = can({permission:'plan.manage'});
   const cache = useQueryClient();
   const {draft,setDraft,search,page,setPage,params:url,update} = useUrlSearch();
@@ -36,7 +39,8 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
   const [preview,setPreview] = useState(null);
   const [reason,setReason] = useState('');
   const activeWrite = useRef(false);
-  const params = {search,status,page,limit,sort,dir,classification,...filters,view:pendency?'pendency':undefined};
+  const segment=url.get('segment'),customerId=url.get('customerId'),team=url.get('team');
+  const params = {owners,segment,customerId,team,search,status,page,limit,sort,dir,classification,...filters,view:pendency?'pendency':undefined};
   const query = useQuery({
     queryKey:['unified-orders',params],staleTime:15_000,placeholderData:keepPreviousData,
     queryFn:async ({signal}) => (await http.get('/workspaces/orders',{params,signal})).data.data,
@@ -48,7 +52,7 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
   });
   const canChangeHold = action => !eligibility.isPending && !eligibility.isError && eligibility.data?.some(row=>!row[action]);
   const holdReason = action => eligibility.data?.find(row=>row[action])?.[action] || 'Checking selected orders…';
-  useEffect(()=>setSelected([]),[search,status,classification,canPlan,filterToken]);
+  useEffect(()=>setSelected([]),[search,status,classification,canPlan,filterToken,owners,segment,customerId,team]);
   const write = useMutation({mutationFn:async operation => {
     if (operation === 'preview') return (await plannerHttp.post('/nath/pendency/selected-preview',{ids:selected},options)).data;
     if (operation === 'generate') return (await plannerHttp.post('/nath/pendency/generate',{},options)).data;
@@ -72,7 +76,7 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
     if (result.changed) setSelected(ids=>ids.filter(id=>!result.changed.includes(id.toUpperCase())));
   },onSettled:() => {activeWrite.current = false;}});
   const download=useMutation({mutationFn:()=>downloadReport('/workspaces/sources/pendency',
-    {search,status,classification,sort,dir,...filters,export:'xlsx'},'order-pendency.xlsx')});
+    {owners,search,status,classification,sort,dir,...filters,export:'xlsx'},'order-pendency.xlsx')});
   const submit = operation => {
     if (activeWrite.current) return;
     activeWrite.current = true;
@@ -81,9 +85,9 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
   const toggle = id => setSelected(ids => ids.includes(id) ? ids.filter(value => value !== id) : [...ids,id]);
   const qty = (value,unit) => value == null ? '—' : formatNumber(value)+(unit?' '+unit:'');
   const pending = row => Object.entries(row.pending).map(([unit,value])=>qty(value,unit)).join(' · ') || '—';
-  const orderStatus = row => [row.onHold && 'On hold',row.needsReview?'Review required':row.planning ||
+  const orderStatus = row => [row.states?.includes('completed')&&'Completed',row.shortage&&'Stock shortage',row.request&&'Pending approval',row.swatch&&'Swatch pending',row.onHold && 'On hold',row.needsReview?'Review required':row.planning ||
     (!row.onHold && (row.eligible?'Pending':'No pending dyeing requirement'))].filter(Boolean).join(' · ');
-  const selection = row => canPlan && pendency && (row.eligible || row.onHold) && (
+  const selection = row => ((merch&&row.mine)||(canPlan && pendency && (row.eligible || row.onHold))) && (
     <label className="inline-flex min-h-9 min-w-9 items-center justify-center">
       <input type="checkbox" aria-label={'Select order '+row.orderId} disabled={!selected.includes(row.orderId) && selected.length >= 100}
         checked={selected.includes(row.orderId)} onChange={() => toggle(row.orderId)}/>
@@ -91,9 +95,9 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
   );
   const upload = can(SOURCE_REPORTS.pendency) && <WorkspaceLink to={importHref('pendency')}>Upload Pendency</WorkspaceLink>;
   const columns = [
-    ...(canPlan && pendency ? [{key:'select',label:'Select',sortable:false,render:row=>selection(row)||'—'}]:[]),
+    ...(merch || canPlan && pendency ? [{key:'select',label:'Select',sortable:false,render:row=>selection(row)||'—'}]:[]),
     {key:'orderId',label:'Order ID',render:row => <WorkspaceLink to={orderHref(row.orderId)}>{row.orderId}</WorkspaceLink>},
-    {key:'orderNumber',label:'Order number'}, {key:'customer',label:'Customer'},
+    {key:'orderNumber',label:'Order number'}, {key:'customer',label:'Customer'},{key:'merch',label:'Merchandisers',sortable:false},
     {key:'fabric',label:'Fabric and colour',render:row => [row.fabric,row.colour].filter(Boolean).join(' · ') || '—'},
     {key:'deliveryDate',label:'Delivery',render:row => formatDate(row.deliveryDate)},
     ...(!pendency ? [{key:'original',label:'Original order',render:row => row.components>1 ? 'View '+row.components+' lines' : qty(row.original,row.originalUnit)}] : []),
@@ -113,6 +117,12 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
       {pendency && canPlan && query.data?.hasPendency && <Button loading={write.isPending && write.variables==='generate'} disabled={write.isPending} onClick={() => submit('generate')}>{query.data.savedPlanStale?'Re-plan':'Generate Plan'}</Button>}
     </div>}/>
     {toolbar}
+    {(segment||customerId||team)&&<div><Button size="sm" variant="outline" onClick={()=>update({segment:null,customerId:null,team:null,page:null})}>Clear dashboard filter · {segment||'Customer group'} ×</Button></div>}
+    {merch&&<div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" onClick={()=>setSelected([...new Set([...selected,...(query.data?.rows||[]).filter(x=>x.mine).map(x=>x.orderId)])].slice(0,100))}>Select my orders on page</Button>
+      <Button variant="ghost" size="sm" onClick={()=>setSelected([])}>Clear ({selected.length})</Button>
+      <OrderActions ids={selected} done={()=>setSelected([])}/>
+    </div>}
     {pendency && query.data && <p className="text-sm text-muted-foreground">
       {query.data.hasPendency ? query.data.reportDate && 'Latest ERP report '+formatDate(query.data.reportDate) : 'Upload Order Pendency to generate a plan.'}
       {query.data.savedPlanStale && ' · Saved plan needs updating'}

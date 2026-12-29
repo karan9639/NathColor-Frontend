@@ -40,13 +40,13 @@ export function mapLastUpdatedRows(apiRows) {
 }
 
 export const reportsService = {
-    async greigeRequisitionSummary() {
-        const { data } = await legacyHttp.get('/griegereqsummary');
+    async greigeRequisitionSummary({signal,owners}={}) {
+        const { data } = await legacyHttp.get('/griegereqsummary',{params:{owners},signal});
         return asRows(data);
     },
 
-    async greigeIssuedSummary() {
-        const { data } = await legacyHttp.get('/griegeissuedsummary');
+    async greigeIssuedSummary({signal,owners}={}) {
+        const { data } = await legacyHttp.get('/griegeissuedsummary',{params:{owners},signal});
         return asRows(data);
     },
 

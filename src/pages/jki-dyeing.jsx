@@ -4,10 +4,10 @@ import { useLocation, useNavigate } from 'react-router';
 import { PlannerRuntime } from '@/planner/views';
 import { plannerDestination, plannerRoute } from '@/planner/navigation';
 import { captureReturnState, useWorkspaceScroll } from '@/components/ui/workspace-navigation';
-import resultsStyles from '@/planner/production-results.css?inline';
-import plannerStyles from '@/planner/views.css?inline';
-import workspaceStyles from '@/planner/workspace.css?inline';
-import exceptionStyles from '@/planner/exceptions.css?inline';
+import resultsStyles from '@/planner/production-results.css?url';
+import plannerStyles from '@/planner/views.css?url';
+import workspaceStyles from '@/planner/workspace.css?url';
+import exceptionStyles from '@/planner/exceptions.css?url';
 import { Component } from 'react';
 import { isLoadError } from '@/utils/lazy-page';
 
@@ -38,12 +38,17 @@ export default function JkiDyeingPage({page,embedded=false}) {
     // Never remove those children before React runs its unmount cleanup.
     let root = shadow.querySelector('.planner-root');
     if (!root) {
-      const style = document.createElement('style');
-      style.textContent = plannerStyles + '\n' + workspaceStyles + '\n' + exceptionStyles + '\n' + resultsStyles;
+      // Let the browser cache the shadow styles independently of the planner runtime.
+      const styles = [plannerStyles, workspaceStyles, exceptionStyles, resultsStyles].map(href=>{
+        const link=document.createElement('link');
+        link.rel='stylesheet';
+        link.href=href;
+        return link;
+      });
       root = document.createElement('div');
       root.className = 'planner-root nath-embedded';
       root.dataset.theme = 'light';
-      shadow.append(style, root);
+      shadow.append(...styles, root);
     }
     setMount(root);
   }, []);

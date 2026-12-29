@@ -1,3 +1,4 @@
+import {useOwners} from '@/components/merch/scope';
 import { useMemo, useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw, Clock3, Search } from "lucide-react";
@@ -205,6 +206,7 @@ function Detail({ row }) {
 }
 
 export default function TrackerPage() {
+  const {owners}=useOwners();
   const [selected, setSelected] = useState(null);
   const [status, setStatus] = useState('All');
   const [page, setPage] = useState(1);
@@ -217,8 +219,8 @@ export default function TrackerPage() {
     return ()=>clearTimeout(timer);
   },[searchDraft,search]);
   const query = useQuery({
-    queryKey: ['tracker', {page,limit,status,search}],
-    queryFn: ({signal}) => productionService.tracker({page,limit,status,search,signal}),
+    queryKey: ['tracker', {owners,page,limit,status,search}],
+    queryFn: ({signal}) => productionService.tracker({owners,page,limit,status,search,signal}),
     retry: 1,
     staleTime: 30000,
     placeholderData: (previous) => previous,

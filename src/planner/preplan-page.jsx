@@ -113,11 +113,6 @@ function DateInput({ label, value, onChange, hint, required }) {
   return <Field label={label} htmlFor={id} hint={hint} required={required}><div className="flex gap-2"><Input id={id} type="date" min={todayISO()} value={value} onChange={event => onChange(event.target.value)}/>
     <Button variant="outline" disabled={!value} onClick={() => onChange('')}>Clear date</Button></div></Field>;
 }
-function Merchandiser({ value, onChange, names }) {
-  const id = useId();
-  return <Field label="Merchandiser"><Input list={id} maxLength={120} value={value} onChange={event => onChange(event.target.value)}/><datalist id={id}>{names.map(name => <option key={name} value={name}/>)}</datalist></Field>;
-}
-
 function ImportDialog({ request, upload, onClose, onSaved, formatDate }) {
   const [file, setFile] = useState(null), [read, setRead] = useState(null), [problem, setProblem] = useState(''), [reading, setReading] = useState(false);
   const [mode, setMode] = useState(''), [day, setDay] = useState(''), [changeDates, setChangeDates] = useState(false), [keepMissing, setKeepMissing] = useState(true), sequence = useRef(0);
@@ -164,15 +159,15 @@ function ImportDialog({ request, upload, onClose, onSaved, formatDate }) {
   </Dialog>;
 }
 
-function AddDialog({ request, onClose, onSaved, names, formatDate }) {
+function AddDialog({ request, onClose, onSaved, formatDate }) {
   const [kind, setKind] = useState('orders');
-  const [form, setForm] = useState({ ids: '', sos: '', first: true, day: '', merch: '', note: '', cust: '', fabric: '', colour: '', kg: '' }), [changeDates, setChangeDates] = useState(false);
+  const [form, setForm] = useState({ ids: '', sos: '', first: true, day: '', note: '', cust: '', fabric: '', colour: '', kg: '' }), [changeDates, setChangeDates] = useState(false);
   const set = key => value => setForm(old => ({ ...old, [key]: value })), typed = key => event => set(key)(event.target.value);
   const ids = useMemo(() => splitOrders(form.ids), [form.ids]), sos = useMemo(() => splitOrders(form.sos), [form.sos]), total = ids.valid.length + sos.valid.length;
   const booking = kind === 'booking', complete = booking ? form.cust && form.fabric && form.colour && Number(form.kg) > 0 && form.day : total && (form.first || form.day);
   const body = complete ? booking
-    ? { mode: 'excel', source: 'booking', rows: [{ day: form.day, first: form.first ? 'Y' : '', cust: form.cust, fabric: form.fabric, colour: form.colour, kg: form.kg, merch: form.merch, note: form.note }] }
-    : { mode: 'list', source: 'typed list', first: form.first, day: form.day, merch: form.merch, note: form.note, changeDates, rows: [...ids.valid.map(oid => ({ oid })), ...sos.valid.map(so => ({ so }))].map((row, n) => ({ ...row, row: n + 1 })) } : null;
+    ? { mode: 'excel', source: 'booking', rows: [{ day: form.day, first: form.first ? 'Y' : '', cust: form.cust, fabric: form.fabric, colour: form.colour, kg: form.kg, note: form.note }] }
+    : { mode: 'list', source: 'typed list', first: form.first, day: form.day, note: form.note, changeDates, rows: [...ids.valid.map(oid => ({ oid })), ...sos.valid.map(so => ({ so }))].map((row, n) => ({ ...row, row: n + 1 })) } : null;
   const { check, error, loading } = useChecked(request, body), saving = useSave(request, onSaved);
   const help = list => list.duplicates || list.invalid.length ? [list.duplicates && `${plural(list.duplicates, 'duplicate')} removed`, list.invalid.length && `Not valid: ${list.invalid.slice(0, 5).join(', ')}${list.invalid.length > 5 ? '…' : ''}`].filter(Boolean).join('. ') : 'Paste a column from Excel, or separate with commas, spaces or new lines.';
   return <Dialog open title="Add to Pre-plan" className="max-w-4xl" closeDisabled={saving.busy} dismissOnOutside={false} onOpenChange={open => !open && onClose()}
@@ -190,7 +185,7 @@ function AddDialog({ request, onClose, onSaved, names, formatDate }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <DateInput label={booking ? 'DYE ON date' : 'DYE ON date (optional)'} required={booking} value={form.day} onChange={set('day')} hint="A date fixes the dyeing day. Leave it blank for FIRST only."/>
         <div className="flex items-center"><Tick checked={form.first} onChange={set('first')}><b className="font-medium">FIRST</b> — earliest suitable slot, no fixed date. Compatible orders still share lots.</Tick></div>
-        <Merchandiser value={form.merch} onChange={set('merch')} names={names}/>
+
         <Field label="Note"><Input maxLength={500} value={form.note} onChange={typed('note')}/></Field>
       </div>
       {!booking && total > 0 && !form.first && !form.day && <Problem>Choose FIRST or a DYE ON date.</Problem>}
@@ -201,13 +196,13 @@ function AddDialog({ request, onClose, onSaved, names, formatDate }) {
   </Dialog>;
 }
 
-function EditDialog({ row, request, onClose, onSaved, names, formatDate }) {
+function EditDialog({ row, request, onClose, onSaved, formatDate }) {
   const iso = day => day ? formatDate(day, 'iso') : '', booking = !row.oid && !row.so;
-  const [form, setForm] = useState({ day: iso(row.day), first: row.first === 'Y', oid: row.oid || '', so: row.so || '', merch: row.merch || '', note: row.note || '', cust: row.cust || '', fabric: row.fabric || '', colour: row.colour || '', kg: row.kg ?? '' }), [reason, setReason] = useState('');
+  const [form, setForm] = useState({ day: iso(row.day), first: row.first === 'Y', oid: row.oid || '', so: row.so || '', note: row.note || '', cust: row.cust || '', fabric: row.fabric || '', colour: row.colour || '', kg: row.kg ?? '' }), [reason, setReason] = useState('');
   const set = key => value => setForm(old => ({ ...old, [key]: value })), typed = key => event => set(key)(event.target.value), saving = useSave(request, onSaved);
   const moved = row.day && form.day !== iso(row.day);
   const save = () => booking ? saving.save('/api/preplan/save', { id: row.id, ...form, note: [form.note, moved && reason].filter(Boolean).join(' · ') })
-    : saving.save('/api/preplan/bulk', { ids: [row.id], reason, set: { first: form.first, merch: form.merch, note: form.note, ...(form.day ? form.day !== iso(row.day) ? { day: form.day } : {} : { clearDay: true }) } });
+    : saving.save('/api/preplan/bulk', { ids: [row.id], reason, set: { first: form.first, note: form.note, ...(form.day ? form.day !== iso(row.day) ? { day: form.day } : {} : { clearDay: true }) } });
   return <Dialog open title={booking ? 'Edit booking' : `Edit ${orderName(row)}`} description={row.order || undefined} className="max-w-2xl" closeDisabled={saving.busy} onOpenChange={open => !open && onClose()}
     footer={<><Button variant="outline" disabled={saving.busy} onClick={onClose}>Cancel</Button><Button loading={saving.busy} disabled={moved && !reason.trim() || !form.day && !form.first || booking && !form.day && !form.oid} onClick={save}>{saving.busy ? 'Saving and updating the plan…' : 'Save'}</Button></>}>
     <div className="grid gap-3 sm:grid-cols-2">
@@ -216,7 +211,7 @@ function EditDialog({ row, request, onClose, onSaved, names, formatDate }) {
       <DateInput label="DYE ON date" value={form.day} onChange={set('day')}/>
       <div className="flex items-center"><Tick checked={form.first} onChange={set('first')}><b className="font-medium">FIRST</b> — earliest suitable slot</Tick></div>
       {moved && <Field label="Reason for changing the fixed date" required className="sm:col-span-2"><Input maxLength={300} value={reason} onChange={event => setReason(event.target.value)}/></Field>}
-      <Merchandiser value={form.merch} onChange={set('merch')} names={names}/><Field label="Note"><Input maxLength={500} value={form.note} onChange={typed('note')}/></Field>
+      <Field label="Note"><Input maxLength={500} value={form.note} onChange={typed('note')}/></Field>
       {!form.day && !form.first && <div className="sm:col-span-2"><Problem>Keep a date or FIRST. To drop the priority, remove the row.</Problem></div>}
       <div className="sm:col-span-2"><Problem>{saving.error}</Problem></div>
     </div>
@@ -226,9 +221,9 @@ function EditDialog({ row, request, onClose, onSaved, names, formatDate }) {
 const openMove = row => !!row?.moved && !row.moved.approved && !row.moved.reviewed;
 const unmapped = row => row.lots?.find(lot => lot.stock === 'Not mapped')?.fabric;
 const picked = row => ({ name: row.oid || (row.so ? 'SO ' + row.so : ''), state: row.state, moved: row.moved, reason: row.reason });
-const bulkTitles = { day: 'Set DYE ON date', clearDay: 'Clear DYE ON date', first: 'Mark FIRST', notFirst: 'Remove FIRST', details: 'Merchandiser and note', hold: 'Put on hold', release: 'Release from hold', approve: 'Approve new dates', review: 'Clear reviewed date changes', remove: 'Remove from Pre-plan' };
-function BulkDialog({ action, selected, request, onClose, onSaved, names, formatDate, initialReason = '' }) {
-  const [day, setDay] = useState(''), [reason, setReason] = useState(initialReason), [merch, setMerch] = useState(''), [note, setNote] = useState('');
+const bulkTitles = { day: 'Set DYE ON date', clearDay: 'Clear DYE ON date', first: 'Mark FIRST', notFirst: 'Remove FIRST', details: 'Update note', hold: 'Put on hold', release: 'Release from hold', approve: 'Approve new dates', review: 'Clear reviewed date changes', remove: 'Remove from Pre-plan' };
+function BulkDialog({ action, selected, request, onClose, onSaved, formatDate, initialReason = '' }) {
+  const [day, setDay] = useState(''), [reason, setReason] = useState(initialReason), [note, setNote] = useState('');
   const dated = action === 'approve' || action === 'review', open = [...selected].filter(([, row]) => openMove(row)), chosen = dated ? open : [...selected];
   const ids = chosen.map(([id]) => id), orders = chosen.map(([, row]) => row.name).filter(Boolean), holding = action === 'hold' || action === 'release';
   const run = async () => {
@@ -236,11 +231,11 @@ function BulkDialog({ action, selected, request, onClose, onSaved, names, format
     if (holding) return request('/api/holds/' + action, { ids: orders, why: reason });
     if (action === 'approve') { const result = await request('/api/preplan/amend/bulk', { note: reason, items: open.map(([id, { moved }]) => ({ id, fixed: moved.fixed, day: moved.proposed })) }); return result.ok ? { ...result, message: `${plural(result.approved || 0, 'new date')} approved.` } : result; }
     if (action === 'review') { const result = await request('/api/preplan/review', { ids }); return result.ok ? { ...result, message: `${plural(result.n || 0, 'date change')} cleared.` } : result; }
-    const set = action === 'day' ? { day } : action === 'clearDay' ? { clearDay: true } : action === 'first' ? { first: true } : action === 'notFirst' ? { first: false } : { ...(merch ? { merch } : {}), ...(note ? { note } : {}) };
+    const set = action === 'day' ? { day } : action === 'clearDay' ? { clearDay: true } : action === 'first' ? { first: true } : action === 'notFirst' ? { first: false } : { ...(note ? { note } : {}) };
     return request('/api/preplan/bulk', { ids, set, reason });
   };
   const saving = useSave(() => run(), onSaved);
-  const needsReason = ['clearDay', 'hold', 'remove', 'day', 'approve'].includes(action), ready = action === 'day' ? day && reason.trim() : needsReason ? reason.trim() : action === 'details' ? merch || note : action === 'release' ? orders.length : true;
+  const needsReason = ['clearDay', 'hold', 'remove', 'day', 'approve'].includes(action), ready = action === 'day' ? day && reason.trim() : needsReason ? reason.trim() : action === 'details' ? note.trim() : action === 'release' ? orders.length : true;
   return <Dialog open title={bulkTitles[action]} description={plural(ids.length, 'order') + ' selected'} closeDisabled={saving.busy} onOpenChange={open => !open && onClose()}
     footer={<><Button variant="outline" disabled={saving.busy} onClick={onClose}>Cancel</Button><Button variant={action === 'remove' ? 'danger' : 'primary'} loading={saving.busy} disabled={!ready} onClick={() => saving.save()}>{saving.busy ? 'Saving and updating the plan…' : bulkTitles[action]}</Button></>}>
     <div className="flex flex-col gap-3">
@@ -250,7 +245,7 @@ function BulkDialog({ action, selected, request, onClose, onSaved, names, format
       {action === 'first' && <p className="text-sm">These orders get the earliest suitable slot. Fixed dates stay.</p>}
       {action === 'remove' && <p className="text-sm">Only the selected Pre-plan priorities will be removed. ERP orders, holds and production records stay in place.</p>}
       {holding && <p className="text-sm">{plural(orders.length, 'order')} with an Order ID. {action === 'hold' ? 'Held orders leave the plan. Their priority is kept and applies after release.' : 'Released orders return to the plan with their priority.'}</p>}
-      {action === 'details' && <><Merchandiser value={merch} onChange={setMerch} names={names}/><Field label="Note"><Input maxLength={500} value={note} onChange={event => setNote(event.target.value)}/></Field></>}
+      {action === 'details' && <><Field label="Note"><Input maxLength={500} value={note} onChange={event => setNote(event.target.value)}/></Field></>}
       {needsReason && <Field label={action === 'approve' ? 'Who agreed the new date' : 'Reason'} required><Input maxLength={300} value={reason} onChange={event => setReason(event.target.value)}/></Field>}
       <Problem>{saving.error}</Problem>
     </div>
@@ -267,11 +262,11 @@ function Lots({ row, formatDate }) {
 }
 
 export function PrePlanPage({ user, request, upload, useRead, toast, refresh, formatDate, generate }) {
-  const search = useUrlSearch(), { params, update } = search, state = params.get('state') || '', kind = params.get('kind') || '', merch = params.get('merch') || '', size = [50, 100, 250].includes(Number(params.get('size'))) ? Number(params.get('size')) : 50;
-  const query = new URLSearchParams({ ...(search.search ? { q: search.search } : {}), ...(state ? { state } : {}), ...(kind ? { kind } : {}), ...(merch ? { merch } : {}), page: String(search.page), size: String(size) }).toString();
+  const search = useUrlSearch(), { params, update } = search, state = params.get('state') || '', kind = params.get('kind') || '', size = [50, 100, 250].includes(Number(params.get('size'))) ? Number(params.get('size')) : 50;
+  const query = new URLSearchParams({ owners:user.owners, ...(search.search ? { q: search.search } : {}), ...(state ? { state } : {}), ...(kind ? { kind } : {}), page: String(search.page), size: String(size) }).toString();
   const { data, error, loading, refreshing, reload } = useRead('/api/preplan/list?' + query);
   const [selected, setSelected] = useState(new Map()), [dialog, setDialog] = useState(null), [planning, setPlanning] = useState(false);
-  const filters = [search.search, state, kind, merch].join('|');
+  const filters = [user.owners, search.search, state, kind].join('|');
   useEffect(() => setSelected(new Map()), [filters]);
   const canEdit = user.role === 'planner' && data?.canEdit;
   const done = result => {
@@ -302,12 +297,12 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
   const rows = data?.rows || [], onPage = rows.length > 0 && rows.every(row => selected.has(row.id));
   const toggle = list => setSelected(old => { const next = new Map(old), on = list.every(row => next.has(row.id)); for (const row of list) if (on) next.delete(row.id); else next.set(row.id, picked(row)); return next; });
   const moving = [...selected.values()].filter(openMove).length;
-  const empty = !search.search && !state && !kind && !merch;
+  const empty = !search.search && !state && !kind;
   return <div className="col gap12 preplan-page">
     <div className="toolbar">
       <div className="grow"><p className="small muted">{data ? `${data.all.toLocaleString('en-IN')} ${data.all === 1 ? 'priority' : 'priorities'}${data.planAt ? ' · Plan from ' + formatDate(data.planStart, 'ddd dd-mmm-yyyy') : ''}` : ' '}{refreshing && ' · Refreshing…'}</p></div>
       {canEdit && <button type="button" className="btn outline" onClick={() => setDialog({ type: 'import' })}>Import Excel</button>}
-      <a className="btn outline" href="/api/export/preplan.xlsx">Export Excel</a>
+      <a className="btn outline" href={"/api/export/preplan.xlsx?"+query}>Export Excel</a>
       {canEdit && <button type="button" className="btn primary" onClick={() => setDialog({ type: 'add' })}>Add</button>}
     </div>
     {data && (data.planError || data.stale) && <div className="clean-alert" role="status"><span>{data.planError ? `The plan could not be updated: ${data.planError} Your priorities are saved. The last valid plan is still shown.` : 'The plan is out of date. Update it to see the result of the latest priorities.'}</span>
@@ -316,7 +311,7 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
       <div className="row wrap gap8">
         <input className="input grow" type="search" aria-label="Search Pre-plan" placeholder="Order, customer, fabric, colour, lot or machine" value={search.draft} onChange={event => search.setDraft(event.target.value)}/>
         <select className="input" aria-label="Priority type" value={kind} onChange={event => update({ kind: event.target.value, page: null })}><option value="">All priorities</option><option value="first">FIRST only</option><option value="date">DYE ON only</option><option value="both">FIRST and DYE ON</option><option value="booking">Bookings</option></select>
-        <select className="input" aria-label="Merchandiser" value={merch} onChange={event => update({ merch: event.target.value, page: null })}><option value="">All merchandisers</option>{(data?.merchNames || []).map(name => <option key={name}>{name}</option>)}</select>
+
       </div>
       {data && <div className="row wrap gap8" role="group" aria-label="Result">
         {[['', 'All', data.matching], ['action', 'Needs action', data.groups.action], ...Object.entries(data.states).map(([key, label]) => [key, label, data.counts[key] || 0])].map(([key, label, n]) =>
@@ -348,7 +343,7 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
         <select className="input" aria-label="Rows per page" value={size} onChange={event => update({ size: event.target.value, page: null })}>{[50, 100, 250].map(n => <option key={n} value={n}>{n} / page</option>)}</select>
         <button type="button" className="btn sm" disabled={data.page <= 1} onClick={() => search.setPage(data.page - 1)}>Previous</button><span>{data.page} / {data.pages}</span><button type="button" className="btn sm" disabled={data.page >= data.pages} onClick={() => search.setPage(data.page + 1)}>Next</button></div>
     </section> : <section className="card pad col gap8"><h3>{empty ? 'No Pre-plan priorities yet' : 'No priorities match'}</h3><p className="small muted">{empty ? canEdit ? 'Add Order IDs, or import an Excel list.' : 'Planning has not entered any priorities.' : 'Change or clear the filters.'}</p>
-      {!empty && <div><button type="button" className="btn outline" onClick={() => { search.setDraft(''); update({ q: null, state: null, kind: null, merch: null, page: null }); }}>Clear filters</button></div>}</section>)}
+      {!empty && <div><button type="button" className="btn outline" onClick={() => { search.setDraft(''); update({ q: null, state: null, kind: null, page: null }); }}>Clear filters</button></div>}</section>)}
     {selected.size > 0 && <div className="selbar" role="region" aria-label="Selected orders"><span>{selected.size} selected</span>
       {selected.size < data?.total && <button type="button" className="btn sm ghost" onClick={selectAll}>Select all {data.total}</button>}
 {[['approve', 'Approve dates', moving], ['review', 'Clear date changes', moving], ['hold', 'Hold'], ['release', 'Release'], ['details', 'Note'], ['remove', 'Remove']].map(([action, label, n]) => n === 0 ? null :
@@ -356,8 +351,8 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
       <select className="input" aria-label="Change priority" value="" onChange={event => setDialog({ type: 'bulk', action: event.target.value })}><option value="" disabled>Change priority…</option><option value="day">Set DYE ON date</option><option value="clearDay">Clear DYE ON date</option><option value="first">FIRST on</option><option value="notFirst">FIRST off</option></select>
       <button type="button" className="btn sm ghost" onClick={() => setSelected(new Map())}>Clear selection</button></div>}
     {dialog?.type === 'import' && <ImportDialog request={request} upload={upload} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
-    {dialog?.type === 'add' && <AddDialog request={request} names={data?.merchNames || []} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
-    {dialog?.type === 'edit' && <EditDialog key={dialog.row.id} row={dialog.row} request={request} names={data?.merchNames || []} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
-    {dialog?.type === 'bulk' && <BulkDialog action={dialog.action} initialReason={dialog.reason} formatDate={formatDate} selected={selected} request={request} names={data?.merchNames || []} onClose={() => setDialog(null)} onSaved={done}/>}
+    {dialog?.type === 'add' && <AddDialog request={request} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
+    {dialog?.type === 'edit' && <EditDialog key={dialog.row.id} row={dialog.row} request={request} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
+    {dialog?.type === 'bulk' && <BulkDialog action={dialog.action} initialReason={dialog.reason} formatDate={formatDate} selected={selected} request={request} onClose={() => setDialog(null)} onSaved={done}/>}
   </div>;
 }

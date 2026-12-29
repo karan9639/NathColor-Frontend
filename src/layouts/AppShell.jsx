@@ -6,6 +6,7 @@ import { navigationChanged } from '@/state/store';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react';
 import { BrandLogo, BrandMark } from '@/components/brand/brand-logo';
+import {OwnerProvider} from '@/components/merch/scope';
 import { useAuth } from '@/hooks/useAuth';
 import { NAV_GROUPS, activeSection, findNavItem, workContext, workspaceSections, routeAccess } from '@/constants/navigation';
 import { cn } from '@/utils/format';
@@ -68,7 +69,7 @@ export function AppShell() {
     const location = useLocation();
     const navigate=useNavigate();
     const current = findNavItem(location.pathname);
-    const plannerWorkspace = location.pathname===JOBWORK_PATH || /^\/planning\/jki-dyeing\/.+/.test(location.pathname);
+    const plannerWorkspace = !location.pathname.endsWith('/merch') && (location.pathname===JOBWORK_PATH || /^\/planning\/jki-dyeing\/.+/.test(location.pathname));
     const tvRoute=location.pathname==='/planning/jki-dyeing/live' && new URLSearchParams(location.search).get('tv')==='1';
     const tabs = workspaceSections(current?.path).filter(([,href])=>!routeAccess[href]||can(routeAccess[href]));
     const context=workContext(location.pathname);
@@ -196,9 +197,10 @@ export function AppShell() {
           {context.length>0 && <nav className="no-print flex shrink-0 gap-2 overflow-x-auto border-b border-border bg-surface px-3 py-1" aria-label="Department operations">
             {context.map(([label,href])=><NavLink key={href} end to={href} className={({isActive})=>cn('shrink-0 rounded-md px-2.5 py-2 text-sm',isActive?'bg-muted font-medium text-foreground':'text-muted-foreground hover:text-foreground')}>{label}</NavLink>)}
           </nav>}
+          <OwnerProvider key={user?.id}>
           <main ref={mainScrollRef} id="main-content" tabIndex={-1} className={cn("app-content-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto overscroll-contain p-3 [&>*]:shrink-0 sm:p-5 xl:p-6", plannerWorkspace && "jki-host-content")}>
             <ErrorBoundary key={location.pathname}><Outlet /></ErrorBoundary>
-          </main>
+          </main></OwnerProvider>
         </div>
       </div>
     );

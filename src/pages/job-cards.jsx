@@ -1,3 +1,4 @@
+import {useOwners} from '@/components/merch/scope';
 import { useUrlSearch } from '@/hooks/use-workspace-query';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
@@ -33,7 +34,8 @@ export default function JobCards({state=''}) {
   const limit=Number(params.get('limit'))||50;
   const view=params.get('view')==='allocations'?'allocations':'cards';
   const orderId=params.get('orderId') || undefined;
-  const condition={status:state,view,search,orderId,page,limit};
+  const {owners}=useOwners();
+  const condition={owners,status:state,view,search,orderId,page,limit};
   const query=useQuery({queryKey:['job-cards',condition],placeholderData:keepPreviousData,staleTime:5000,
     queryFn:async ({signal})=>(await http.get('/workspaces/job-cards',{params:condition,signal})).data.data});
   const download=useMutation({mutationFn:()=>downloadReport('/workspaces/job-cards',{...condition,export:'xlsx'},

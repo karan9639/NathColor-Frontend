@@ -1,3 +1,4 @@
+import {useOwners} from '@/components/merch/scope';
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
@@ -55,7 +56,8 @@ function SourceReport({kind,title}) {
   const sort=url.get('sort')?{key:url.get('sort'),dir:url.get('dir')}:null;
   const hasWorkbook = ['job-cards-opening','greige-stock-u2'].includes(kind);
   const workbook = hasWorkbook && url.get('workbook')==='1' ? '1' : undefined;
-  const params = {workbook,search,page,limit,orderId,record,...(kind==='dispatch'?dates:{}),sort:sort?.key,dir:sort?.dir,
+  const {owners}=useOwners();
+  const params = {owners,workbook,search,page,limit,orderId,record,...(kind==='dispatch'?dates:{}),sort:sort?.key,dir:sort?.dir,
     ...(snapshot ? (kind === 'pendency' ? {importId:snapshot} : {snapshotId:snapshot}) : {})};
   const route = '/workspaces/sources/' + kind;
   const query = useQuery({
@@ -65,7 +67,7 @@ function SourceReport({kind,title}) {
     placeholderData:hasWorkbook ? undefined : keepPreviousData,
   });
   const download = useMutation({mutationFn:format =>
-    downloadReport(route,format==='all'?{workbook,snapshotId:params.snapshotId,importId:params.importId,export:'all'}:{...params,export:format},
+    downloadReport(route,format==='all'?{owners,workbook,snapshotId:params.snapshotId,importId:params.importId,export:'all'}:{...params,export:format},
       kind+(kind==='pendency'&&format!=='page'?'.xlsx':'.csv'))});
   const {data} = query;
   const columns = useMemo(() => [

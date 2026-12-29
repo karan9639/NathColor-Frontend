@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DataTable } from '@/components/ui/data-table';
 import { Button } from '@/components/ui/button';
-import { Input, Field, Select, Textarea } from '@/components/ui/field';
+import { Input, Field, Select } from '@/components/ui/field';
 import { PasswordInput } from '@/components/ui/password-input';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorState, PageHeader, Stat } from '@/components/ui/panel';
@@ -16,7 +16,7 @@ import { ContactStatus } from '@/components/contact-status';
 import { contactErrors, normalizeEmail, normalizeMobile } from '@contact-policy';
 import { loginIdHelp, normalizeLoginId } from '@login-id';
 
-const blank = {fullname:'',loginId:'',email:'',phone:'',employeeId:'',department:'',roles:[],permissions:[],customers:[],status:'active'};
+const blank = {fullname:'',loginId:'',email:'',phone:'',employeeId:'',department:'',roles:[],permissions:[],status:'active'};
 const actionLabels = {'account.created':'Account created','account.updated':'Account updated','account.roles.changed':'Roles changed',
   'account.login-id.changed':'Login ID changed',
   'account.permissions.changed':'Permissions changed','account.customers.changed':'Customer assignments changed',
@@ -106,7 +106,7 @@ export default function Administration() {
   const [limit,setLimit] = useState(25);
   const [editing,setEditing] = useState(null);
   const [credentials,setCredentials] = useState(null);
-  const [customerText,setCustomerText] = useState('');
+
   const [confirmed,setConfirmed] = useState(false);
   const [currentPassword,setCurrentPassword] = useState('');
   const [fieldErrors,setFieldErrors] = useState({});
@@ -120,6 +120,8 @@ export default function Administration() {
       setMessage(data.message);
       setEditing(current=>current?.form.id===variables.id ? {...current,form:{...current.form,[variables.channel+'Status']:'pending'}} : current);
       void cache.invalidateQueries({queryKey:['accounts']});
+      void cache.invalidateQueries({queryKey:['merch-accounts']});
+      void cache.invalidateQueries({queryKey:['customer-assignments']});
       void cache.invalidateQueries({queryKey:['communication-history']});
     },
   });
@@ -130,7 +132,7 @@ export default function Administration() {
         currentPassword,identityChecked:confirmed,revision:form.revision,
       });
       if (mode==='logout') return http.post('/user/accounts/'+form.id+'/revoke-sessions');
-      const payload={...form,customers:customerText.split('\n').map(name=>name.trim()).filter(Boolean)};
+      const payload={...form}; delete payload.customers;
       return form.id ? http.patch('/user/accounts/'+form.id,payload) : http.post('/user/register',payload);
     },
     onSuccess:({data},variables) => {
@@ -142,6 +144,8 @@ export default function Administration() {
       setEditing(null);
       update.reset();
       void cache.invalidateQueries({queryKey:['accounts']});
+      void cache.invalidateQueries({queryKey:['merch-accounts']});
+      void cache.invalidateQueries({queryKey:['customer-assignments']});
     },
     onError:error=>{
       if (error.status===409) void cache.invalidateQueries({queryKey:['accounts']});
@@ -153,7 +157,7 @@ export default function Administration() {
     setConfirmed(false);
     setCurrentPassword('');
     setFieldErrors({});
-    setCustomerText((account.customers || []).join('\n'));
+
     setEditing({mode,form:account,previous:account});
   };
   const field = (key,value) => {
@@ -297,9 +301,7 @@ export default function Administration() {
               </label>)}
             </div>
           </ExpandableDetails>
-          {(form.roles.includes('merch') || form.roles.includes('order')) && <Field label="Assigned customers" htmlFor="account-customers" hint="Enter one ERP customer name per line.">
-            <Textarea id="account-customers" value={customerText} rows={3} onChange={event=>setCustomerText(event.target.value)}/>
-          </Field>}
+          {form.roles.includes('merch') && <p className="text-sm">Save this account first, then use <a className="text-primary underline" href="/planning/jki-dyeing/merch">Customer assignments</a>.</p>}
           <p className="text-sm text-muted-foreground">Effective access includes operational viewing and the selected roles and additional permissions. {!form.id && 'A temporary password will be shown once after saving.'}</p>
         </>}
         {quickStatus && <p className="text-sm">Change {form.fullname} to <strong>{quickStatus}</strong>. Existing ERP and production references are preserved.</p>}
