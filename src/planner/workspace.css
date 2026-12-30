@@ -24,61 +24,16 @@
 .planner-root .integrated-tv .lv-card2 { min-height:0; }
 @media(max-width:700px){.planner-root .tv-controls { padding:8px; }.planner-root .tv-control-actions{width:100%;}.planner-root .tv-control-actions button{flex:1 1 auto;min-height:44px;}.planner-root .integrated-tv{padding:8px;}.planner-root .integrated-tv .lv-grid2{grid-template-columns:minmax(0,1fr)!important;}}
 
-.issue-stock { container: issue-plan / inline-size; }
-.issue-stock .issue-stock-table { max-width: 100%; overflow-x: auto; }
-.issue-stock .issue-stock-table table { width: 100%; table-layout: fixed; }
-.issue-stock .issue-col-pick { width: 2.4rem; }
-.issue-stock .issue-col-lot { width: 9.5rem; }
-.issue-stock .issue-col-fabric { width: 18%; }
-.issue-stock .issue-col-status { width: 8.2rem; }
-.issue-stock .issue-col-action { width: 24%; }
-.issue-stock .issue-stock-table small { display: block; color: var(--muted); white-space: normal; }
-.issue-stock .issue-stock-table :is(th, td) { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
-.issue-stock .issue-stock-table :is(th, td).n { padding-inline: .3rem; overflow-wrap: break-word; }
-.issue-stock .issue-stock-table tbody th { text-align: left; background: transparent; text-transform: none; letter-spacing: normal; }
-.planner-root .issue-stock .issue-stock-table table.t thead th { vertical-align: bottom; white-space: normal; overflow-wrap: normal; overflow: visible; text-overflow: clip; }
-.issue-stock .issue-stock-table .badge, .issue-stock .issue-stock-table .btn { max-width: 100%; height: auto; white-space: normal; text-align: left; }
-.issue-stock .issue-fabric-list { list-style: none; margin: 0; padding: 0; }
-.issue-stock .issue-fabric-list li { padding-block: .45rem; }
-.issue-stock .issue-fabric-list li + li { border-top: 1px solid var(--hair); }
-
-@container issue-plan (max-width: 960px) {
-  .issue-stock .issue-stock-table colgroup { display: none; }
-  .issue-stock .issue-stock-table table, .issue-stock .issue-stock-table tbody { display: block; }
-  .issue-stock .issue-stock-table :is(thead,thead tr) { display: block; padding: 0; border: 0; }
-  .issue-stock .issue-stock-table thead th:not(.issue-pick-all) { display: none; }
-  .planner-root .issue-stock .issue-stock-table table.t thead th.issue-pick-all { display: block; padding: .5rem; }
-  .issue-pick-all span { display: inline; }
-  .issue-stock .issue-stock-table tr {
-    position: relative; display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 0 .5rem;
-    padding-block: .65rem; border-top: 1px solid var(--hair);
-  }
-  .issue-stock .issue-stock-table tbody th, .issue-stock .issue-stock-table td { min-width: 0; overflow-wrap: anywhere; border: 0; }
-  .issue-stock .issue-stock-table [data-label] { text-align: left; }
-  .issue-stock .issue-stock-table [data-label]::before { content: attr(data-label); display: block; font-size: .75rem; color: var(--muted); }
-  .issue-stock .issue-stock-table .issue-wide, .issue-stock .issue-stock-table tbody th { grid-column: 1 / -1; }
-  .issue-stock .issue-stock-table :is(tbody th, td, td.n) { padding: .2rem .3rem; }
-  .issue-stock .issue-stock-table .issue-pick { position: absolute; z-index: 1; top: .3rem; right: 0; padding: .5rem; }
-  .issue-stock .issue-stock-table .zero { display: none; }
-  .planner-root .textlink { min-height: 36px; }
-  .issue-stock .issue-stock-table tbody th { position: static; z-index: auto; padding-right: 2.6rem; }
-}
-@container issue-plan (max-width: 560px) {
-  .issue-stock .issue-stock-table tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
-}
-
-.issue-stock .issue-stock-table tbody th small { font-weight: 400; letter-spacing: normal; }
-.issue-stock .issue-stock-table .zero { color: var(--muted); }
+.issue-fabric-list { list-style: none; margin: 0; padding: 0; }
+.issue-fabric-list li { padding-block: .45rem; }
+.issue-fabric-list li + li { border-top: 1px solid var(--hair); }
 .planner-root .textlink { border: 0; padding: 2px 0; background: none; color: var(--accent); font: inherit; font-weight: 550; text-align: left; cursor: pointer; }
 .planner-root .textlink:hover { text-decoration: underline; }
 .planner-root .drawer .dh .ellipsis + .small { overflow-wrap: anywhere; }
-.issue-stock .issue-stock-table thead small { font-size: .7rem; font-weight: 500; }
 
 /* Shared table behaviour: long lists scroll inside their own frame, always show that they do,
    and keep the column that names the row in view. */
 .planner-root input:is([type=checkbox],[type=radio]) { flex: none; min-width: 16px; min-height: 16px; }
-.issue-pick-all label { display: inline-flex; align-items: center; gap: 8px; }
-.issue-pick-all span { display: none; }
 .planner-root .tablewrap::-webkit-scrollbar { height: 9px; width: 9px; }
 .planner-root .tablewrap::-webkit-scrollbar-thumb { background: #cbd2da; border-radius: 9px; border: 2px solid var(--surface); }
 .planner-root table.t td.wrap { min-width: 150px; }
@@ -304,3 +259,130 @@
 .issue-facts > div { min-width: 96px; }
 .issue-facts dd { margin: 0; font-size: 1.1rem; }
 .planner-merch-export a[href*=".xlsx"]:not([href*="/export/preplan"]):not([href*="/export/lines.xlsx"]):not([href*="/export/lots.xlsx"]) { display: none; }
+
+/* Status tabs and dense lot tables of the planner. */
+.tabs-row { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.planner-root .tab-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 5px 12px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font: inherit; font-weight: 550; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.planner-root .tab-btn:hover { background: var(--surface-3); }
+.tabs-row .tab-btn.on { background: var(--accent-soft); color: var(--accent-text); }
+.tab-btn .cnt { min-width: 1.4em; padding: 0 5px; border-radius: 9px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; }
+.tab-btn.on .cnt { background: var(--accent); color: var(--accent-ink); }
+.planner-root .chip-btn { min-height: 30px; padding: 3px 11px; border: 1px solid var(--hair); border-radius: 999px; background: var(--surface); color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.planner-root .chip-btn.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.planner-root :is(.tab-btn,.chip-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.issue-head { position: sticky; top: 0; z-index: 12; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding: 12px 16px; }
+.issue-head h2 { font-size: 18px; line-height: 1.3; }
+.issue-facts { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 0; }
+.issue-facts dt { color: var(--muted); font-size: 12px; }
+.issue-facts dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.issue-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; border-bottom: 1px solid var(--hair); }
+.issue-bar .input { flex: 0 1 270px; min-width: 0; }
+.issue-reasons, .lots-filters { align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--hair); }
+.lots-filters .input { width: auto; min-width: 0; }
+.lots-filters .input.grow { flex: 1 1 220px; }
+.issue-lots > .clean-alert { margin: 8px 12px; }
+.issue-empty { padding: 26px 16px; color: var(--muted); }
+.issue-foot { padding: 10px 14px; border-top: 1px solid var(--hair); color: var(--ink-2); }
+.planner-root .issue-foot a, .planner-root .issue-table a:not(.btn) { color: var(--accent-text); font-weight: 550; }
+.issue-lots > .table-foot { align-items: center; }
+
+.planner-root .issue-table.tablewrap.max { max-height: max(420px, calc(100dvh - 330px)); overflow: auto; }
+.planner-root .issue-table table.t { width: 100%; }
+.planner-root .issue-table table.t :is(th,td) { padding: 7px 10px; vertical-align: top; white-space: normal; }
+.planner-root .issue-table table.t th { position: sticky; top: 0; z-index: 2; white-space: nowrap; }
+.planner-root .issue-table table.t td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.planner-root .issue-table table.t td.nowrap { white-space: nowrap; }
+.issue-table small { display: block; color: var(--muted); font-weight: 400; }
+.issue-table .issue-lot { min-width: 9.5rem; }
+.issue-table .issue-fabric { min-width: 11rem; }
+.issue-table .issue-cust { min-width: 8rem; }
+.issue-table .issue-state { min-width: 12rem; }
+
+.lots-table .issue-state { min-width: 7.5rem; }
+.lots-table .issue-lot { min-width: 8.5rem; }
+.issue-table .issue-act { text-align: right; white-space: nowrap; }
+.issue-table .issue-act .btn { white-space: nowrap; }
+
+/* The result of an action stays next to the button that started it. */
+.issue-note { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 6px 12px; border-radius: 8px; background: var(--good-soft, #e6f3ec); color: #205e42; }
+.issue-note.bad { background: #fae9ea; color: #941d2d; }
+.issue-by { margin-left: auto; }
+.issue-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.fabric-issues .issue-fabric strong { font-weight: 600; }
+.planner-root .issue-table table.t .issue-sub > td { padding: 4px 14px 10px; background: var(--surface-2); }
+.issue-sub ul { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,430px),1fr)); gap: 0 24px; margin: 0; padding: 0; list-style: none; }
+.issue-sub li { display: grid; grid-template-columns: 8.2rem minmax(0,1fr) minmax(0,1fr) 5rem; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--hair); overflow-wrap: anywhere; }
+.issue-sub .n { text-align: right; font-variant-numeric: tabular-nums; }
+.fill-result { display: grid; gap: 10px; padding: 12px 16px; border-left: 3px solid #23835a; }
+.fill-result p, .fill-result h3 { margin: 0; }
+.fill-result h3 { font-size: 13px; }
+.fill-lots, .fill-open { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.fill-lots { grid-template-columns: repeat(auto-fill,minmax(min(100%,460px),1fr)); gap: 4px 24px; }
+.fill-open span { display: block; color: var(--muted); }
+details > .fill-open { margin-top: 8px; }
+.lot-stock { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--hair); border-radius: 8px; }
+.lot-stock p { margin: 0; }
+.lot-acts { margin-bottom: 12px; }
+
+.approval-form :is(ul,p,fieldset) { margin: 0; }
+.approval-form fieldset { padding: 10px 12px; border: 1px solid var(--hair); border-radius: 8px; }
+.approval-form legend { padding: 0 4px; font-weight: 600; }
+.approval-lots { padding: 0; list-style: none; }
+.approval-lots li { padding: 6px 0; border-bottom: 1px solid var(--hair); }
+.approval-lots span { display: block; color: var(--muted); font-size: 12.5px; }
+.approval-pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 12px; }
+
+@media (max-width: 760px) {
+  .planner-root .tab-btn { min-height: 40px; }
+  .issue-head { position: static; padding: 12px; }
+  .issue-go { width: 100%; }
+  .issue-go .btn { flex: 1 1 0; min-height: 44px; }
+  .issue-go .btn.primary { flex-grow: 2; }
+  .issue-bar .input { flex: 1 1 100%; }
+}
+@container lots (min-width: 1131px) { .fabric-issues .issue-acts { flex-wrap: nowrap; } }
+/* The tables follow the room they have, not the window: the side menu takes a part of it. */
+.issue-lots { container: lots / inline-size; }
+@container lots (max-width: 1130px) {
+  .planner-root .issue-table table.t :is(th,td) { padding-inline: 6px; }
+  .issue-table :is(.issue-lot,.issue-cust) { min-width: 7rem; }
+  .issue-table .issue-fabric { min-width: 9rem; }
+  .issue-table .issue-state { min-width: 7rem; }
+  .planner-root .issue-table .issue-act .btn { padding-inline: 8px; }
+  .planner-root .lots-table td.nowrap { white-space: normal; }
+  .planner-root .issue-table .issue-acts { flex-wrap: wrap; }
+}
+@container lots (max-width: 975px) {
+  .planner-root .issue-table.tablewrap.max { max-height: none; overflow: visible; }
+  .planner-root .issue-table table.t, .planner-root .issue-table table.t tbody { display: block; }
+  .planner-root .issue-table table.t thead tr { display: block; }
+  .planner-root .issue-table table.t thead th { display: none; }
+  .planner-root .issue-table.picks table.t thead th.cb { display: flex; align-items: center; gap: 8px; position: static; width: auto; }
+  .issue-table.picks thead th.cb::after { content: 'Select all shown'; }
+  .planner-root .issue-table table.t tbody tr { position: relative; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 2px 10px; padding: 10px 12px; border-bottom: 1px solid var(--hair); }
+  .planner-root .issue-table table.t tbody td:not(#x) { position: static; min-width: 0; padding: 2px 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+  .planner-root .issue-table table.t tbody td:is(.issue-lot,.issue-fabric,.issue-cust,.issue-state,.issue-act) { grid-column: 1 / -1; }
+  .issue-table.picks .issue-lot { padding-right: 40px !important; }
+  .planner-root .issue-table table.t tbody td.cb:not(#x) { position: absolute; top: 4px; right: 4px; width: auto; padding: 10px; }
+  .issue-table tbody td:is(.n,.nowrap)[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; }
+  .issue-table .issue-act:empty { display: none; }
+  .issue-table .issue-act .btn { min-height: 40px; }
+  .issue-acts { justify-content: flex-start; }
+  .issue-by { margin-left: 0; }
+  .planner-root .issue-table table.t tbody .issue-sub { display: block; padding: 0; }
+  .issue-sub li { grid-template-columns: minmax(0,1fr) auto; }
+  .issue-sub li span:nth-of-type(2) { display: none; }
+}
+
+.machine-day { flex: 0 1 330px; min-width: 260px; }
+.machine-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; padding: 10px 14px; }
+@media (min-width: 1200px) { .planner-root .plan-facts { grid-template-columns: repeat(6,minmax(0,1fr)); } }
+.machine-head .mt8 { margin-top: 3px; }
+.machine-day .machine-date-controls { max-width: none; flex: none; }
+.order-search-actions { margin-bottom: 4px; }
+@media (min-width: 1051px) { .order-search-actions { position: absolute; right: 16px; bottom: 10px; margin: 0; z-index: 1; } }
+.planner-root .order-results table.t td a { white-space: nowrap; }
+.planner-root .preplan-page .toolbar { margin: 0; padding: 0; }
+.fill-result { scroll-margin-top: 96px; }
+@container lots (min-width: 600px) and (max-width: 975px) { .planner-root .issue-table table.t tbody tr { grid-template-columns: repeat(6,minmax(0,1fr)); } }

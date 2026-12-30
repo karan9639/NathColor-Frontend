@@ -1,6 +1,7 @@
 import { useAuth } from '@/hooks/useAuth';
 import { isAllPageSize, normalizePageSize, localPageSize, MAX_ALL_ROWS } from '@/utils/all-page-size';
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEntryState } from '@/hooks/use-entry-state';
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatCell, humanizeKey, isNumericLike, rowField, toNumber } from '@/utils/format';
@@ -22,11 +23,12 @@ function inferColumns(rows) {
 export function DataTable({ rows = [], columns, title, description, isLoading, isFetching, error, onRetry, searchable = true, exportName, toolbar, footer, emptyTitle = 'No records found', emptyDescription, onRowClick, maxHeight, mobileRow, serverPagination, serverSort, onServerSortChange, loadMore, controlledSort, onSortChange, filterKey, exportLabel = 'Export', }) {
     const {user} = useAuth();
     const mayExport = exportName && user?.permissions?.includes('export.reports');
-    const [query, setQuery] = useState('');
-    const [localSort, setLocalSort] = useState(null);
+    const keep = exportName || title, kept = (name) => keep ? `table:${keep}:${name}` : '';
+    const [query, setQuery] = useEntryState(kept('query'), '');
+    const [localSort, setLocalSort] = useEntryState(kept('sort'), null);
     const sort = serverPagination ? serverSort : onSortChange ? controlledSort : localSort;
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(50);
+    const [page, setPage] = useEntryState(kept('page'), 1);
+    const [pageSize, setPageSize] = useEntryState(kept('size'), 50);
     const [cellDetail, setCellDetail] = useState(null);
     const [exporting, setExporting] = useState(false);
     const exportInProgress = useRef(false);
@@ -97,11 +99,18 @@ export function DataTable({ rows = [], columns, title, description, isLoading, i
     const paginationBusy = Boolean(serverPagination?.disabled || isFetching || isLoading);
     // A remote table without an actual sort endpoint must not pretend to sort globally.
     const sortingEnabled = !serverPagination || typeof onServerSortChange === 'function';
-    useEffect(() => { if (filterKey !== undefined) setPage(1); }, [filterKey]);
+    // Only a changed filter goes back to page 1. A table that is opened again keeps the page it had.
+    const lastFilter = useRef(filterKey);
+    useEffect(() => { if (filterKey !== lastFilter.current) { lastFilter.current = filterKey; setPage(1); } }, [filterKey, setPage]);
     // Live updates to the current page should preserve the reader's position.
+    const lastViewport = useRef(null);
     useEffect(() => {
+        // Another page or filter starts at its first row. A table that has just been drawn is there already, or being restored.
+        const drawn = lastViewport.current;
+        lastViewport.current = viewportRef.current;
+        if (!drawn || drawn !== viewportRef.current) return;
         setScrollRow(0);
-        if (viewportRef.current) viewportRef.current.scrollTop = 0;
+        drawn.scrollTop = 0;
     }, [filterKey, deferredQuery, currentPage, pageSize, sort?.key, sort?.dir, serverPagination?.pagination?.currentPage, serverPagination?.pagination?.limit]);
 
     const partialExport = Boolean(serverPagination && remoteTotal > visible.length);

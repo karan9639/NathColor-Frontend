@@ -1,6 +1,6 @@
 import { Activity, BarChart3, Boxes, CalendarDays, ClipboardList, FileUp, LayoutDashboard, PackageOpen, Palette, Settings, Truck, Wrench } from 'lucide-react';
 import { STAGES } from './production-stages.js';
-import { JOBWORK_PATH, plannerHref, PLANNER_BASE } from '../planner/navigation.js';
+import { JOBWORK_PATH, plannerHref, PLANNER_BASE, PLANNER_TABS } from '../planner/navigation.js';
 
 export const IMPORT_SECTIONS = [
   ['Orders and planning', [
@@ -34,8 +34,7 @@ export const routeAccess = {
 
 const sections = {
   '/orders': [['All Orders','/orders'],['ERP Pendency','/orders/pendency'],['Order Book','/orders/all']],
-  [PLANNER_BASE]: [['Overview',PLANNER_BASE],['Dyeing Requirement',plannerHref('orders')],['Pre-plan',plannerHref('preplan')],['Machine plan',plannerHref('machine')],
-    ['Lots',plannerHref('lots')],['Issue plan',plannerHref('issue')],['Calendar',plannerHref('calendar')]],
+  [PLANNER_BASE]: PLANNER_TABS.map(([page,title])=>[title,plannerHref(page)]),
   '/production': [['Live board',plannerHref('live')],['Lot making',plannerHref('greige')],['Lab dip',plannerHref('labdip')],
     ['Dyeing',plannerHref('mes')],['Finishing',plannerHref('finishing')],['Quality',plannerHref('quality')],
     ['Re-dye',plannerHref('redye')],['History','/production/tracker']],
@@ -66,7 +65,8 @@ export function activeSection(path) {
   if (exact) return exact;
   if (path.startsWith('/orders/detail/')) return '/orders';
   if (path.startsWith('/job-cards/detail/')) return '/job-cards';
-  return path.match(/^\/planning\/jki-dyeing\/[^/]+/)?.[0] || path;
+  const page=path.match(/^\/planning\/jki-dyeing\/([^/]+)/)?.[1];
+  return page ? plannerHref(page) : path;
 }
 
 export const NAV_GROUPS = [

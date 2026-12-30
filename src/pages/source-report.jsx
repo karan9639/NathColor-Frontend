@@ -1,3 +1,4 @@
+import { useEntryRecord } from '@/hooks/use-entry-state';
 import {useOwners} from '@/components/merch/scope';
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router';
@@ -49,7 +50,6 @@ function SourceReport({kind,title}) {
   const {draft,setDraft,search,page,setPage,params:url,update}=useUrlSearch();
   const orderId = url.get('orderId') || undefined;
   const record = url.get('record') || undefined;
-  const [selection,setSelection] = useState(null);
   const snapshot=url.get('snapshot')||'';
   const dates={from:url.get('from')||'',to:url.get('to')||''};
   const limit=Number(url.get('limit'))||50;
@@ -70,6 +70,7 @@ function SourceReport({kind,title}) {
     downloadReport(route,format==='all'?{owners,workbook,snapshotId:params.snapshotId,importId:params.importId,export:'all'}:{...params,export:format},
       kind+(kind==='pendency'&&format!=='page'?'.xlsx':'.csv'))});
   const {data} = query;
+  const [selection,setSelection] = useEntryRecord('source:open',data?.rows,row => row._id ?? row.id ?? JSON.stringify(row));
   const columns = useMemo(() => [
     ...(data?.fields || []).map(key => {
       const link = !workbook && {orderId:orderHref,jobCardNo:jobCardHref}[key];
@@ -90,7 +91,7 @@ function SourceReport({kind,title}) {
       {hasWorkbook && <Button variant="outline" onClick={()=>update({workbook:workbook?null:'1',page:null,snapshot:null,sort:null,record:null})}>{workbook?'Current ERP':'Workbook history'}</Button>}
       {data?.canExport && data.pagination?.totalEntries>0 && <details className="relative">
         <summary className="cursor-pointer rounded-lg border border-border px-3 py-2 font-medium hover:bg-muted">Export</summary>
-        <div className="absolute right-0 z-10 mt-1 min-w-max rounded-lg border border-border bg-surface p-1 shadow-lg">
+        <div className="absolute left-0 sm:left-auto sm:right-0 z-10 mt-1 min-w-max rounded-lg border border-border bg-surface p-1 shadow-lg">
           {[['all','Export all'],['filtered','Export filtered records'],['page','Export current page']].map(([scope,label])=>
             <Button key={scope} variant="ghost" className="flex w-full justify-start" disabled={download.isPending}
               onClick={event=>{event.currentTarget.closest('details').open=false;download.mutate(scope);}}>{label}</Button>)}

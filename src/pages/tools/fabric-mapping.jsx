@@ -21,7 +21,9 @@ const kg = value => Number.isFinite(value) ? integer.format(value) + ' KG' : '�
 const deferredQuery = ['planner-fabric-review'];
 const linkButton = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-muted focus-visible:outline-2';
 const stockKey = row => JSON.stringify([row.sourceUnit, reviewKey(row.FabricId), reviewKey(row.FabricName)]);
-export const canMap = (can, row) => can({allowedRoles:row.sourceUnit === 'U-2' ? ['unit2','master'] : row.sourceUnit === 'U-3' ? ['unit3','master'] : []});
+// The same roles as the server (POST /greigestock).
+const u2Mappers = ['unit2','master','ppc'];
+export const canMap = (can, row) => can({allowedRoles:row.sourceUnit === 'U-2' ? u2Mappers : row.sourceUnit === 'U-3' ? ['unit3','master'] : []});
 
 function MappingStatus({ row }) {
     if (row.mappingConflict) return <Badge tone="warning">Check Mapping</Badge>;
@@ -101,7 +103,7 @@ function SaveMappingDialog({ row, target, targetId, onClose, onSaved }) {
     const close = () => { if (!save.isPending) onClose(); };
     return <Dialog open onOpenChange={open => { if (!open) close(); }} title={target ? 'Verify fabric match' : row.mappingConflict ? 'Resolve Conflict' : row.ERP_Name ? 'Edit Mapping' : 'Map Fabric'}
         description={row.sourceUnit + ' · ' + row.FabricName + (row.FabricId ? ' · '+row.FabricId : '')}
-        footer={<><Button variant="outline" onClick={close} disabled={save.isPending}>Back</Button><Button form="save-fabric" type="submit" disabled={!valid} loading={save.isPending}>Save</Button></>}>
+        footer={<><Button variant="outline" onClick={close} disabled={save.isPending}>Back</Button><Button form="save-fabric" type="submit" disabled={!valid} loading={save.isPending}>{save.isPending?"Saving and checking stock…":"Save mapping"}</Button></>}>
         <form id="save-fabric" className="space-y-4" onSubmit={event => { event.preventDefault(); if (valid && !save.isPending) save.mutate(); }}>
             <div className="rounded-lg bg-muted px-4 py-3 text-sm"><StockBalance row={row}/>{row.stockAsOf && <span className="ml-1 text-xs text-muted-foreground"> · {row.stockAsOf}</span>}</div>
             {!!row.approvedAliases?.length && <p className="break-words text-sm">Approved aliases · {row.approvedAliases.join(' · ')}</p>}
@@ -187,7 +189,7 @@ function AllFabricMappings() {
     </>;
 }
 
-function CandidateDialog({ target, targetId, onClose, onSaved }) {
+export function CandidateDialog({ target, targetId, onClose, onSaved }) {
     const { can } = useAuth();
     const [search, setSearch] = useState('');
     const [selected, setSelected] = useState(null);
@@ -195,9 +197,9 @@ function CandidateDialog({ target, targetId, onClose, onSaved }) {
     const mappings = useQuery({queryKey:mappingQuery,staleTime:15000,queryFn:inventoryService.fabricMappings});
     const candidates = useMemo(() => mappingCandidates((mappings.data ?? []).filter(row => row.sourceUnit === 'U-2'), target, typed,targetId), [mappings.data, target, typed,targetId]);
     if (selected) return <SaveMappingDialog key={stockKey(selected)} row={selected} target={target} targetId={targetId} onClose={() => setSelected(null)} onSaved={onSaved}/>;
-    return <Dialog open onOpenChange={open => { if (!open) onClose(); }} title="Match fabric" description={[target,targetId].filter(Boolean).join(' · ')} className="sm:max-w-2xl">
+    return <Dialog open onOpenChange={open => { if (!open) onClose(); }} title="Map fabric" description={[target,targetId].filter(Boolean).join(' · ')} className="sm:max-w-2xl">
         <div className="space-y-4">
-            {!can({allowedRoles:['unit2','master']}) && <p>Ask a U-2 stock user or administrator to save the match.</p>}
+            {!can({allowedRoles:u2Mappers}) && <p role="note" className="rounded-lg bg-accent-soft p-3 text-sm">Your account can look up fabrics but not save a mapping. Ask a PPC, U-2 stock, master data or administrator account to save it, or confirm the material instead.</p>}
             <Field label="Search U-2 IDs, names, and aliases" htmlFor="match-search"><Input id="match-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Fabric ID, name, or alias"/></Field>
             {!typed.trim() && <h3 className="font-semibold">Suggested matches</h3>}
             {mappings.isPending ? <LoadingState label="Loading stock names…"/> : mappings.isError ? <ErrorState message={errorMessage(mappings.error)} onRetry={() => mappings.refetch()}/> :
@@ -230,7 +232,7 @@ const requiredColumns = [
 ];
 function PlannerFabricReview({ scope, requestedFabric, requestedId }) {
     const {can}=useAuth();
-    const allowed=can({allowedRoles:['unit2','master']});
+    const allowed=can({allowedRoles:u2Mappers});
     const issueScope = scope === 'issue';
     const review = useQuery({queryKey:[...deferredQuery,scope],queryFn:({signal}) => readReview(scope,signal),staleTime:0,refetchInterval:({state:{data:d}})=>d?.issue?.stale || d?.stockSynced===false || d?.issue?.stockSynced===false ? 10000 : false});
     const [selection, setSelection] = useState(allowed&&requestedFabric?{fabric:requestedFabric,fabricId:requestedId}:null);
@@ -253,7 +255,7 @@ function PlannerFabricReview({ scope, requestedFabric, requestedId }) {
         <PageHeader title="Fabric Mapping" description={issueScope ? 'Unresolved fabrics on the selected issue day.' : 'Unresolved fabrics in the displayed shortage horizon.'}
             actions={<WorkspaceBack fallback={back}/>}/>
         {review.isPending ? <LoadingState label="Loading required fabrics…"/> : review.isError ? <ErrorState message={errorMessage(review.error)} onRetry={() => review.refetch()}/> :
-            !report?.ok ? <Panel><EmptyState title="Verify greige stock" description={report?.error || 'Open Planning Data to review the stock reports.'} action={<Link className={linkButton} to="/planning/jki-dyeing/nath">Planning Data</Link>}/></Panel> : <>
+            !report?.ok ? <Panel><EmptyState title="Verify greige stock" description={report?.error || 'Open the planner Overview to review the stock reports.'} action={<Link className={linkButton} to="/planning/jki-dyeing/nath">Planner overview</Link>}/></Panel> : <>
                 {(saved.size > 0 || stale) && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
                     <p>{saved.size > 0 ? 'Mapping saved. Stock availability is checked separately.' : 'Saved stock review. Generate a current plan before issuing.'}</p>
                     <Link className={linkButton} to="/planning/jki-dyeing/nath">Re-plan<ArrowRight aria-hidden="true" size={16}/></Link>

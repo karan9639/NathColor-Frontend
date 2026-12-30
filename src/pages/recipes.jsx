@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useEntryState, useEntryRecord } from '@/hooks/use-entry-state';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw, Search, X } from 'lucide-react';
@@ -30,11 +31,10 @@ const columns = [
 ];
 
 export default function RecipesPage() {
-  const [draft, setDraft] = useState('');
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(50);
-  const [selected, setSelected] = useState(null);
+  const [search, setSearch] = useEntryState('recipes:search', '');
+  const [draft, setDraft] = useState(search);
+  const [page, setPage] = useEntryState('recipes:page', 1);
+  const [limit, setLimit] = useEntryState('recipes:limit', 50);
 
   const query = useQuery({
     queryKey:['recipe-records',search,page,limit],
@@ -46,6 +46,7 @@ export default function RecipesPage() {
   const tableRows = useMemo(() => rows.map((raw) => ({
     ...recipeDisplay(raw), recordKey:raw.recordKey, raw,
   })), [rows]);
+  const [selected, setSelected] = useEntryRecord('recipes:open', tableRows, row => row.recordKey);
   const apply = (event) => {
     event.preventDefault();
     setPage(1);
@@ -74,7 +75,7 @@ export default function RecipesPage() {
       </form>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Stat label={search ? 'Matching ERP records' : 'Imported ERP records'}
-          value={query.isLoading || query.error ? '—' : (query.data?.pagination?.totalEntries ?? 0).toLocaleString('en-IN')} tone="primary" />
+          value={query.isLoading || query.error ? '—' : (query.data?.pagination?.totalEntries ?? 0).toLocaleString('en-IN')} />
         <Stat label="Rows in selected page" value={query.isLoading || query.error ? '—' : rows.length.toLocaleString('en-IN')} />
       </div>
       <Panel className="px-4 py-3 text-sm text-muted-foreground">

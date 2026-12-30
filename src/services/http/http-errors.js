@@ -91,12 +91,16 @@ async function sendPlannerRequest(url, options) {
     return result;
 }
 
+// The newest planner data this tab has saved itself (see the live updates in the planner).
+export const ownSave={rev:0};
+
 async function requestOnce(url, options) {
     const method=options.method || 'GET';
     const fileUpload=options.body instanceof Blob || !!options.headers?.['x-file-name'];
     const signal=options.signal || AbortSignal.timeout(fileUpload ? 600000 : 60000);
     try {
         const response=await fetch(url,{credentials:'same-origin',...options,signal});
+        ownSave.rev=Math.max(ownSave.rev,Number(response.headers?.get?.('x-planner-rev')) || 0);
         return await readPlannerResponse(response,{url,method});
     } catch (error) {
         return {ok:false,offline:true,timedOut:error?.name==='TimeoutError' || undefined,error:httpFailureMessage({url,method,code:error?.name==='TimeoutError'?'ETIMEDOUT':undefined})};

@@ -1,3 +1,4 @@
+import { useEntrySelection } from '@/hooks/use-entry-state';
 import {useOwners} from '@/components/merch/scope';
 import {OrderActions} from '@/components/merch/request-dialog';
 import { ExpandableDetails } from '@/components/ui/expandable-details';
@@ -16,7 +17,8 @@ import { formatDate, formatNumber } from '@/utils/format';
 import { useUrlSearch } from '@/hooks/use-workspace-query';
 import { WorkspaceLink } from './workspaces';
 import { downloadReport } from '@/services/report-download';
-import { readOrderHoldEligibility, saveOrderHold } from '@/services/order-holds.service';
+import { readOrderHoldEligibility } from '@/services/order-holds.service';
+import { OrderHold } from '@/components/planning/hold-dialog';
 
 const options = {headers:{'x-jki':'1'},timeout:120_000};
 const fields=[['customer','Customer'],['brand','Brand'],['fabric','Fabric'],['colour','Colour'],
@@ -34,10 +36,9 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
   const sort=url.get('sort'),dir=url.get('dir');
   const filters=Object.fromEntries(fields.map(([key])=>[key,pendency?url.get(key)||'':'']));
   const filterToken=JSON.stringify(filters);
-  const [selected,setSelected] = useState([]);
+  const [selected,setSelected] = useEntrySelection('orders:picked',()=>[],JSON.stringify([search,status,classification,canPlan,filterToken,owners,url.get('segment'),url.get('customerId'),url.get('team')]));
   const [action,setAction] = useState('');
   const [preview,setPreview] = useState(null);
-  const [reason,setReason] = useState('');
   const activeWrite = useRef(false);
   const segment=url.get('segment'),customerId=url.get('customerId'),team=url.get('team');
   const params = {owners,segment,customerId,team,search,status,page,limit,sort,dir,classification,...filters,view:pendency?'pendency':undefined};
@@ -52,11 +53,9 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
   });
   const canChangeHold = action => !eligibility.isPending && !eligibility.isError && eligibility.data?.some(row=>!row[action]);
   const holdReason = action => eligibility.data?.find(row=>row[action])?.[action] || 'Checking selected orders…';
-  useEffect(()=>setSelected([]),[search,status,classification,canPlan,filterToken,owners,segment,customerId,team]);
   const write = useMutation({mutationFn:async operation => {
     if (operation === 'preview') return (await plannerHttp.post('/nath/pendency/selected-preview',{ids:selected},options)).data;
     if (operation === 'generate') return (await plannerHttp.post('/nath/pendency/generate',{},options)).data;
-    if (operation === 'hold' || operation === 'release') return saveOrderHold(selected,operation,reason.trim());
     const query = new URLSearchParams({all:'1',limit:'500'});
     for (const id of selected) query.append('oid',id);
     const {data} = await plannerHttp.get('/plan/lines?'+query,options);
@@ -64,16 +63,14 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
     const valid = new Set(data.rows.filter(row => row.selectable).map(row => String(row.oid).toUpperCase()));
     const blocked = selected.filter(id => !valid.has(id));
     if (blocked.length) throw new Error('Review these orders in the Machine Plan before changing them. '+blocked.join(', '));
-    const body = {ids:selected,revision:data.revision,action:operation,reason:reason.trim()};
+    const body = {ids:selected,revision:data.revision,action:operation};
     return (await plannerHttp.post('/plan/orders/bulk',body,options)).data;
   },onSuccess:(result,operation) => {
     if (operation === 'preview') {setPreview(result);return;}
     setAction('');
-    setReason('');
     void cache.invalidateQueries({queryKey:['unified-orders']});
     void cache.invalidateQueries({queryKey:['workspace-order']});
     void cache.invalidateQueries({queryKey:['order-hold-eligibility']});
-    if (result.changed) setSelected(ids=>ids.filter(id=>!result.changed.includes(id.toUpperCase())));
   },onSettled:() => {activeWrite.current = false;}});
   const download=useMutation({mutationFn:()=>downloadReport('/workspaces/sources/pendency',
     {owners,search,status,classification,sort,dir,...filters,export:'xlsx'},'order-pendency.xlsx')});
@@ -109,7 +106,7 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
     {key:'planning',label:'Status',render:orderStatus},
   ];
   return <>
-    <PageHeader title={pendency?'Pendency':'All Orders'} actions={<div className="flex flex-wrap items-center gap-3">
+    <PageHeader title={pendency?'ERP Pendency':'All Orders'} actions={<div className="flex flex-wrap items-center gap-3">
       {pendency && upload}
       {pendency && <WorkspaceLink to={sourceHref('pendency')}>Report and history</WorkspaceLink>}
       {pendency && can({permission:'export.reports'}) && <Button variant="outline" size="sm"
@@ -159,7 +156,7 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
       <Button variant="outline" size="sm" disabled={write.isPending} onClick={() => submit('preview')}>Plan Selected Orders</Button>
       <Button variant="outline" size="sm" disabled={write.isPending} onClick={() => setAction('prioritize')}>Prioritize in Pre-plan</Button>
       <span title={!canChangeHold('hold')?holdReason('hold'):undefined}><Button variant="outline" size="sm" disabled={write.isPending || !canChangeHold('hold')} onClick={() => setAction('hold')}>Hold</Button></span>
-      <span title={!canChangeHold('release')?holdReason('release'):undefined}><Button variant="outline" size="sm" disabled={write.isPending || !canChangeHold('release')} onClick={() => submit('release')}>Release hold</Button></span>
+      <span title={!canChangeHold('release')?holdReason('release'):undefined}><Button variant="outline" size="sm" disabled={write.isPending || !canChangeHold('release')} aria-haspopup="dialog" onClick={() => setAction('release')}>Release hold</Button></span>
       <Button variant="ghost" size="sm" onClick={() => setSelected([])}>Clear selection</Button>
       {eligibility.isError && <span role="alert" className="text-sm text-danger">{errorMessage(eligibility.error)}</span>}
       {eligibility.data && !canChangeHold('hold') && !canChangeHold('release') && <span className="text-sm text-muted-foreground">{holdReason('hold')}</span>}
@@ -167,13 +164,9 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
     {write.isError && !action && <ErrorState message={errorMessage(write.error)}/>}
     {download.isError && <ErrorState message={errorMessage(download.error)} onRetry={download.mutate}/>}
     {write.isSuccess && write.variables!=='preview' && <div role="status" className="space-y-1 rounded-xl border border-border bg-surface p-3 text-sm">
-      <p>{write.data.changed ? write.data.n+' orders '+(write.variables==='hold'?'placed on hold.':'released.')+' '+(write.data.planError || '') : write.data.unchanged ? 'Existing FIRST or fixed-date priorities retained. ' : write.data.draftOnly ? 'Draft forecast available. '+(write.data.productionReason || '') :
+      <p>{write.data.unchanged ? 'Existing FIRST or fixed-date priorities retained. ' : write.data.draftOnly ? 'Draft forecast available. '+(write.data.productionReason || '') :
         write.variables === 'generate' ? 'Plan generated. ' : write.data.replanned ? 'Changes saved and the plan refreshed. ' : 'Changes saved. '+(write.data.error || '')+' '}
       <WorkspaceLink to={plannerHref(write.data.draftOnly ? 'machine/draft' : 'machine')}>{write.data.draftOnly ? 'Open draft and review' : 'Open Machine Plan'}</WorkspaceLink></p>
-      {write.data.skipped?.length>0 && <details open>
-        <summary>{write.data.skipped.length} orders could not be changed</summary>
-        <ul className="mt-1 space-y-1">{write.data.skipped.map(row=><li key={row.id}>{row.id} · {row.reason}</li>)}</ul>
-      </details>}
     </div>}
     <DataTable rows={query.data?.rows || []} columns={columns} searchable={false}
       isLoading={query.isPending} isFetching={query.isFetching} error={query.isError ? errorMessage(query.error) : undefined} onRetry={query.refetch}
@@ -204,13 +197,13 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
         <DataTable rows={preview.lots} searchable={false} columns={[{key:'ref',label:'Lot'},{key:'mc',label:'Machine'},{key:'fabric'},{key:'kg',label:'Batch KG'},{key:'stock',label:'U-2 stock'}]}/>
       </div>}
     </Dialog>
-    <Dialog title={action==='hold' ? 'Hold selected orders' : 'Prioritize selected orders'} open={!!action} onOpenChange={open => {if (!open && !write.isPending) setAction('');}}>
-      <form className="flex flex-col items-start gap-3" onSubmit={e => {e.preventDefault();submit(action);}}>
-        {action==='hold' ? <Input aria-label="Reason for hold" placeholder="Reason for hold" required value={reason} onChange={e => setReason(e.target.value)}/> :
-          <p className="text-sm">Mark {selected.length} selected orders FIRST where possible and recalculate the full plan. Existing fixed dye dates and issued commitments are preserved.</p>}
-        {write.isError && <ErrorState message={errorMessage(write.error)}/>}
-        <Button type="submit" loading={write.isPending} disabled={action==='hold' && !reason.trim()}>{action==='hold' ? 'Save hold' : 'Save priority'}</Button>
-      </form>
+    {(action==='hold' || action==='release') && <OrderHold ids={selected} action={action} onClose={()=>setAction('')}
+      onSaved={result=>setSelected(ids=>ids.filter(id=>!result.changed?.includes(id.toUpperCase())))}/>}
+    <Dialog title="Prioritize selected orders" open={action==='prioritize'} closeDisabled={write.isPending} onOpenChange={open => {if (!open && !write.isPending) setAction('');}}
+      footer={<><Button variant="outline" disabled={write.isPending} onClick={()=>setAction('')}>Cancel</Button>
+        <Button loading={write.isPending} onClick={()=>submit('prioritize')}>{write.isPending?'Saving and updating the plan…':'Mark '+selected.length+' FIRST'}</Button></>}>
+      <p className="text-sm">The selected orders get the earliest suitable slot. Fixed dye dates and issued lots stay as they are.</p>
+      {write.isError && <ErrorState message={errorMessage(write.error)}/>}
     </Dialog>
   </>;
 }

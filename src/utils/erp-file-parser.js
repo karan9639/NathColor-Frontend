@@ -17,6 +17,26 @@ export function reportHeaders(def) {
   if (def.endpoint === '/upload-recipe') return ['Jobcard No.', 'Manual Lot No.', 'Item Name'];
   return [];
 }
+// ERP reports share most of their columns (Order ID, Customer, Item), so a report chosen under the wrong import can look
+// valid and overwrite lines with another report's values. The printed title, or a column only that report has, tells them apart.
+const KNOWN_REPORTS = [
+  { kind: 'pendency', name: 'Customer Wise Order Pendency', title: 'customerwiseorderpendency', columns: ['Despatch Quantity', 'Balance Quantity'] },
+  { kind: 'dyeing', name: 'Dyeing Schedules', title: 'dyeingschedulesstatus', columns: ['Dyeing Schedule No.', 'Order ID'] },
+  { kind: 'closing', name: 'Closed Job Cards', title: 'closedjobcard', columns: ['Job Card No.', 'Job Card Closed Date'] },
+  { kind: 'opening', name: 'Open Job Cards', title: 'openjobcard' },
+  { kind: 'orderbook', name: 'Order Book', title: 'orderbook' },
+  { kind: 'dispatch', name: 'Dispatch Register', title: 'despatchdetails' },
+];
+const importKind = def => def.backend || { '/insertJobCards': 'opening', '/insertClosedJobCards': 'closing', '/insertDispatch': 'dispatch' }[def.endpoint] || '';
+export function assertReportKind(tables, def) {
+  const own = importKind(def);
+  const rows = tables.slice(0, 4).flatMap(table => (table || []).slice(0, 12)).map(row => row.map(headerKey));
+  // A title stands alone in its row; the same words inside a data row mean nothing.
+  const known = KNOWN_REPORTS.find(({ title }) => rows.some(row => row.filter(Boolean).length <= 3 && row.some(cell => cell.startsWith(title))))
+    ?? (['orderbook', 'opening'].includes(own) && KNOWN_REPORTS.find(({ columns }) => columns && rows.some(row => columns.every(name => row.includes(headerKey(name))))));
+  if (known && known.kind !== own)
+    throw new Error(`This file is the ${known.name} report. Upload it under Imports › ${known.name}.`);
+}
 export const LEGACY_RECIPE_HEADERS = ['REGNO', 'SHADE', 'QUALITY'];
 
 export function findReportTable(tables, alternatives) {
@@ -94,7 +114,10 @@ export async function parseERPFile(file, def, { readWorkbook, readHtmlTables, pa
     names = tables.map((_,i)=>`HTML table ${i+1}`);
   } else {
     if (parseWorkbook) return parseWorkbook(file);
-    const book = await readWorkbook(file, def);
+    const book = await readWorkbook(file, def).catch(error => {
+      throw /password|encrypt/i.test(error?.message) && isOle ? error
+        : new Error('This Excel file is damaged or incomplete. Export the report from the ERP again.', { cause: error });
+    });
     const sheetNames = Array.isArray(book?.sheetNames) ? book.sheetNames : [];
     if (!sheetNames.length) throw new Error('The Excel workbook contains no readable worksheets.');
     if (def.knittingFormat && def.sheet && !sheetNames.some(x => x.trim().toUpperCase() === def.sheet.toUpperCase())) {
@@ -112,6 +135,7 @@ export async function parseERPFile(file, def, { readWorkbook, readHtmlTables, pa
   if (!tables.length || !tables.some(t => Array.isArray(t) && t.length)) {
     throw new Error('No readable ERP table was found in the selected file.');
   }
+  if (!def.knittingFormat) assertReportKind(tables, def);
   const stockReportUnit = cells => {
     const units=[...new Set(cells.flat().flatMap(value=>String(value??'').toUpperCase().match(/\(U-[123]\)/g)||[]))];
     if(units.length>1)throw new Error('The stock report contains conflicting unit headings.');

@@ -13,7 +13,7 @@
 /* ==================================================================== 1.5.1: Jasmine house style
    Jasmine Knitting Industries design system: Jasmine red #D70F16, ink #1D1D1F, grey #6E6E73, hairline #E5E5EA,
    paper #F5F5F7, red label (eyebrow) over a bold title, Inter. Red = act / key number / problem; information is neutral. */
-@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;src:url(/brand/InterVariable.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;src:url(../assets/fonts/inter-latin.woff2) format("woff2")}
 .planner-root{--font:"Inter",Arial,"Helvetica Neue",sans-serif;
   --page:#F5F5F7;--surface:#FFFFFF;--surface-2:#F5F5F7;--surface-3:#E8E8ED;
   --ink:#1D1D1F;--ink-2:#424245;--muted:#6E6E73;--hair:#E5E5EA;--border:#0000000f;
@@ -103,8 +103,8 @@ h1{letter-spacing:-.022em}
 .glance .v{font-weight:800;letter-spacing:-.02em}
 .step .ttl{font-weight:700}
 
-/* tables: soft-red heading row with red bold text, hairline rules */
-table.t th,.mgrid th{background:var(--th-bg);color:var(--th-ink);font-weight:700;border-bottom-color:var(--hair)}
+/* tables: the same quiet heading row as the tables outside the planner. Red stays for actions and problems */
+table.t th,.mgrid th{background:var(--surface-2);color:var(--ink-2);font-weight:600;border-bottom-color:var(--hair)}
 table.t tr.sel td{background:var(--sel)}
 
 /* information is neutral (red = act / problem) */
@@ -604,7 +604,7 @@ table.gs-t tr.gs-tot td{background:var(--surface-2);border-top:2px solid var(--h
 }
 
 /* Advanced Orders workbench: one compact responsive search surface. */
-.order-search-card{padding:16px}.order-search-card h3{margin:0}.order-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:12px}.order-filters .input{width:100%;min-width:0;max-width:100%}.order-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}.order-stat{padding:12px;display:flex;flex-direction:column;gap:5px;min-width:0}.order-stat strong{font-size:20px;font-variant-numeric:tabular-nums}.order-actions{padding:10px;align-items:center}.order-results .t{min-width:1600px}.order-results td{white-space:normal;min-width:75px}.order-results td:first-child{min-width:32px}.order-results td:nth-child(2),.order-results td:nth-child(6),.order-results td:nth-child(7){min-width:140px}.order-id-preview{max-height:100px;overflow:auto;overflow-wrap:anywhere;margin-top:5px}.order-bulk-rows{max-height:44vh;overflow:auto}.order-bulk-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(80px,.6fr);gap:10px;padding:10px 0;border-bottom:1px solid var(--line,#ddd)}.order-bulk-row .input{width:100%;min-width:0}.orders-workbench .table-foot .input{width:auto}.orders-workbench .table-foot{padding:10px}.orders-workbench .card{min-width:0}@media(max-width:1050px){.order-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.order-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:560px){.order-filters{grid-template-columns:1fr}.order-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.order-bulk-row{grid-template-columns:1fr}.order-actions .btn{flex:1 1 auto}.order-search-card{padding:12px}}
+.order-search-card{position:relative;padding:12px 16px}.order-search-actions{justify-content:flex-end}.order-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px;margin-top:2px}.order-filters .input{width:100%;min-width:0;max-width:100%}.order-summary{display:flex;flex-wrap:wrap;gap:4px 24px;padding:0 4px}.planner-root .order-stat{display:flex;align-items:baseline;gap:6px;padding:0;border:0;background:none;box-shadow:none}.order-stat strong{font-size:15px;font-variant-numeric:tabular-nums}.order-actions{padding:10px;align-items:center}.order-results .t{min-width:1600px}.order-results td{white-space:normal;min-width:75px}.order-results td:first-child{min-width:32px}.order-results td.n{font-variant-numeric:tabular-nums;white-space:nowrap}.order-results td:nth-child(2),.order-results td:nth-child(6),.order-results td:nth-child(7){min-width:140px}.order-id-preview{max-height:100px;overflow:auto;overflow-wrap:anywhere;margin-top:5px}.order-bulk-rows{max-height:44vh;overflow:auto}.order-bulk-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(80px,.6fr);gap:10px;padding:10px 0;border-bottom:1px solid var(--line,#ddd)}.order-bulk-row .input{width:100%;min-width:0}.orders-workbench .table-foot .input{width:auto}.orders-workbench .table-foot{padding:10px}.orders-workbench .card{min-width:0}@media(max-width:1050px){.order-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){.order-bulk-row{grid-template-columns:1fr}.order-actions .btn{flex:1 1 auto}.order-search-card{padding:12px}}
 
 .snapshot-verify { padding: 8px; border: 1px solid var(--border, #ddd); border-radius: 8px; }
 .snapshot-verify input[type=date] { display:block; width:100%; margin-top:5px; min-height:34px; box-sizing:border-box; color:inherit; }
@@ -843,3 +843,6 @@ table.gs-t tr.gs-tot td{background:var(--surface-2);border-top:2px solid var(--h
 .club-basics{margin:8px 0;padding-left:18px;list-style:disc}
 @media(max-width:760px){.rb-row{grid-template-columns:minmax(0,1fr)}.rb-kinds,.class-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.rb-kind{padding:8px 10px;overflow-wrap:anywhere}.rb-kind .small:not(.bold){display:none}.rb-suggest li{flex-direction:column;align-items:stretch}}
 .load-rows{display:grid;gap:10px;padding:16px;min-height:148px;align-content:start}.load-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.load-row{height:20px;border-radius:6px;background:var(--hair);animation:load-pulse 1.4s ease-in-out infinite}@keyframes load-pulse{50%{opacity:.45}}@media (prefers-reduced-motion:reduce){.load-row{animation:none}}
+.planner-root .file-choice{position:relative;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.planner-root .file-choice input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.planner-root .file-choice:focus-within{outline:2px solid var(--accent);outline-offset:2px}

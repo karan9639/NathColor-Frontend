@@ -170,7 +170,8 @@ export async function importFileInSession({ module, rows, chunkSize = 2000, file
                 } catch (error) { failure ??= error; }
             }
         }
-        await Promise.all([upload(),upload()]);
+        // Every part waits for the database several times, so four travel together.
+        await Promise.all([upload(),upload(),upload(),upload()]);
         if (failure) {
             if (!transient(failure)) throw failure;
             throw new Error(`Connection interrupted after ${done} of ${total} rows were confirmed. Retry the same file to resume.`);

@@ -412,13 +412,13 @@ function ImportPage({ def, kind }) {
               }}>Download Job Card issues</Button>
               <ul className="max-h-64 overflow-auto">{result.skippedRows.map((x,i)=><li key={i}>{x.orderId && 'Order '+x.orderId+' · '}{x.reason}</li>)}</ul>
             </details>}
-            <div className="mt-2"><Link className="font-medium text-primary hover:underline" to="/planning/jki-dyeing">Open Planning Overview</Link></div>
+            <div className="mt-2"><Link className="font-medium text-primary hover:underline" to="/planning/jki-dyeing">Open planner overview</Link></div>
           </div>}
           {isGreige && <div role="status" className="rounded-lg border border-border bg-surface p-4 text-sm">
             <p className="font-semibold">{result.duplicateReport ? 'This stock report was already imported' : result.stockComplete ? 'Full stock report saved' : 'Stock updated. Items not in this report were kept'}</p>
             <p className="mt-1 text-muted-foreground">{result.totalItems} current records · {result.created} added · {result.updated} updated · {result.unchanged} unchanged{result.stockComplete ? '' : ` · ${result.retained} kept from earlier reports`}.</p>
             <p className="mt-1 text-muted-foreground">{result.note}</p>
-            <div className="mt-2"><Link className="font-medium text-primary hover:underline" to="/planning/jki-dyeing">Open Planning Overview</Link></div>
+            <div className="mt-2"><Link className="font-medium text-primary hover:underline" to="/planning/jki-dyeing">Open planner overview</Link></div>
           </div>}
           {!isGreige && !def.fullOpeningSnapshot && <div role="status" className="rounded-lg border border-border bg-surface p-3 text-sm"><p className="font-medium">{result.message || 'Import complete.'}</p><div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">{summarize(Object.fromEntries(Object.entries(result).filter(([key,value])=>key!=='message' && (typeof value==='number' || Array.isArray(value))))).map(([label,value])=><Stat key={label} label={label} value={value}/>)}</div></div>}
           {errorRows.length > 0 && <DataTable rows={errorRows} columns={Object.keys(errorRows[0]).map((key) => ({ key, label: key }))} title="Rejected rows" exportName="import-errors"/>}

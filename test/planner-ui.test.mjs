@@ -58,14 +58,16 @@ test('a double click sends a write once; other writes and later ones are sent', 
 });
 
 test('the lot panel lists each order once and links to its requirement', async t => {
-  const { default: Panel, lotOrders } = await vite.ssrLoadModule('/src/planner/issue-lot-panel.jsx');
+  const { default: Panel } = await vite.ssrLoadModule('/src/planner/issue-lot-panel.jsx');
+  const { lotOrders } = await vite.ssrLoadModule('/src/planner/lot-hold.jsx');
   assert.deepEqual(lotOrders({ oidList: ['1', 1, '', '2'] }), ['1', '2']);
   globalThis.window = { location: { pathname: '/', search: '', hash: '' }, scrollX: 0, scrollY: 0, history: { state: null } };
   t.after(() => { delete globalThis.window; });
   const Drawer = ({ children, footer }) => h('div', null, children, footer);
-  const html = renderToString(h(MemoryRouter, null, h(Panel, { lot: { ref: 'L1', oidList: ['190001', '190002'], kg: 10 }, Drawer, Swatch: () => null, canEdit: true, request: async () => ({ rows: [] }), reload() {}, date: String, onHold() {}, onClose() {} })));
-  assert.match(html, /href="\/planning\/jki-dyeing\/orders\?q=190001"/);
-  assert.match(html, /Select every order of this lot/);
+  const html = renderToString(h(MemoryRouter, null, h(Panel, { lot: { ref: 'L1', oidList: ['190001', '190002'], kg: 10 }, Drawer, Swatch: () => null, canEdit: true, request: async () => ({ rows: [] }), reload() {}, date: String, onClose() {} })));
+  assert.match(html, /href="\/orders\/detail\/190001"/);
+  // One Hold decides its scope in the dialog, so the panel has no second selection of orders.
+  assert.doesNotMatch(html, /Select every order of this lot/);
 });
 
 const childKeys = node => [node.props.children].flat(9).filter(Boolean).map(child => child.key);

@@ -132,7 +132,7 @@ export default function DyeingProgramsPage() {
   const updateLimit = (limit) =>
     setParams((previous) => ({ ...previous, page: 1, limit }));
   const applyFilters = (next) =>
-    setParams((previous) => ({ ...next, limit: previous.limit, page: 1 }));
+    setParams((previous) => ({ ...next, limit: previous.limit, sort: previous.sort, dir: previous.dir, page: 1 }));
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -174,7 +174,6 @@ export default function DyeingProgramsPage() {
               ? "—"
               : formatNumber(summary.scheduledKgs)
           }
-          tone="primary"
         />
         <Stat
           label="Job-carded KG "
@@ -204,6 +203,8 @@ export default function DyeingProgramsPage() {
         onRetry={() => query.refetch()}
         searchable={false}
         isFetching={query.isFetching}
+        serverSort={params.sort ? { key: params.sort, dir: params.dir } : null}
+        onServerSortChange={(next) => setParams((previous) => ({ ...previous, page: 1, sort: next?.key, dir: next?.dir }))}
         serverPagination={{
           pagination,
           disabled: query.isFetching,

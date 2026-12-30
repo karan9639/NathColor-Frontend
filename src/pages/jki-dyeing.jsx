@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router';
 import { PlannerRuntime } from '@/planner/views';
 import { plannerDestination, plannerRoute } from '@/planner/navigation';
+import { PlanStatusBar } from '@/components/planning/plan-status';
 import { captureReturnState, useWorkspaceScroll } from '@/components/ui/workspace-navigation';
 import resultsStyles from '@/planner/production-results.css?url';
 import plannerStyles from '@/planner/views.css?url';
@@ -24,7 +25,7 @@ class PlannerBoundary extends Component {
 export default function JkiDyeingPage({page,embedded=false}) {
   const host = useRef(null);
   const [mount, setMount] = useState(null);
-  const scrollPane=useCallback(()=>mount?.querySelector('.planner-scroll'),[mount]);
+  const scrollPane=useCallback(()=>mount,[mount]);
   useWorkspaceScroll(scrollPane,'planner');
   const location = useLocation();
   const navigate = useNavigate();
@@ -55,6 +56,7 @@ export default function JkiDyeingPage({page,embedded=false}) {
   return (
     <section className={'jki-workspace flex min-h-0 min-w-0 flex-col'+(embedded?' jki-inline':'')}
       aria-label={page==='jobwork'?'Jobwork workspace':'JKI Dyeing Planner workspace'}>
+      {!embedded && ['orders','preplan','machine','calendar','lots'].includes(route.page) && <PlanStatusBar/>}
       <div ref={host} className="jki-react-host" />
       {mount && createPortal(<PlannerBoundary path={location.pathname + location.search}><PlannerRuntime route={route} onNavigate={navigatePlanner} onNavigateHost={navigateHost} root={mount} /></PlannerBoundary>, mount)}
     </section>

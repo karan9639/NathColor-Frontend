@@ -1,4 +1,5 @@
 import { Suspense, useMemo, useState } from 'react';
+import { useEntryState, useEntryRecord } from '@/hooks/use-entry-state';
 import { lazy } from '@/utils/lazy-page';
 import { useWorkspaceQuery } from '@/hooks/use-workspace-query';
 import { ContextLink, WorkspaceBack } from '@/components/ui/workspace-navigation';
@@ -198,7 +199,7 @@ function ReportedStock() {
   const q=params.get('q')||'',min=params.get('min')||'',max=params.get('max')||'';
   const filters={unit,status,mapping,source:sourceFilter,q,min,max};
   const update=values=>change({status,mapping,source:sourceFilter,...values});
-  const [sort,setSort]=useState('');
+  const [sort,setSort]=useEntryState('greige:sort','');
   const controlledSort=useMemo(()=>{
     const [key,dir]=sort.split('.');
     return key?{key,dir}:null;
@@ -206,13 +207,13 @@ function ReportedStock() {
   const [editing,setEditing]=useState(null);
   const stockColumns=useMemo(()=>columns.map(col=>col.key==='mapping'
     ? {...col,render:row=><MappingAction row={row} onEdit={setEditing}/>} : col),[]);
-  const [selected,setSelected]=useState(null);
   const query=useQuery({queryKey:['greige-stock','combined'],queryFn:async({signal})=>{
     const [u2,u3]=await Promise.all([readUnit('u2',signal),readUnit('u3',signal)]);
     return unifiedGreigeRows(u2,u3);
   },staleTime:30_000,refetchOnWindowFocus:true});
   const rows=useMemo(()=>filterGreigeRows(query.data||[],unit,status,{mapping,source:sourceFilter,q,min,max}),
     [query.data,unit,status,mapping,sourceFilter,q,min,max]);
+  const [selected,setSelected]=useEntryRecord('greige:open',rows,row=>row.unit+'|'+(row._id||[row.fabricId,row.fabricName,row.uom].join('|')));
   const summary=useMemo(()=>summarizeGreige(filterGreigeRows(query.data||[],unit,'all')),[query.data,unit]);
   const retained=useMemo(()=>filterGreigeRows(query.data||[],unit,'retained').length,[query.data,unit]);
   const unit2=useMemo(()=>summarizeGreige(filterGreigeRows(query.data||[],"U-2","all")),[query.data]);

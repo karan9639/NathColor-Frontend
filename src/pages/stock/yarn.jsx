@@ -113,7 +113,6 @@ export default function YarnStockPage() {
         <Stat
           label="yarn items"
           value={unavailable ? "—" : formatNumber(summary.totalItems, 0)}
-          tone="primary"
           hint="Whole filtered yarn stock snapshot"
         />
         <Stat

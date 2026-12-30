@@ -1,5 +1,5 @@
 import { newRequestId } from '../utils/request-id.js';
-import { createElement as h, useEffect, useState } from 'react';
+import { createElement as h, useEffect, useRef, useState } from 'react';
 
 const field = (label, value, onChange, options = {}) => h('label', {className:'col gap4 small',key:label},
   label,h('input',{className:'input',value:value ?? '',onChange:event=>onChange(event.target.value),...options}));
@@ -143,9 +143,15 @@ export function U2WeightEvidence({request}) {
   const path = '/api/nath/u2-weight';
   const [data,setData] = useState(null), [busy,setBusy] = useState(false), [message,setMessage] = useState('');
   const [id,setId] = useState(''), [form,setForm] = useState({});
+  // A link from a waiting lot opens this section on its fabric.
+  const wanted = (new URLSearchParams(window.location.search).get('weight') || '').toUpperCase(), box = useRef(null);
   const reload = async () => {
     const result = await request(path);
-    if (result.ok) setData(result);
+    if (result.ok) {
+      setData(result);
+      const row = !id && wanted && result.rows.find(item=>[item.fabric,item.mapped].some(name=>String(name||'').toUpperCase()===wanted));
+      if (row) { setId(row.id); setForm({...row.evidence,confirmed:false}); }
+    }
     else setMessage(result.error);
   };
   const pick = value => {
@@ -159,17 +165,19 @@ export function U2WeightEvidence({request}) {
       widthMm:number(String(form.widthMm ?? '')),gsm:number(String(form.gsm ?? '')),
       measuredKg:form.measuredKg==null || form.measuredKg==='' ? null : number(String(form.measuredKg)),
       reference:form.reference,confirmed:form.confirmed,revoke});
-    setMessage(result.ok?'Weight evidence updated. Refresh Planning Data to review the projection.':result.error);
+    setMessage(result.ok?'Weight evidence updated. Refresh the planner Overview to review the projection.':result.error);
     if (result.ok || result.status===409) await reload();
     if (result.ok) setForm(current=>({...current,confirmed:false}));
     setBusy(false);
   };
   const set = (key,value)=>setForm(current=>({...current,[key]:value}));
-  return h('details',{className:'clean-details',onToggle:event=>{if(event.currentTarget.open && !data) reload();}},
+  useEffect(()=>{ if (wanted) { box.current.open=true; box.current.scrollIntoView({block:'center'}); } },[]);
+  return h('details',{ref:box,className:'clean-details',onToggle:event=>{if(event.currentTarget.open && !data) reload();}},
     h('summary',null,'Verified U-2 metre weights'),
     !data && h('p',{role:'status'},message || 'Loading the current stock snapshot…'),
     data && h('p',{className:'small'},'Measure greige width and GSM. A signed scale weight takes precedence when supplied. Review every signed metre adjustment for the mapped fabric.'),
     data && !data.complete && h('p',{role:'status'},'A complete dated U-2 snapshot is required.'),
+    wanted && !id && data?.complete && h('p',{role:'status'},'Select the U-2 record of '+wanted+'.'),
     data?.complete && h('div',{className:'col gap8'},
       h('label',{className:'col gap4 small'},'Source stock record',h('select',{className:'input',value:id,onChange:event=>pick(event.target.value)},
         h('option',{value:''},data.rows.length?'Select a source record':'No MTR records'),

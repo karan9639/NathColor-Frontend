@@ -1,4 +1,5 @@
-import { MachineHold } from './machine-hold.jsx';
+import { LotHold } from './lot-hold.jsx';
+import { firstReleaseDate } from '@/components/planning/hold-dialog';
 import { nowLocalDateTime, todayISO } from '../utils/plant-date.js';
 import { useId, useRef, useState } from 'react';
 import { Dialog } from '@/components/ui/dialog';
@@ -18,7 +19,7 @@ const FACTORY = [
   ['GREIGE NOT READY',{status:'Not done',reason:'Greige not ready'},'Goes to the Plan Hold List until the greige is ready or the release date.'],
   ['LAB DIP NOT OK',{status:'Not done',reason:'Lab dip not OK'},'Goes to the Plan Hold List until the lab dip is OK or the release date.'],
   ['SHADE NOT OK-RE DYE',{status:'Not done',reason:'Shade not OK - re-dye'},'The same lot is planned again first, with its own fabric.'],
-  ['HOLD',{status:'Not done',reason:'Hold'},'Stays on the Plan Hold List until manually released.'],
+  ['HOLD',{status:'Not done',reason:'Hold'},'Stays on the Plan Hold List until the Release Date or until it is released.'],
 ];
 const MORE = [['PART DONE',{status:'Part done'},'The dyed KG goes to Finishing. The balance is planned again.'],
   ['OTHER REASON',{status:'Not done',reason:''},'The lot is planned again.']];
@@ -123,7 +124,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const [draft,setDraft] = useState(()=>({
-    kg:entry.kg_done ?? original.erpLot?.closedKg ?? '', reason:wordOf(entry)==='OTHER REASON' ? entry.reason || '' : '', remarks:entry.remarks || '', releaseOn:formatDate(entry.release_on) || '',
+    kg:entry.kg_done ?? original.erpLot?.closedKg ?? '', reason:wordOf(entry)==='OTHER REASON' ? entry.reason || '' : '', remarks:entry.remarks || '', releaseOn:formatDate(entry.release_on)>=firstReleaseDate() ? formatDate(entry.release_on) : '',
     lots:entry.lots || original.openLots || '', dyedOn:formatDate(entry.dyed_on) || String(original.batchEnd||'').slice(0,10) || formatDate(original.erpLot?.closedOn) || '',
     actualMachine:entry.actual_mc || original.loadedMachine || '', dyedTime:entry.dyed_time || (entry.dyed_on ? '' : String(original.batchEnd||'').slice(11,16)),
     bunchOn:formatDate(entry.bunch_on), bunchTo:entry.bunch_to || '',
@@ -225,8 +226,8 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
               <option value="">Select a status</option><StatusOptions blocked={!!preparation}/>
             </Select>
           </Field>
-          {HELD.has(word) && <Field label={word==='HOLD'?'Review date (optional)':'Release date (optional)'} hint={word==='HOLD'?'Release manually when ready.':'The lot returns to planning on this date. Without a date it waits until it is released.'}>
-            <Input type="date" min={todayISO()} value={draft.releaseOn} onChange={e=>change('releaseOn',e.target.value)}/>
+          {HELD.has(word) && <Field label="Release Date (optional)" hint={draft.releaseOn ? 'Released automatically on this date.' : 'Without a date it waits until it is released.'}>
+            <Input type="date" min={firstReleaseDate()} value={draft.releaseOn} onChange={e=>change('releaseOn',e.target.value)}/>
           </Field>}
           {word==='OTHER REASON' && <Reason reasons={reasons} current={draft.reason} onChange={next=>change('reason',next)}/>}
           {hasOutput(status) && <>
@@ -323,7 +324,7 @@ export default function ClosingBatch({ lot, day, canEdit, canHold, formatDate, .
       {!entry?.status&&erpNote(lot.erpLot)&&<p className="small muted">{erpNote(lot.erpLot)}</p>}
       {entry?.reason&&wordOf(entry)==='OTHER REASON'&&<p className="small">{entry.reason}</p>}
       {HELD.has(wordOf(entry))&&<a className="small" href={plannerHref('/holds')}>Plan Hold list</a>}
-      {entry?.release_on>0&&<p className="small">{entry.reason==='Hold'?'Review date':'Release date'} {formatDate(entry.release_on)}</p>}
+      {entry?.release_on>0&&<p className="small">Release Date {formatDate(entry.release_on)}</p>}
       {lot.planningHold && <p className="small warn">On hold · {lot.planningHold}</p>}
       {entry?.remarks&&<p className="small muted">{entry.remarks}</p>}
       {lot.correctionLocked&&<p className="small muted">{lot.carryForward?.to_day?
@@ -337,8 +338,8 @@ export default function ClosingBatch({ lot, day, canEdit, canHold, formatDate, .
       </div>}
       <div className="row wrap gap4">
         {canHold && (lot.planningHold || (!lot.correctionLocked && entry?.status!=='Done')) &&
-          <MachineHold issuedDay={day} batch={lot} release={!!lot.planningHold} request={editor.request}
-            refresh={editor.refresh} notify={error=>editor.notify(error || (lot.planningHold?'Batch released.':'Batch held.'),error?'warn':'ok')}/>}
+          <LotHold issuedDay={day} lot={lot} action={lot.planningHold?'release':'hold'} request={editor.request}
+            refresh={editor.refresh}/>}
         {editable&&entry?.status&&<button type="button" className="btn ghost sm" onClick={()=>setMode(wordOf(entry))}>Edit</button>}
         {lines.length>0&&<button type="button" className="btn ghost sm" onClick={()=>setMode('lines')}>Order Lines ({lines.length})</button>}
         {clearable&&<button type="button" className="btn ghost sm" onClick={()=>setMode('clear')}>Clear unsent entry</button>}

@@ -1,3 +1,4 @@
+import { useEntryState } from '@/hooks/use-entry-state';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Check, Search, UserMinus, UserPlus, X } from 'lucide-react';
@@ -16,7 +17,7 @@ export default function CustomerAssignments() {
   const cache = useQueryClient();
   const [aliasId, chooseAlias] = useState(''),
     [reason, explain] = useState('');
-  const [selected, setSelected] = useState([]),
+  const [selected, setSelected] = useEntryState('assignments:picked', []),
     [users, choose] = useState([]);
   const [query, search] = useState(''),
     [selection, filter] = useState('');

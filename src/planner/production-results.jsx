@@ -3,7 +3,6 @@ import { plannerRequest } from '../services/http/http-errors.js';
 import { productionService } from '../services/production.service.js';
 import { watchChanges } from '../services/live-connection.js';
 import { formatDate } from '../utils/format.js';
-import './production-results.css';
 
 const serialDate = day => day ? formatDate(new Date((day-25569)*86400000).toISOString().slice(0,10)) : '—';
 const lotKey = lot => [lot.day,lot.ref].join('|');

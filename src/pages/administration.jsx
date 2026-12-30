@@ -193,19 +193,17 @@ export default function Administration() {
     }
     update.mutate({mode,form:quickStatus ? {...form,status:quickStatus} : form});
   }
-  const actions = row => <Select aria-label={'Actions for '+row.fullname} value="" className="min-w-28"
+  const actions = row => <div className="flex items-center gap-2"><Button size="sm" variant="outline" aria-label={'Edit '+row.fullname} onClick={()=>open('edit',row)}>Edit</Button><Select aria-label={'Actions for '+row.fullname} value="" className="min-w-28"
       onChange={event=>{if(event.target.value) open(event.target.value,row);}}>
-      <option value="">Choose</option><option value="edit">Edit account and roles</option>{row.status==='active'&&<option value="reset">Reset password</option>}
+      <option value="">More…</option>{row.status==='active'&&<option value="reset">Reset password</option>}
       <option value="logout">Revoke sessions</option><option value="activity">View activity</option>
       {row.status!=='active' && <option value="activate">Reactivate</option>}
       {row.status==='active' && <option value="deactivate">Deactivate</option>}
       {row.status==='inactive' && <option value="archive">Archive</option>}
-    </Select>;
+    </Select></div>;
   const columns = [
-    {key:'fullname',label:'Employee',render:row=><strong>{row.fullname}</strong>},
-    {key:'loginId',label:'Login ID'},
+    {key:'fullname',label:'Employee',render:row=><><strong>{row.fullname}</strong><div className="text-xs text-muted-foreground">{row.loginId}{row.department && ' · '+row.department}</div></>},
     {key:'email',label:'Contact email',render:row=><div className="break-words">{row.email}<div className="text-xs"><ContactStatus status={row.emailStatus}/></div></div>},
-    {key:'department',label:'Department'},
     {key:'roles',label:'Roles',sortable:false,render:row=>row.roles.map(roleName).join(', ') || 'View only'},
     {key:'status',label:'Status',render:row=><span className="capitalize">{row.status}</span>},
     {key:'lastLoginAt',label:'Last login',render:row=>formatDate(row.lastLoginAt,true)},

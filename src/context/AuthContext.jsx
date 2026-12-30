@@ -5,6 +5,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { errorMessage, http, setUnauthorizedHandler } from '@/services/http/client';
 import { loginUser, logoutUser } from '@/services/auth/auth.service';
 import { session } from '@/services/auth/session';
+import { dropPlannerSession } from '@/services/planner-session';
+import { forgetEntries } from '@/hooks/use-entry-state';
 import { canAccess } from '@/constants/permissions';
 import { isSuccessfulLoginResponse, userFromLoginResponse } from '@/services/auth/identity';
 import { authenticatedUserFromMe, sessionCookieHelp } from '@/services/auth/session-verification';
@@ -21,6 +23,8 @@ export function AuthProvider({ children }) {
     const signOutRequest = useRef(null);
 
     const clearSession = useCallback(() => {
+        forgetEntries();
+        dropPlannerSession();
         session.clear();
         queryClient.clear();
         dispatch(signedOut());
@@ -88,6 +92,7 @@ export function AuthProvider({ children }) {
     }, [clearSession]);
 
     const login = useCallback(async (loginId, password, remember, deviceCode) => {
+        dropPlannerSession();
         const { data: response } = await loginUser({ loginId: normalizeLoginId(loginId), password, deviceCode });
         const isSuccess = isSuccessfulLoginResponse(response);
         if (!isSuccess) {

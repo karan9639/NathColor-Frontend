@@ -26,7 +26,13 @@ const metadata = {
   '/account/contact': ['Manage email, mobile verification and communication preferences','profile contact phone mobile verification email sms whatsapp'],
   '/tools/refresh-cache': ['Refresh operational data and cached reads','refresh cache'],
   [plannerHref('machines')]: ['Machine master, downtime and verified profiles','machine master jet stenter capacity profile'],
-  [plannerHref('machine')]: ['Daily machine batch plan','machine slot batch scheduling capacity'],
+  [plannerHref('machine')]: ['When and where every lot is dyed','machine slot batch scheduling capacity'],
+  [plannerHref('lots')]: ['Every planned lot with its stock state','pending lots unassigned held short future lots'],
+  [plannerHref('calendar')]: ['Planned dates, free slots and capacity','calendar capacity free slots'],
+  [plannerHref('preplan')]: ['Fixed DYE ON dates and FIRST orders','pre plan preplan first dye on fixed date priority'],
+  [plannerHref('holds')]: ['Orders on hold and hold requests','holds and exceptions release hold request'],
+  [plannerHref('issue')]: ['Release the lots of the next issue day','issue ready approve material stock short'],
+  [PLANNER_BASE]: ['Report dates, reconciliation and the last plan','planning data readiness overview today re-plan generate'],
   [JOBWORK_PATH]: ['Jobwork requirements and customer material','job work jobwork outside party'],
   [plannerHref('redye')]: ['Re-dye, reprocess, rejection and confirmed shortages','redye re dye rejection rejected reprocess'],
   [plannerHref('quality')]: ['Quality acceptance and disposition','rejection rejected quality qc disposition'],
@@ -40,6 +46,7 @@ const metadata = {
   '/reports/lud': ['Last successful ERP imports','lud last updated date report import history'],
 };
 const canonical = path => {
+  if (path===PLANNER_BASE) return dyeingRequirementHref;
   if (path==='/production') return plannerHref('live');
   if (path==='/inventory') return '/stock/greige';
   if (path==='/tools') return '/tools/gsm';
@@ -61,10 +68,8 @@ for (const path of [plannerHref('mes'),plannerHref('finishing'),'/production/tra
   for (const [title,href] of workContext(path)) feature(title,href,'Production');
 }
 for (const [title,path,workspace] of [
-  ['Daily planning summary',plannerDestination('today'),'Dyeing Planner'],
-  ['Planning data and reconciliation',plannerDestination('nath'),'Dyeing Planner'],
+  ['Planner overview and reconciliation',plannerDestination('nath'),'Dyeing Planner'],
   ['Draft Machine Plan',plannerHref('machine/draft'),'Dyeing Planner'],
-  ['Holds and exceptions',plannerHref('holds'),'Dyeing Planner'],
   ['Reservations and availability','/stock/greige?panel=commitments','Inventory'],
   ['Stock shortages','/stock/greige?panel=commitments&status=short','Inventory'],
   ['Issued lot making',plannerHref('greige/make'),'Production'],

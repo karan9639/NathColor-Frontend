@@ -63,7 +63,7 @@ function Throughput() {
     <PanelHeader title="Stage throughput" description="Recorded production by actual date · latest 10 days with activity" actions={
       <details className="relative text-sm">
         <summary className="cursor-pointer rounded-lg border border-border px-3 py-1.5 font-medium hover:bg-muted">Date range</summary>
-        <div className="absolute right-0 z-10 mt-1 grid min-w-[11rem] gap-2 rounded-lg border border-border bg-surface p-3 shadow-lg">
+        <div className="absolute left-0 sm:left-auto sm:right-0 z-10 mt-1 grid min-w-[11rem] gap-2 rounded-lg border border-border bg-surface p-3 shadow-lg">
           <Field label="From"><Input type="date" value={from} max={to && to<today ? to : today} onChange={event=>{if(event.target.validity.valid)setFrom(event.target.value);}}/></Field>
           <Field label="To"><Input type="date" value={to} max={today} min={from||undefined} onChange={event=>{if(event.target.validity.valid)setTo(event.target.value);}}/></Field>
           {(from || to) && <Button size="sm" variant="outline" onClick={()=>{setFrom('');setTo('');}}>Clear dates</Button>}
@@ -152,7 +152,7 @@ function FactoryDashboard() {
   const stages=production?.stages;
   const machine=production?.machineCounts;
   const actions=[
-    [planned?.waitingForMachine,'batches waiting for a machine',plannerHref('machine')+'?review=opening'],
+    [planned?.waitingForMachine,(planned?.waitingForMachine===1?'batch':'batches')+' waiting for a machine',plannerHref('machine')+'?review=opening'],
     [stock?.unmatched,'fabrics need mapping','/tools/fabric-mapping?scope=plan'],
     [stock?.shortages,'fabrics with stock shortages',commitments+'&status=short'],
     [jobCards.data?.review,'Job Cards need review','/job-cards/review'],
@@ -161,7 +161,7 @@ function FactoryDashboard() {
   ].filter(([count])=>count>0);
   return <>
     <PageHeader title="Production overview" actions={
-      <ContextLink to={planner} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary-hover"><CalendarDays className="size-4" aria-hidden="true"/>Planning Overview</ContextLink>}/>
+      <ContextLink to={planner} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary-hover"><CalendarDays className="size-4" aria-hidden="true"/>Dyeing Planner</ContextLink>}/>
     {overview.isPending && <LoadingState/>}
     {overview.isError && <ErrorState message={errorMessage(overview.error)} onRetry={overview.refetch}/>}
     {operations && <>

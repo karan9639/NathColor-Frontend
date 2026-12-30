@@ -33,8 +33,8 @@ export default function StockCommitments() {
     </div>
     {query.isError&&<ErrorState message={errorMessage(query.error)} onRetry={query.refetch}/>}
     {data&&!data.report?.available&&<EmptyState title="Verified planning stock is unavailable"
-      description={data.report?.error||'Open Planning Data to review the current U-2 report.'}
-      action={<ContextLink className="text-primary hover:underline" to={plannerDestination('nath')}>Planning Data</ContextLink>}/>}
+      description={data.report?.error||'Open the planner Overview to review the current U-2 report.'}
+      action={<ContextLink className="text-primary hover:underline" to={plannerDestination('nath')}>Planner overview</ContextLink>}/>}
     {data?.report?.available&&<>
       <p className="text-sm text-muted-foreground">U-2 planning stock · {data.report.date}. Available KG accounts for outstanding issued reservations. Planned usage is shown separately.</p>
       <DataTable title="U-2 availability" columns={columns} rows={data.rows} searchable={false} isLoading={query.isPending}

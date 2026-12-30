@@ -1,4 +1,5 @@
 import { ProductionResults } from '@/planner/production-results.jsx';
+import '@/planner/production-results.css';
 import { useAuth } from '@/hooks/useAuth';
 import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';

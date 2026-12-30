@@ -3,8 +3,9 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { productionService } from '@/services/production.service';
 import { errorMessage } from '@/services/http/client';
-import { cn, formatDate, formatNumber, pickString } from '@/utils/format';
+import { cn, formatDate, formatNumber } from '@/utils/format';
 import { DataTable } from '@/components/ui/data-table';
+import { RecordLink } from '@/components/ui/record-link';
 import { Badge, PageHeader } from '@/components/ui/panel';
 const STAGE_ORDER = ['Not started', 'Dyes issued', 'In jet', 'In finishing', 'Re-dye', 'Finishing not recorded', 'Finished'];
 const tones = {
@@ -16,7 +17,8 @@ const tones = {
     Finished: 'success',
 };
 const columns = [
-    { key: 'JOBCARDNO', label: 'Job card', render: (r) => <span className="tabular font-medium text-primary">{pickString(r, 'JOBCARDNO')}</span> },
+    { key: 'JOBCARDNO', label: 'Job card', render: (r) => <RecordLink kind="jobCard" id={r.JOBCARDNO}/> },
+    { key: 'ORDERID', label: 'Order ID', render: (r) => <RecordLink kind="order" id={r.ORDERID}/> },
     { key: 'STAGE', label: 'Stage', sortValue: (r) => STAGE_ORDER.indexOf(r.STAGE), render: (r) => <Badge tone={tones[r.STAGE]}>{r.STAGE}</Badge> },
     { key: 'LIFECYCLE', label: 'Now' },
     { key: 'LOT', label: 'Lot' },

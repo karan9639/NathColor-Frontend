@@ -1,10 +1,11 @@
+import { useEntryState } from '../hooks/use-entry-state.js';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ContextLink } from '../components/ui/workspace-navigation.jsx';
 import { importHref, sourceHref, SOURCE_REPORTS } from '../constants/navigation.js';
 import { useAuth } from '../hooks/useAuth';
 import { plannerHref } from './navigation.js';
-import './exceptions.css';
+import { OrderHold } from '../components/planning/hold-dialog.jsx';
 import { plannerHttp, errorMessage } from '../services/http/client';
 import { CATEGORIES, dayText, decisionOf, exceptionCounts, groupItems, historyItems } from './exception-items.js';
 
@@ -31,6 +32,7 @@ export function Selection({ rows, history, actions, busy, clear }) {
   const [note,setNote] = useState('');
   const [kg,setKg] = useState('');
   const [qty,setQty] = useState('');
+  const [holding,setHolding] = useState('');
   const outcome = outcomes?.some(([value])=>value===chosen) ? chosen : outcomes?.[0][0];
   const proof = !!mode && mode!=='reject' && (kind==='reference' || (!withdraw && (kind==='excel' || kind==='slip')));
   const needKg = kind==='reference' && !withdraw && outcome==='existing' && rows.some(row=>row.unit!=='KGS');
@@ -62,25 +64,27 @@ export function Selection({ rows, history, actions, busy, clear }) {
       {(mode==='reject' || (mode==='decide' && (kind==='additional'||kind==='split'))) && button('Reject',()=>review({reject:true}),{off:rows.length>500})}
       {reviewed && button('Restore',()=>mark('restore'),{main:true})}
       {!history && <>
-        {release && button('Release',()=>{actions.hold('release',orders,note.trim());clear();},{main:true,off:!orders.length||orders.length>500})}
-        {!release && orders.length>0 && rows[0].category!=='info' && button('Hold orders',()=>{actions.hold('hold',orders,note.trim());clear();},{off:orders.length>500,title:'Keeps the whole order out of the plan until it is released'})}
+        {release && button('Release',()=>setHolding('release'),{main:true,off:!orders.length||orders.length>500})}
+        {!release && orders.length>0 && rows[0].category!=='info' && button('Hold orders',()=>setHolding('hold'),{off:orders.length>500,title:'Keeps the whole order out of the plan until it is released'})}
         {button('Acknowledge',()=>mark('acknowledge'),{title:'Move to History as seen'})}
         {button('Dismiss until data changes',()=>mark('dismiss'),{title:'Clear from this list. It comes back only when its data changes'})}
       </>}
       {button('Clear selection',clear)}
     </div>
+    {holding && <OrderHold ids={orders} action={holding} onClose={()=>setHolding('')} onSaved={()=>{clear();actions.changed();}}/>}
     {outcomes && <p className="pex-note">{outcomes.find(([value])=>value===outcome)[2]}</p>}
     {problem && <p className="pex-note">{problem}</p>}
     {!history && ['approval','error'].includes(rows[0].category) && <p className="pex-note">Acknowledge and Dismiss only clear the list. These lots stay out of the plan until the cause is settled.</p>}
   </div>;
 }
 
-function ExceptionList({ items, history=false, actions, busy }) {
+function ExceptionList({ name='history', items, history=false, actions, busy }) {
   const groups = useMemo(()=>groupItems(items),[items]);
-  const [wanted,setWanted] = useState('');
-  const [search,setSearch] = useState('');
-  const [page,setPage] = useState(0);
-  const [selected,setSelected] = useState([]);
+  const kept = 'exceptions:'+name+':';
+  const [wanted,setWanted] = useEntryState(kept+'group','');
+  const [search,setSearch] = useEntryState(kept+'search','');
+  const [page,setPage] = useEntryState(kept+'page',0);
+  const [selected,setSelected] = useEntryState(kept+'picked',[]);
   const group = groups.some(([name])=>name===wanted) ? wanted : groups[0]?.[0];
   const words = search.trim().toUpperCase().split(/\s+/).filter(Boolean);
   const rows = (groups.find(([name])=>name===group)?.[1] || []).filter(row=>{
@@ -137,8 +141,9 @@ function ExceptionList({ items, history=false, actions, busy }) {
   </div>;
 }
 
+const exceptionQuery = {queryKey:['planning-exceptions'],staleTime:5000,queryFn:async({signal})=>(await plannerHttp.get('/nath/exceptions',{signal})).data};
 function History({ actions, busy }) {
-  const view = useQuery({queryKey:['planning-exceptions'],staleTime:5000,queryFn:async({signal})=>(await plannerHttp.get('/nath/exceptions',{signal})).data});
+  const view = useQuery(exceptionQuery);
   const items = useMemo(()=>historyItems(view.data),[view.data]);
   if (view.isError) return <p role="alert" className="pex-note">{errorMessage(view.error)}</p>;
   return view.data ? <ExceptionList items={items} history actions={actions} busy={busy}/> : <p className="pex-note">Loading history…</p>;
@@ -147,16 +152,19 @@ function History({ actions, busy }) {
 // Machine Plan passes `actions` and gets the full panel. Other pages show the counts and the way there.
 export default function PlanningWarnings({ exceptions, actions, busy }) {
   const { can } = useAuth();
-  const items = exceptions?.items || [];
-  const counts = useMemo(()=>exceptionCounts(exceptions?.items),[exceptions]);
+  // Pages get the totals. The records are read when a category is opened.
+  const counts = useMemo(()=>exceptions?.counts || exceptionCounts(exceptions?.items),[exceptions]);
+  const total = Object.values(counts).reduce((sum,n)=>sum+n,0);
   const query = new URLSearchParams(globalThis.location?.search);
   // Older links ask for the lots that wait for a machine: they are among the errors.
   const asked = query.get('exceptions') || (query.get('review')==='opening' ? 'error' : null);
-  const [wanted,setWanted] = useState(asked || '');
-  const [open,setOpen] = useState(!!asked);
+  const [wanted,setWanted] = useEntryState('exceptions:tab',asked || '');
+  const [open,setOpen] = useEntryState('exceptions:open',!!asked);
   const review = exceptions?.reportReview;
+  const list = useQuery({...exceptionQuery,enabled:!!actions && open});
+  const items = list.data?.items || [];
   const history = wanted==='history';
-  if (!items.length && !review && !(actions && exceptions)) return null;
+  if (!total && !review && !(actions && exceptions)) return null;
   const allowed = can({permission:'plan.manage'}) ? actions : null;
   const tab = history ? 'history' : counts[wanted] ? wanted : CATEGORIES.find(([key])=>counts[key])?.[0];
   const report = kind => can(SOURCE_REPORTS[kind]) ? importHref(kind) : sourceHref(kind);
@@ -169,7 +177,7 @@ export default function PlanningWarnings({ exceptions, actions, busy }) {
         return actions ? <button key={key} type="button" aria-expanded={open&&tab===key} onClick={()=>toggle(key)} className="pex-tab">{body}</button>
           : <ContextLink key={key} className="pex-tab" to={plannerHref('machine')+'?exceptions='+key+'#planning-warnings'}>{body}</ContextLink>;
       })}
-      {!items.length && <span className="pex-note">Nothing to review.</span>}
+      {!total && <span className="pex-note">Nothing to review.</span>}
       {actions && <button type="button" aria-expanded={open&&history} onClick={()=>toggle('history')} className="pex-tab">History</button>}
       {(counts.approval>0 || counts.error>0) && <span className="pex-note">Other lots can be issued.</span>}
     </div>
@@ -177,7 +185,8 @@ export default function PlanningWarnings({ exceptions, actions, busy }) {
       {review.confirmed ? 'Verified today.' : allowed && <button type="button" className={control} disabled={busy}
         onClick={()=>allowed.review({kind:'reports',keys:[review.key],confirm:true})}>Confirm these reports are still correct</button>}</p>}
     {actions && open && tab && <>
-      {history ? <History actions={allowed} busy={busy}/> : <ExceptionList key={tab} items={items.filter(item=>item.category===tab)} actions={allowed} busy={busy}/>}
+      {history ? <History actions={allowed} busy={busy}/> : list.isError ? <p role="alert" className="pex-note">{errorMessage(list.error)} <button type="button" className={control} onClick={()=>list.refetch()}>Try again</button></p>
+        : !list.data ? <p role="status" className="pex-note">Loading…</p> : <ExceptionList key={tab} name={tab} items={items.filter(item=>item.category===tab)} actions={allowed} busy={busy}/>}
       {tab==='error' && <div className="pex-row pex-links">
         <ContextLink to={report('job-cards-opening')}>Open Job Cards</ContextLink>
         <ContextLink to={report('pendency')}>Order Pendency</ContextLink>

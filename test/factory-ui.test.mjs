@@ -69,11 +69,11 @@ test('ERP HTML retains legacy punctuation and valid Unicode and rejects damaged 
 test('machine grids keep Hold in the batch drawer, not under every batch card', async()=>{
   const {readFile}=await import('node:fs/promises');
   const views=await readFile(new URL('../src/planner/views.js',import.meta.url),'utf8');
-  // MachineHold appears only in the drawer (issued lot) - never as a grid cell control
-  assert.equal((views.match(/i\(MachineHold,/g)||[]).length,1);
+  // LotHold appears only in the drawer (issued lot) - never as a grid cell control
+  assert.equal((views.match(/i\(LotHold,/g)||[]).length,1);
   assert.doesNotMatch(views,/controls:\s*p\.role==="planner"|controls:v\.canHold/);
-  assert.match(views,/"Hold these order lines"/);
-  assert.match(views,/function HoldLinePicker\(/);
+  // One Hold in the drawer: the lot or its orders are chosen in the dialog.
+  assert.doesNotMatch(views,/"Hold these orders"|"Hold batch"/);
 });
 
 test('greige workbook exports every alias once and re-import only adds new ERP aliases',async()=>{

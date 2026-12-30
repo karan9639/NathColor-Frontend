@@ -5,12 +5,15 @@ import { useAuth } from '@/hooks/useAuth';
 import { useWorkspaceQuery } from '@/hooks/use-workspace-query';
 import { http } from '@/services/http/client';
 import { plannerHref } from '@/planner/navigation';
+import { STAGES } from '@/constants/production-stages';
 import { Button } from '@/components/ui/button';
 import { UserRound, Users, UserRoundMinus, UserRoundPlus } from 'lucide-react';
 import { lazy } from '@/utils/lazy-page';
 
 const AccountPicker = lazy(() => import('./account-picker'));
 
+// Master data and settings are the same for every merchandiser. A station records one lot at a time, whoever its customer is.
+const NOT_BY_MERCHANDISER = new Set([...['merch', 'machines', 'colours', 'rules', 'settings', 'system', 'quality', 'mes', 'compare'].map(page => plannerHref(page)), '/production/stages', ...STAGES.map(stage => '/production/' + stage.slug)]);
 const Context = createContext({ owners: 'all' });
 export const useOwners = () => useContext(Context);
 export function OwnerProvider({ children }) {
@@ -21,10 +24,11 @@ export function OwnerProvider({ children }) {
     merch = user?.roles?.includes('merch') && !manager;
   const [saved, set] = useState(merch ? 'mine' : 'all');
   const navigate = useNavigate();
-  const owners = params.get('owners') || saved;
+  // Where the choice is not shown it is not used either, so no page is filtered without saying so.
+  const owners = merch || !NOT_BY_MERCHANDISER.has(pathname) ? params.get('owners') || saved : 'all';
   useEffect(() => {
-    set(owners);
-  }, [owners]);
+    if (!NOT_BY_MERCHANDISER.has(pathname)) set(owners);
+  }, [owners, pathname]);
   function apply(value) {
     set(value);
     if (owners === value) return;
@@ -36,7 +40,7 @@ export function OwnerProvider({ children }) {
       pathname,
     ) ||
       pathname === '/') &&
-    pathname !== plannerHref('merch');
+    !NOT_BY_MERCHANDISER.has(pathname);
   const accounts = useQuery({
     queryKey: ['merch-accounts'],
     enabled: show,
@@ -91,7 +95,7 @@ export function OwnerProvider({ children }) {
           {(manager || merch) && (
             <Button
               size="sm"
-              variant="secondary"
+              variant="ghost"
               aria-label="Assign customers"
               className="ml-auto px-2 sm:px-3"
               onClick={() => navigate(plannerHref('merch'))}

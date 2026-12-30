@@ -58,7 +58,7 @@ export const reportCatalogue=[
   ['Sources and reconciliation',[
     ['Last Updated Dates','/reports/lud','Last successful ERP imports'],
     ['Import history and validation','/imports','Report receipts, saved row counts and upload results'],
-    ['Planning data and reconciliation',plannerHref()+'#data-readiness','Pending data checks, draft review and verified clubs'],
+    ['Planner overview and reconciliation',plannerHref(),'Pending data checks, draft review and verified clubs'],
     ['Pendency source and snapshots',sourceHref('pendency'),'Saved ERP source rows and upload history'],
     ['Open Job Cards source',sourceHref('job-cards-opening'),'Original open allocation lines and snapshots'],
     ['Closed Job Cards source',sourceHref('job-cards-closing'),'Original ERP closure evidence'],

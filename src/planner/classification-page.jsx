@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useEntryState } from '@/hooks/use-entry-state';
 
 const kg = n => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 1 });
 const CHOICES = [['dye', 'Regular dyeing'], ['whiteprint', 'White base for printing'], ['directprint', 'Direct printing'], ['ready', 'Already dyed fabric'], ['finish', 'Finishing or transfer only']];
@@ -40,9 +41,9 @@ function Correct({ rows, rev, request, toast, onClose, onSaved, Modal }) {
 }
 
 export function ClassificationPage({ request, toast, confirm, refresh, revision, Modal }) {
-  const [cls, setCls] = useState(''), [state, setState] = useState(''), [find, setFind] = useState(''), [q, setQ] = useState(''), [page, setPage] = useState(1);
+  const [cls, setCls] = useEntryState('classes:class', ''), [state, setState] = useEntryState('classes:state', ''), [find, setFind] = useEntryState('classes:find', ''), [q, setQ] = useState(find), [page, setPage] = useEntryState('classes:page', 1);
   const [data, setData] = useState(null), [error, setError] = useState(''), [picked, setPicked] = useState(new Map()), [edit, setEdit] = useState(null), [round, setRound] = useState(0), turn = useRef(0);
-  useEffect(() => { const t = setTimeout(() => { setQ(find); setPage(1); }, 250); return () => clearTimeout(t); }, [find]);
+  useEffect(() => { if (find === q) return; const t = setTimeout(() => { setQ(find); setPage(1); }, 250); return () => clearTimeout(t); }, [find, q, setPage]);
   useEffect(() => {
     const id = ++turn.current;
     request('/api/classification?' + new URLSearchParams({ cls, state, q, page })).then(r => { if (id === turn.current) r.ok ? (setData(r), setError('')) : setError(r.error); });

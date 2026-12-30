@@ -1,9 +1,10 @@
+import { useEntrySelection } from '@/hooks/use-entry-state';
 import { DataTable } from '@/components/ui/data-table';
 import { OrderWorkspaceEvidence } from '@/components/orders/order-workspace-evidence';
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { ContextLink, WorkspaceBack } from '@/components/ui/workspace-navigation';
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { http, errorMessage } from "@/services/http/client";
 import {
@@ -20,7 +21,8 @@ import { formatDate, formatNumber } from "@/utils/format";
 import { orderHref, jobCardHref } from '@/constants/navigation';
 import { formatErpOpening } from "@/utils/lot-timeline";
 import { useAuth } from '@/hooks/useAuth';
-import { readOrderHoldEligibility, saveOrderHold } from '@/services/order-holds.service';
+import { readOrderHoldEligibility } from '@/services/order-holds.service';
+import { OrderHold } from '@/components/planning/hold-dialog';
 import {
   ORDER_TRACKER_STAGES,
   getOrderLotEvents,
@@ -133,42 +135,19 @@ export default function OrderTrackerPage() {
 }
 
 function OrderHoldActions({orderId}) {
-  const cache=useQueryClient();
   const ids=[orderId];
-  const [open,setOpen]=useState(false);
-  const [reason,setReason]=useState('');
+  const [action,setAction]=useState('');
   const eligibility=useQuery({queryKey:['order-hold-eligibility',ids],
     queryFn:({signal})=>readOrderHoldEligibility(ids,signal)});
-  const change=useMutation({
-    mutationFn:action=>saveOrderHold(ids,action,reason.trim()),
-    onSuccess:()=>{
-      setOpen(false);
-      setReason('');
-      for (const key of ['order-hold-eligibility','workspace-order','unified-orders','planning-overview','dashboard-overview']) {
-        void cache.invalidateQueries({queryKey:[key]});
-      }
-    },
-  });
   const allowed=eligibility.data?.[0];
-  const onHold=allowed?.hold==='Already on hold.';
-  const action=onHold?'release':'hold';
-  const blocked=allowed?.[action];
+  const next=allowed?.hold==='Already on hold.'?'release':'hold';
+  const blocked=allowed?.[next];
   return <div className="flex flex-wrap items-center gap-2 text-sm">
-    <Button size="sm" variant="outline" disabled={!allowed || Boolean(blocked) || change.isPending}
-      title={blocked || undefined} onClick={()=>onHold?change.mutate('release'):setOpen(true)}>{onHold?'Release hold':'Hold order'}</Button>
+    <Button size="sm" variant="outline" disabled={!allowed || Boolean(blocked)} title={blocked || undefined} aria-haspopup="dialog"
+      onClick={()=>setAction(next)}>{next==='release'?'Release hold':'Hold order'}</Button>
     {blocked && <span className="text-muted-foreground">{blocked}</span>}
     {eligibility.isError && <span role="alert" className="text-danger">{errorMessage(eligibility.error)}</span>}
-    {change.isError && !open && <span role="alert" className="text-danger">{errorMessage(change.error)}</span>}
-    {change.isSuccess && <span role="status">{change.variables==='hold'?'Order placed on hold.':'Hold released.'} {change.data.planError}</span>}
-    <Dialog title="Hold order" open={open} onOpenChange={next=>{if (!change.isPending) setOpen(next);}}>
-      <form className="space-y-3" onSubmit={event=>{event.preventDefault();if(reason.trim()&&!change.isPending) change.mutate('hold');}}>
-        <Field label="Reason for hold" htmlFor="order-hold-reason">
-          <Input id="order-hold-reason" required value={reason} onChange={event=>setReason(event.target.value)}/>
-        </Field>
-        {change.isError && <ErrorState message={errorMessage(change.error)}/>}
-        <Button type="submit" loading={change.isPending} disabled={!reason.trim()}>Save hold</Button>
-      </form>
-    </Dialog>
+    {action && <OrderHold ids={ids} action={action} onClose={()=>setAction('')}/>}
   </div>;
 }
 
@@ -176,11 +155,10 @@ function OrderDetail({orderId}) {
   const navigate=useNavigate();
   const {can}=useAuth();
   const [draft, setDraft] = useState(orderId);
-  const [selectedKey, setSelectedKey] = useState(null);
+  const [selectedKey, setSelectedKey] = useEntrySelection('order:lot', () => null, orderId);
 
   useEffect(() => {
     setDraft(orderId);
-    setSelectedKey(null);
   }, [orderId]);
 
   const query = useQuery({

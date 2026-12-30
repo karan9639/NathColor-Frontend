@@ -38,7 +38,7 @@ const CustomerAssignments=lazy(()=>import('@/pages/customer-assignments'));
 const Administration = lazy(() => import('@/pages/administration'));
 const SourceReport = lazy(() => import('@/pages/source-report'));
 const PendencyUpload = lazy(() => import('@/pages/pendency-upload'));
-const PlanningOverview = lazy(() => import('@/pages/planning-overview'));
+const PlannerOverview = lazy(() => import('@/pages/planner-overview'));
 const ReportCatalogue = lazy(() => import('@/pages/report-catalogue'));
 const GlobalSearch = lazy(() => import('@/pages/global-search'));
 const WorkspaceIndex = lazy(() => import('@/pages/workspaces').then(module => ({default:module.WorkspaceIndex})));
@@ -64,7 +64,8 @@ function PlanningHome() {
   }
   const panel=new URLSearchParams(search).get('panel');
   if(panel==='inputs'||panel==='daily') return <Navigate to={plannerDestination((panel==='daily'?'today':'nath')+search)} state={state} replace/>;
-  return <PlanningOverview/>;
+  if(hash==='#daily-production') return <Navigate to={plannerHref('live')} state={state} replace/>;
+  return <PlannerOverview/>;
 }
 function PendencyWorkspace() {
   const {search,hash,state}=useLocation();
@@ -125,11 +126,12 @@ export function App() {
           <Route path="planning/jki-dyeing/merch" element={<Guard><CustomerAssignments/></Guard>}/>
           <Route path="planning/jki-dyeing/users" element={<RouteAlias to="/administration"/>}/>
           <Route path="planning/jki-dyeing/jobwork" element={<RouteAlias to={JOBWORK_PATH}/>}/>
-          {['search','today','nath'].map(section=><Route key={section} path={'planning/jki-dyeing/'+section} element={<PlannerAlias section={section}/>}/>)}
+          {['search','today','nath','status'].map(section=><Route key={section} path={'planning/jki-dyeing/'+section} element={<PlannerAlias section={section}/>}/>)}
           <Route path="planning/jki-dyeing" element={<Guard><PlanningHome/></Guard>}/>
           <Route path="planning/jki-dyeing/stages/:day?" element={<StageAlias/>}/>
           <Route path="planning/jki-dyeing/stock" element={<PlannerAlias section="stock"/>}/>
           <Route path="planning/jki-dyeing/*" element={<Guard><JkiDyeingPage /></Guard>}/>
+          <Route path="planning" element={<RouteAlias to="/planning/jki-dyeing"/>}/>
           <Route path="planning/department-lots" element={<RouteAlias to="/planning/jki-dyeing"/>}/>
           <Route path="department-lots/*" element={<RouteAlias to="/planning/jki-dyeing"/>}/>
           <Route path="dyeing-programs" element={<Guard><DyeingProgramsPage /></Guard>}/>

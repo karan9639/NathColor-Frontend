@@ -1,3 +1,4 @@
+import { useEntryRecord } from '@/hooks/use-entry-state';
 import {useOwners} from '@/components/merch/scope';
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -56,7 +57,6 @@ export default function OrdersPage() {
   const [params,update]=useWorkspaceQuery();
   const search=params.get('q')||'';
   const [draft,setDraft]=useState(search);
-  const [selected,setSelected]=useState(null);
   const page=Math.max(1,Number(params.get('page'))||1);
   const limit=params.get('limit')==='all'?'all':Number(params.get('limit'))||50;
   const sortKey=params.get('sort'),sortDir=params.get('dir');
@@ -65,6 +65,7 @@ export default function OrdersPage() {
     queryFn:({signal})=>ordersService.fetchOrderBook(page,search,limit,sortKey?{key:sortKey,dir:sortDir}:null,signal,owners),
     staleTime:30_000,retry:retryReadOnce,
   });
+  const [selected,setSelected]=useEntryRecord('orderbook:open',query.data?.rows,row=>row._id);
   const rows=query.data?.rows||[], pagination=query.data?.pagination, summary=query.data?.summary;
   useEffect(()=>setDraft(search),[search]);
   useEffect(()=>{
@@ -135,7 +136,6 @@ export default function OrdersPage() {
                 ? "—"
                 : formatNumber(summary.totalLines, 0)
             }
-            tone="primary"
             hint="All ERP Order Book lines"
           />
           <Stat

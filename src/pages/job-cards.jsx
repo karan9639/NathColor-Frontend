@@ -1,6 +1,6 @@
 import {useOwners} from '@/components/merch/scope';
 import { useUrlSearch } from '@/hooks/use-workspace-query';
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
 import { Input, Select } from '@/components/ui/field';
@@ -35,8 +35,11 @@ export default function JobCards({state=''}) {
   const view=params.get('view')==='allocations'?'allocations':'cards';
   const orderId=params.get('orderId') || undefined;
   const {owners}=useOwners();
-  const condition={owners,status:state,view,search,orderId,page,limit};
-  const query=useQuery({queryKey:['job-cards',condition],placeholderData:keepPreviousData,staleTime:5000,
+  const sort=params.get('sort')||undefined,dir=sort&&params.get('dir')||undefined;
+  const condition={owners,status:state,view,search,orderId,page,limit,sort,dir};
+  const query=useQuery({queryKey:['job-cards',condition],staleTime:5000,
+    // The rows of the other view have other columns: they never stand in for this one.
+    placeholderData:(rows,last)=>last?.queryKey[1].view===view?rows:undefined,
     queryFn:async ({signal})=>(await http.get('/workspaces/job-cards',{params:condition,signal})).data.data});
   const download=useMutation({mutationFn:()=>downloadReport('/workspaces/job-cards',{...condition,export:'xlsx'},
     'job-card-lots-'+new Date().toISOString().slice(0,10)+'.xlsx')});
@@ -50,7 +53,7 @@ export default function JobCards({state=''}) {
     <div className="flex flex-wrap gap-2">
       <Input aria-label="Search Job Cards" placeholder="Card, order, lot, customer or fabric" className="w-full sm:max-w-sm"
         value={draft} onChange={event=>setDraft(event.target.value)}/>
-      <Select className="w-full sm:w-auto" aria-label="Job Card view" value={view} onChange={event=>update({view:event.target.value,page:null})}>
+      <Select className="w-full sm:w-auto" aria-label="Job Card view" value={view} onChange={event=>update({view:event.target.value,page:null,sort:null,dir:null})}>
         <option value="cards">Job Card view</option>
         <option value="allocations">Allocation / Lot view</option>
       </Select>
@@ -73,6 +76,8 @@ export default function JobCards({state=''}) {
           {row.remainingKg!=null && <span>{kg(row.remainingKg)} KG remaining</span>}
         </div>
       </div>}
-      emptyTitle={!search&&!orderId&&!state?'No current Job Cards. Upload Open Job Cards or view Workbook history.':'No matching Job Cards'} serverPagination={{pagination:query.data?.pagination,allowAll:false,onPageChange:setPage,onPageSizeChange:size=>update({limit:size,page:null})}}/>
+      emptyTitle={!search&&!orderId&&!state?'No current Job Cards. Upload Open Job Cards or view Workbook history.':'No matching Job Cards'} 
+      serverSort={sort?{key:sort,dir}:null} onServerSortChange={next=>update({sort:next?.key,dir:next?.dir,page:null})}
+      serverPagination={{pagination:query.data?.pagination,allowAll:false,onPageChange:setPage,onPageSizeChange:size=>update({limit:size,page:null})}}/>
   </>;
 }

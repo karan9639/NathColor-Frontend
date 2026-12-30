@@ -69,7 +69,7 @@ export function AppShell() {
     const location = useLocation();
     const navigate=useNavigate();
     const current = findNavItem(location.pathname);
-    const plannerWorkspace = !location.pathname.endsWith('/merch') && (location.pathname===JOBWORK_PATH || /^\/planning\/jki-dyeing\/.+/.test(location.pathname));
+    const plannerWorkspace = !/\/merch$/.test(location.pathname) && (location.pathname===JOBWORK_PATH || /^\/planning\/jki-dyeing\/.+/.test(location.pathname));
     const tvRoute=location.pathname==='/planning/jki-dyeing/live' && new URLSearchParams(location.search).get('tv')==='1';
     const tabs = workspaceSections(current?.path).filter(([,href])=>!routeAccess[href]||can(routeAccess[href]));
     const context=workContext(location.pathname);
@@ -199,7 +199,7 @@ export function AppShell() {
           </nav>}
           <OwnerProvider key={user?.id}>
           <main ref={mainScrollRef} id="main-content" tabIndex={-1} className={cn("app-content-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto overscroll-contain p-3 [&>*]:shrink-0 sm:p-5 xl:p-6", plannerWorkspace && "jki-host-content")}>
-            <ErrorBoundary key={location.pathname}><Outlet /></ErrorBoundary>
+            <ErrorBoundary key={plannerWorkspace && location.pathname!==JOBWORK_PATH ? 'planner' : location.pathname}><Outlet /></ErrorBoundary>
           </main></OwnerProvider>
         </div>
       </div>

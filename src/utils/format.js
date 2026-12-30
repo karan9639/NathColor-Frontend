@@ -55,7 +55,9 @@ export function humanizeKey(key) {
         .replace(/([a-z])([A-Z])/g, '$1 $2')
         .replace(/\s+/g, ' ')
         .trim()
-        .toUpperCase();
+        .toLowerCase()
+        .replace(/\b(?:erp|po|gsm|kgs?|mtrs?|uom|id|ids|sku|hsn|eva|pgsc)\b/g, word => word.toUpperCase())
+        .replace(/^[a-z]/, letter => letter.toUpperCase());
 }
 export function parseLooseDate(value) {
     if (!value)

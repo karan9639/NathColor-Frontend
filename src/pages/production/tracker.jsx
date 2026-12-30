@@ -1,5 +1,6 @@
 import {useOwners} from '@/components/merch/scope';
 import { useMemo, useState, useEffect } from "react";
+import { useEntryState, useEntryRecord } from '@/hooks/use-entry-state';
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw, Clock3, Search } from "lucide-react";
 import { productionService } from "@/services/production.service";
@@ -17,6 +18,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { Badge, PageHeader, Panel, Stat } from "@/components/ui/panel";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { RecordLink } from "@/components/ui/record-link";
 import { Input } from "@/components/ui/field";
 
 const statusTone = {
@@ -30,18 +32,12 @@ const columns = [
   {
     key: "ORDERID",
     label: "ERP Order ID",
-    render: (r) => (
-      <span className="font-semibold tabular">{r.ORDERID || "—"}</span>
-    ),
+    render: (r) => <RecordLink kind="order" id={r.ORDERID} />,
   },
   {
     key: "JOBCARDNO",
     label: "Job Card",
-    render: (r) => (
-      <span className="font-medium text-primary tabular">
-        {r.JOBCARDNO || "—"}
-      </span>
-    ),
+    render: (r) => <RecordLink kind="jobCard" id={r.JOBCARDNO} />,
   },
   { key: "MANUALLOTNO", label: "Manual Lot No." },
   { key: "ITEMNAME", label: "Item / Fabric", className: "max-w-64 truncate" },
@@ -207,12 +203,11 @@ function Detail({ row }) {
 
 export default function TrackerPage() {
   const {owners}=useOwners();
-  const [selected, setSelected] = useState(null);
-  const [status, setStatus] = useState('All');
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(50);
-  const [searchDraft, setSearchDraft] = useState('');
-  const [search, setSearch] = useState('');
+  const [status, setStatus] = useEntryState('activity:status', 'All');
+  const [page, setPage] = useEntryState('activity:page', 1);
+  const [limit, setLimit] = useEntryState('activity:limit', 50);
+  const [search, setSearch] = useEntryState('activity:search', '');
+  const [searchDraft, setSearchDraft] = useState(search);
   useEffect(()=>{
     if (searchDraft.trim()===search) return;
     const timer=setTimeout(()=>{setSearch(searchDraft.trim());setPage(1);setSelected(null);},250);
@@ -226,6 +221,7 @@ export default function TrackerPage() {
     placeholderData: (previous) => previous,
   });
   const rows = useMemo(() => (query.data?.rows ?? []).map(formatTimelineRow), [query.data?.rows]);
+  const [selected, setSelected] = useEntryRecord('activity:open', rows, row => [row.ORDERID, row.JOBCARDNO, row.MANUALLOTNO].join('|'));
   const counts = query.data?.summary ?? {};
   const pagination = query.data?.pagination ?? {currentPage:page,limit,totalEntries:0,totalPages:1};
   const isWaiting = query.isPending || query.isError;
@@ -235,7 +231,7 @@ export default function TrackerPage() {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <PageHeader
-        title="Order Tracker"
+        title="ERP activity"
         description="ERP Order → Job Card → Manual Lot → recorded dyeing events. Select a row to view the full timeline."
         actions={
           <Button
@@ -255,7 +251,6 @@ export default function TrackerPage() {
             isWaiting ? "—" : formatNumber(counts.All, 0)
           }
           hint={isWaiting ? '—' : `${formatNumber(counts.distinctCards,0)} Job Cards · ${formatNumber(counts.distinctLots ?? 0,0)} issued lots`}
-          tone="primary"
         />
         <Stat
           label="Open (dyeing not started)"

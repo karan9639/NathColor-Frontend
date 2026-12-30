@@ -1,5 +1,10 @@
 export const PLANNER_BASE = '/planning/jki-dyeing';
 export const JOBWORK_PATH = '/jobwork';
+// The planner's screens in the order of the work: demand, priorities, draft schedule, release. One row of tabs, no second level.
+// '' is the Overview at the planner's own address.
+export const PLANNER_TABS = [['','Overview'],['orders','Requirements'],['preplan','Pre-plan'],['machine','Machine Plan'],['calendar','Calendar'],
+  ['lots','Lots'],['issue','Issue Plan'],['holds','Holds']];
+export const isPlannerTab = page => PLANNER_TABS.some(([id])=>id===page);
 export function plannerHref(path='') {
   const relative = String(path).replace(/^#/, '').replace(/^\/+/, '');
   // The section is always a route under the authenticated planner, never an external URL.
@@ -22,9 +27,10 @@ export function plannerDestination(path='') {
     params.set('panel','commitments');
     return '/stock/greige?'+params;
   }
-  if (section==='today' || section==='nath') {
+  // Older links: the daily figures are on the Live Board, the report dates and reconciliation on the Overview.
+  if (section==='today' || section==='nath' || section==='status') {
     params.delete('panel');
-    return PLANNER_BASE+(params.size?'?'+params:'')+(section==='today'?'#daily-production':'#data-readiness');
+    return plannerHref(section==='today'?'live':'')+(params.size?'?'+params:'');
   }
   if (/^stages(?:\/\d+)?$/.test(section)) {
     return plannerHref(section.replace(/^stages/,'greige/make')+(query?'?'+query:''));

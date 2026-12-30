@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useEntryState } from '@/hooks/use-entry-state';
 import { useQuery } from "@tanstack/react-query";
 import { Link } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
@@ -132,24 +133,25 @@ const PO_COLUMNS = [
 ];
 
 export default function Unit3POPlannerPage() {
-  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [filters, setFilters] = useEntryState('po:filters', INITIAL_FILTERS);
   const { can } = useAuth();
   const importItem = SOURCE_REPORTS['knitting-po-planning'];
 
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(50);
-  const [search, setSearch] = useState("");
+  const [page, setPage] = useEntryState('po:page', 1);
+  const [limit, setLimit] = useEntryState('po:limit', 50);
+  const [search, setSearch] = useState(filters.search);
   useEffect(() => {
     if (!search) {
       setFilters(previous => previous.search ? {...previous, search: ""} : previous);
       return;
     }
+    if (search === filters.search) return;
     const timer = setTimeout(() => {
       setPage(1);
       setFilters(previous => ({...previous, search}));
     }, 250);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, filters.search, setFilters, setPage]);
   const { data, isLoading, isFetching: fetchingRows, error, refetch } = useQuery({
     queryKey: ['knitting-po-lines', page, limit, filters],
     queryFn: ({signal}) => productionService.knittingPOLines({page,limit,filters,signal}),
@@ -320,7 +322,6 @@ export default function Unit3POPlannerPage() {
         <Stat
           label="Closed in ERP Planner"
           value={isLoading || error ? '—' : stats.CLOSED.toLocaleString("en-IN")}
-          tone="primary"
         />
 
         <Stat label="Open" value={isLoading || error ? '—' : stats.OPEN.toLocaleString("en-IN")} />

@@ -1,12 +1,18 @@
 import { ProductionResults } from "./production-results.jsx";
-import { MachineHold, HeldBatches } from './machine-hold.jsx';
+import { LotHold, LotHoldDialog, HeldLots } from './lot-hold.jsx';
+import LotSlotActions, { ManualSlots } from './lot-slots.jsx';
+import { OrderHold, holdResult } from '@/components/planning/hold-dialog';
+import HoldRow from './hold-row.jsx';
 import { ExpandableDetails } from '../components/ui/expandable-details.jsx';
 import { todayISO, nowLocalDateTime } from '../utils/plant-date.js';
 import { pendencyUploadBody } from '../utils/pendency-upload-body.js';
 import { uploadExpired, withFile } from '../services/http/large-upload.js';
 import { useWorkspaceQuery } from '../hooks/use-workspace-query.js';
+import { useEntryState, useEntrySelection, useEntryRecord } from '../hooks/use-entry-state.js';
 import { machineStatusMetrics } from '../utils/machine-status.js';
-import { plannerRequest, plainMessage, readPlannerResponse } from "../services/http/http-errors.js";
+import { plannerPart, startPlannerPart } from "./parts.js";
+import { takePlannerSession } from "../services/planner-session.js";
+import { ownSave, plannerRequest, plainMessage, readPlannerResponse } from "../services/http/http-errors.js";
 import { JobworkMaterial } from './jobwork-material.jsx';
 import { MarketCorrections } from './market-corrections.jsx';
 import { ClosingReview } from './closing-review.jsx';
@@ -16,7 +22,8 @@ import { toast as appToast } from 'sonner';
 // React 18 owns rendering, hooks and component lifecycle. No Preact renderer or iframe.
 import { lazy, isLoadError } from "../utils/lazy-page.js";
 import { Component, Suspense, createElement, cloneElement, isValidElement, Fragment, createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from 'react';
-import { plannerDestination, plannerHref, PLANNER_BASE } from './navigation.js';
+import { orderHref } from '../constants/navigation.js';
+import { isPlannerTab, plannerDestination, plannerHref, PLANNER_BASE } from './navigation.js';
 import { compactStockMessage, issueStatus, uniqueMessages } from '../utils/planner-ui-status.js';
 import { liveStatus, watchLive, watchChanges } from '../services/live-connection.js';
 // Load specialized forms only when their screen needs them.
@@ -27,7 +34,7 @@ class PartBoundary extends Component {
   componentDidCatch(error) { console.error('[planner]', this.props.name, error); }
   render() { return this.state.failed ? i("p",{class:"small noprint mb12",role:"alert",children:[this.props.name+" could not be shown. ",i("button",{type:"button",class:"btn small",onClick:()=>this.state.stale?globalThis.location.reload():this.setState({failed:false}),children:"Try again"})]}) : this.props.children; }
 }
-const LiveBoard = lazy(() => import("./live-board.jsx").then(module => ({default:module.LiveBoard})));
+const LiveBoard = lazy(() => plannerPart("live").then(module => ({default:module.LiveBoard})));
 const LotMakingCard = lazy(() => import("./lot-making-card.jsx"));
 const ClosingBatch = lazy(() => import("./closing-editor.jsx"));
 const FinishingReport = lazy(() => import("./finishing-report.jsx"));
@@ -38,10 +45,12 @@ const RuleEditor = lazy(() => import("./rule-editor.jsx").then(module => ({defau
 const ClubPolicies = lazy(() => import("./club-policies.jsx").then(module => ({default:module.ClubPolicies})));
 const ClassificationPage = lazy(() => import("./classification-page.jsx").then(module => ({default:module.ClassificationPage})));
 const PlannerWorkbook = lazy(() => import("./planner-workbook.jsx"));
-const IssuePlan = lazy(() => import("./issue-plan.jsx"));
-const MachineExceptions = lazy(() => import("./machine-exceptions.jsx"));
-const PlanCalendar = lazy(() => import("./plan-calendar.jsx").then(module => ({default:module.PlanCalendar})));
-const PrePlanPage = lazy(() => import("./preplan-page.jsx").then(module => ({default:module.PrePlanPage})));
+const IssuePlan = lazy(() => plannerPart("issue"));
+const MachineExceptions = lazy(() => plannerPart("machine"));
+const LotsView = lazy(() => plannerPart("lots"));
+const LotStock = lazy(() => import("./lot-stock.jsx"));
+const PlanCalendar = lazy(() => plannerPart("calendar").then(module => ({default:module.PlanCalendar})));
+const PrePlanPage = lazy(() => plannerPart("preplan").then(module => ({default:module.PrePlanPage})));
 const QualityPage = lazy(() => import("./quality-page.jsx").then(module => ({default:module.QualityPage})));
 const BackerRequirementEvidence = lazy(() => import("./policy-controls.js").then(module => ({default:module.BackerRequirementEvidence})));
 const MachineProfiles = lazy(() => import("./policy-controls.js").then(module => ({default:module.MachineProfiles})));
@@ -240,13 +249,14 @@ var kp = new Set(),
 function Ha(p) {
   Tp(liveStatus()==='live');
   const state=watchLive(()=>Tp(liveStatus()==='live'));
-  let timer;
   const changes=watchChanges(change=>{
-    clearTimeout(timer);
-    timer=setTimeout(C,350);
     p?.(change);
+    // The echo of our own save, after the screen was refreshed for it.
+    if (change.rev && change.rev<=loadedRev) return;
+    clearTimeout(changeTimer);
+    changeTimer=setTimeout(C,350);
   });
-  return ()=>{clearTimeout(timer);state();changes();};
+  return ()=>{clearTimeout(changeTimer);state();changes();};
 }
 function Tp(p) {
   if (p !== Cp) {
@@ -266,17 +276,11 @@ function _r(live) {
     p
   );
 }
-function Pa() {
-  let [p, a] = Z(Cp);
-  return (
-    s(() => {
-      return Fp.add(a), () => Fp.delete(a);
-    }, []),
-    p
-  );
-}
+var changeTimer, loadedRev=0;
 var C = () => {
   sharedReads.clear();
+  loadedRev=ownSave.rev;
+  clearTimeout(changeTimer); // this refresh already includes the change that was waiting
   xi++;
   for (let p of kp) p(xi);
 };
@@ -289,7 +293,9 @@ function sharedRead(path, refresh) {
   sharedReads.set(path,request);
   return request;
 }
-function B(p, a = [], { live: o = true } = {}) {
+// keep: another page, date or filter of the same list leaves the old rows in place (refreshing) until the new ones are here,
+// so the screen does not collapse and scroll away.
+function B(p, a = [], { live: o = true, keep = false } = {}) {
   const {owners}=useOwners();
   const revision=_r(o), [state,setState]=Z({data:null,loading:true,error:"",requestKey:p});
   const sequence=Ki(0);
@@ -297,7 +303,7 @@ function B(p, a = [], { live: o = true } = {}) {
     if(!p)return;
     const id=++sequence.current;
     setState(old=>old.requestKey===p?{...old,loading:!old.data,refreshing:!!old.data}
-      :{data:null,loading:true,error:"",requestKey:p});
+      :{data:keep?old.data:null,loading:!(keep&&old.data),refreshing:!!(keep&&old.data),error:"",requestKey:p});
     const result=await sharedRead(scopedPath(p,owners),refresh);
     if(id!==sequence.current)return;
     if(result.ok===false) {
@@ -307,7 +313,7 @@ function B(p, a = [], { live: o = true } = {}) {
   },[p,owners]);
   const reload=Ua(()=>load(true),[load]);
   s(()=>{load(false);return ()=>{sequence.current++;};},[p,owners,o?revision:0,...a]);
-  return {...(state.requestKey===p?state:{data:null,loading:!!p,error:"",requestKey:p}),reload};
+  return {...(state.requestKey===p?state:{data:keep&&p?state.data:null,loading:!!p&&!(keep&&state.data),refreshing:!!(keep&&state.data),error:"",requestKey:p}),reload};
 }
 function Ra() { return Lp(PlannerRoute); }
 var ci = (path) => navigatePlanner(path),
@@ -336,12 +342,6 @@ var ci = (path) => navigatePlanner(path),
     lab: "Lab dip",
     finishing: "Finishing",
   };
-var Vi = (p) => {
-  let a = ["#D70F16", "#1D1D1F", "#8E0A0F", "#6E6E73", "#B30C12", "#3A3A3C"],
-    o = 0;
-  for (let r of String(p)) o = (o * 31 + r.charCodeAt(0)) >>> 0;
-  return a[o % a.length];
-};
 var Ma = {
   today: i(
     X,
@@ -1739,7 +1739,14 @@ function usePlannerDialog(onClose, title) {
     const root = dialog.getRootNode();
     const previous = root.activeElement || document.activeElement;
     dialog.focus({ preventScroll: true });
+    // A button that disappears after its work takes the focus with it, and Escape and Tab would stop working here.
+    const observer = new MutationObserver(() => {
+      const top = [...root.querySelectorAll('[role=dialog]')].at(-1) === dialog;
+      if (top && !dialog.contains(root.activeElement) && !document.querySelector('[role="alertdialog"][data-state="open"]')) dialog.focus({ preventScroll: true });
+    });
+    observer.observe(dialog, { childList: true, subtree: true });
     return () => {
+      observer.disconnect();
       if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
   }, []);
@@ -2025,12 +2032,16 @@ function j({
   max: c = !0,
   empty: d,
 }) {
+  // A long list is shown in pages. Select all still covers the whole list, as its label says.
+  const [wanted, setPage] = Z(0), wrap = Ki(null), size = 100, pages = Math.ceil(a.length / size), page = Math.max(0, Math.min(wanted, pages - 1));
+  const open = (next) => { setPage(next); wrap.current?.scrollTo?.({ top: 0 }); };
   let h = r && a.length > 0 && a.every((l) => r.has(o(l)));
   // The lot reference names a row better than the day before it.
   const pin = p.findIndex((l) => l.h === "Lot ref" || l.h === "Lot refs") + (r ? 2 : 1);
-  return i(
+  const table = i(
     "div",
     {
+      ref: wrap,
       class: `tablewrap ${c ? "max" : ""}`,
       children: [
         i(
@@ -2054,7 +2065,8 @@ function j({
                                 "input",
                                 {
                                   type: "checkbox",
-                                  "aria-label": "Select all",
+                                  "aria-label": `Select all ${a.length}`,
+                                  title: `Select all ${a.length}`,
                                   checked: h,
                                   onChange: () => {
                                     let l = new Set(r);
@@ -2105,7 +2117,7 @@ function j({
               i(
                 "tbody",
                 {
-                  children: a.map((l, f) => {
+                  children: a.slice(page * size, (page + 1) * size).map((l, f) => {
                     let t = o ? o(l) : f,
                       g = r && r.has(t);
                     return i(
@@ -2206,6 +2218,14 @@ function j({
     void 0,
     this,
   );
+  if (pages < 2) return table;
+  return i(X, { children: [table, i("div", { class: "table-foot row wrap gap8 noprint", children: [
+    i("span", { class: "small muted", role: "status", children: `${page * size + 1}–${Math.min((page + 1) * size, a.length)} of ${a.length}` }),
+    i("div", { class: "grow" }),
+    i(U, { size: "sm", disabled: page === 0, onClick: () => open(page - 1), children: "Previous" }),
+    i("span", { children: `${page + 1} / ${pages}` }),
+    i(U, { size: "sm", disabled: page + 1 >= pages, onClick: () => open(page + 1), children: "Next" }),
+  ] })] });
 }
 function Li({ rows: p }) {
   return i(
@@ -2317,25 +2337,6 @@ function Ei(p, a) {
   }
   return o;
 }
-function ip({ name: p, color: a }) {
-  return i(
-    "span",
-    {
-      class: "avatar",
-      style: { background: a },
-      children: String(p || "?")
-        .split(/\s+/)
-        .map((o) => o[0])
-        .join("")
-        .slice(0, 2)
-        .toUpperCase(),
-    },
-    void 0,
-    !1,
-    void 0,
-    this,
-  );
-}
 var x = ({ href: p, children: a, kind: o = "", size: r = "sm" }) =>
   i(
     "a",
@@ -2374,630 +2375,6 @@ function Qi(p, a = 300) {
     }, [p]),
     o
   );
-}
-function xr({ pin: p, setPin: a, onEnter: o, max: r = 8 }) {
-  return (
-    s(() => {
-      let n = (v) => {
-        if (/^\d$/.test(v.key)) a((c) => (c.length < r ? c + v.key : c));
-        else if (v.key === "Backspace") a((c) => c.slice(0, -1));
-        else if (v.key === "Enter") o();
-      };
-      return (
-        window.addEventListener("keydown", n),
-        () => window.removeEventListener("keydown", n)
-      );
-    }, [o]),
-    i(
-      X,
-      {
-        children: [
-          i(
-            "div",
-            {
-              class: "pindots",
-              children: Array.from({ length: Math.max(4, p.length) }).map(
-                (n, v) =>
-                  i(
-                    "i",
-                    { class: v < p.length ? "on" : "" },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-              ),
-            },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-          i(
-            "div",
-            {
-              class: "pinpad",
-              children: [
-                ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((n) =>
-                  i(
-                    "button",
-                    {
-                      type: "button",
-                      onClick: () => a((v) => (v.length < r ? v + n : v)),
-                      children: n,
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                ),
-                i(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: () => a(""),
-                    "aria-label": "Clear",
-                    style: { fontSize: "14px" },
-                    children: "Clear",
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-                i(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: () => a((n) => (n.length < r ? n + "0" : n)),
-                    children: "0",
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-                i(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: () => a((n) => n.slice(0, -1)),
-                    "aria-label": "Delete",
-                    children: i(
-                      F,
-                      { n: "back", size: 22 },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              ],
-            },
-            void 0,
-            !0,
-            void 0,
-            this,
-          ),
-        ],
-      },
-      void 0,
-      !0,
-      void 0,
-      this,
-    )
-  );
-}
-function Fa({ onDone: p, app: a }) {
-  let [o, r] = Z(null),
-    [n, v] = Z(null),
-    [c, d] = Z(""),
-    [h, l] = Z(""),
-    [f, t] = Z(!1);
-  s(() => {
-    L("/api/users/public").then((m) => {
-      r(m.users || []);
-      let b = $i.get("lastUser"),
-        w = (m.users || []).find((J) => J.id === b);
-      if (w) v(w);
-    });
-  }, []);
-  let g = async () => {
-    if (!n || c.length < 4 || f) return;
-    t(!0), l("");
-    let m = await L("/api/login", { id: n.id, pin: c });
-    if ((t(!1), m.ok)) $i.set("lastUser", n.id), p();
-    else l(m.error), d("");
-  };
-  if (
-    (s(() => {
-      if (c.length >= 4 && n) {
-        let m = setTimeout(
-          () => c.length >= 4 && g(),
-          c.length === 4 ? 350 : 900,
-        );
-        return () => clearTimeout(m);
-      }
-    }, [c]),
-    !o)
-  )
-    return i(T, {}, void 0, !1, void 0, this);
-  return i(
-    "div",
-    {
-      class: "login",
-      children: i(
-        "div",
-        {
-          class: "box",
-          children: [
-            i(Jbrand, { kind: "center" }),
-            i(
-              "div",
-              {
-                class: "card pad",
-                children: !n
-                  ? i(
-                      X,
-                      {
-                        children: [
-                          i(
-                            "h2",
-                            { children: "Who is signing in?" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            {
-                              class: "usergrid mt16",
-                              children: o.map((m) =>
-                                i(
-                                  "button",
-                                  {
-                                    type: "button",
-                                    class: "usertile",
-                                    onClick: () => {
-                                      v(m), d(""), l("");
-                                    },
-                                    children: i(
-                                      "div",
-                                      {
-                                        class: "row",
-                                        children: [
-                                          i(
-                                            ip,
-                                            { name: m.name, color: Vi(m.name) },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "div",
-                                            {
-                                              class: "grow",
-                                              children: [
-                                                i(
-                                                  "div",
-                                                  {
-                                                    class: "nm ellipsis",
-                                                    children: m.name,
-                                                  },
-                                                  void 0,
-                                                  !1,
-                                                  void 0,
-                                                  this,
-                                                ),
-                                                i(
-                                                  "div",
-                                                  {
-                                                    class: "rl",
-                                                    children: Ui[m.role],
-                                                  },
-                                                  void 0,
-                                                  !1,
-                                                  void 0,
-                                                  this,
-                                                ),
-                                              ],
-                                            },
-                                            void 0,
-                                            !0,
-                                            void 0,
-                                            this,
-                                          ),
-                                        ],
-                                      },
-                                      void 0,
-                                      !0,
-                                      void 0,
-                                      this,
-                                    ),
-                                  },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                              ),
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "p",
-                            {
-                              class: "small muted mt16",
-                              children:
-                                "Your name is not here? Ask the planner to add you (Setup > People & PINs).",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    )
-                  : i(
-                      X,
-                      {
-                        children: [
-                          i(
-                            "div",
-                            {
-                              class: "row",
-                              children: [
-                                i(
-                                  U,
-                                  {
-                                    kind: "ghost icon",
-                                    icon: "back",
-                                    "aria-label": "Back",
-                                    onClick: () => {
-                                      v(null), d(""), l("");
-                                    },
-                                  },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                                i(
-                                  ip,
-                                  { name: n.name, color: Vi(n.name) },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                                i(
-                                  "div",
-                                  {
-                                    class: "grow",
-                                    children: [
-                                      i(
-                                        "div",
-                                        { class: "bold", children: n.name },
-                                        void 0,
-                                        !1,
-                                        void 0,
-                                        this,
-                                      ),
-                                      i(
-                                        "div",
-                                        {
-                                          class: "small muted",
-                                          children: Ui[n.role],
-                                        },
-                                        void 0,
-                                        !1,
-                                        void 0,
-                                        this,
-                                      ),
-                                    ],
-                                  },
-                                  void 0,
-                                  !0,
-                                  void 0,
-                                  this,
-                                ),
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            {
-                              class: "center mt16 ink2",
-                              children: "Enter your PIN",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            xr,
-                            { pin: c, setPin: d, onEnter: g },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          h &&
-                            i(
-                              "div",
-                              {
-                                class: "mt12",
-                                children: i(
-                                  V,
-                                  { kind: "crit", children: h },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                              },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                          i(
-                            U,
-                            {
-                              kind: "primary big",
-                              style: { width: "100%", marginTop: "14px" },
-                              disabled: c.length < 4 || f,
-                              onClick: g,
-                              children: f ? "Signing in..." : "Sign in",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            i(
-              "p",
-              {
-                class: "center tiny muted mt16",
-                children: [
-                  a && a.name,
-                  " ",
-                  a && a.version,
-                  " - ",
-                  a && (a.lan[0] || a.local),
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-            i(Jfoot, {}),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-    },
-    void 0,
-    !1,
-    void 0,
-    this,
-  );
-}
-function Ba({ onDone: p, app: a }) {
-  let [o, r] = Z(""),
-    [n, v] = Z(""),
-    [c, d] = Z(""),
-    [h, l] = Z("");
-  return i(
-    "div",
-    {
-      class: "login",
-      children: i(
-        "form",
-        {
-          class: "box card pad",
-          onSubmit: async (t) => {
-            if ((t && t.preventDefault(), !/^\d{4,8}$/.test(n)))
-              return l("The PIN must be 4 to 8 digits.");
-            if (n !== c) return l("The two PINs are not the same.");
-            let g = await L("/api/setup", { name: o, pin: n });
-            if (g.ok) p();
-            else l(g.error);
-          },
-          children: [
-            i(Jbrand, { kind: "center", sub: "First start" }),
-            i(
-              "h2",
-              { children: "Create the planner sign-in" },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            i(
-              "p",
-              {
-                class: "ink2 mt8",
-                children:
-                  "The planner runs the plan and adds everyone else (dye house, merchandisers, director) later, each with a name and a PIN.",
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            i(
-              "div",
-              {
-                class: "col gap12 mt16",
-                children: [
-                  i(
-                    N,
-                    {
-                      label: "Your name",
-                      children: i(
-                        "input",
-                        {
-                          class: "input",
-                          value: o,
-                          onInput: (t) => r(t.target.value),
-                          placeholder: "e.g. Vipul",
-                          autoFocus: !0,
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                  i(
-                    N,
-                    {
-                      label: "PIN (4 to 8 digits)",
-                      children: i(
-                        "input",
-                        {
-                          class: "input",
-                          type: "password",
-                          inputMode: "numeric",
-                          value: n,
-                          onInput: (t) => v(t.target.value.replace(/\D/g, "")),
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                  i(
-                    N,
-                    {
-                      label: "PIN again",
-                      children: i(
-                        "input",
-                        {
-                          class: "input",
-                          type: "password",
-                          inputMode: "numeric",
-                          value: c,
-                          onInput: (t) => d(t.target.value.replace(/\D/g, "")),
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                  h &&
-                    i(
-                      V,
-                      { kind: "crit", children: h },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  i(
-                    U,
-                    {
-                      kind: "primary big",
-                      type: "submit",
-                      disabled: !o.trim() || n.length < 4,
-                      children: "Create and start",
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-            i(
-              "p",
-              {
-                class: "tiny muted mt16",
-                children: [a && a.name, " ", a && a.version],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-    },
-    void 0,
-    !1,
-    void 0,
-    this,
-  );
-}
-function Vr() {
-  let p = new Date().getHours();
-  return p < 12 ? "Good morning" : p < 17 ? "Good afternoon" : "Good evening";
 }
 function Ii({
   onFiles: p,
@@ -3101,1610 +2478,6 @@ function Ii({
     },
     void 0,
     !0,
-    void 0,
-    this,
-  );
-}
-function _a({ user: p }) {
-  let a = u(),
-    { data: o, loading: r, reload: n, error: readError } = B("/api/home"),
-    [v, c] = Z("");
-  if (!o) return i(T, { read: { error: readError, reload: n } }, void 0, !1, void 0, this);
-  let d = o.imports.files || {},
-    h = o.plan,
-    l = o.issue,
-    f = async (b) => {
-      if (!b.length) return;
-      let w = 0;
-      for (let J of b) {
-        c(`Reading ${J.name}...`);
-        let e = await zi("/api/import", J);
-        if (e.ok) {
-          if (e.kind === "P" || e.kind === "J") w++;
-          a(
-            e.kind === "G"
-              ? `Greige stock: ${e.name}${e.sheet ? ` (sheet ${e.sheet})` : ""} - ${P(e.items)} items${e.erpNames ? `, ${P(e.erpNames)} with ERP name` : ""}${e.released ? `, ${e.released} line(s) on hold released` : ""}`
-              : e.kind === "W"
-                ? `Jobwork list: ${e.name} - ${P(e.items)} lines (planned)`
-                : `${e.label}: ${e.name} - ${P(e.rows)} rows${e.reportDate ? " (report " + di(e.reportDate) + ")" : ""}`,
-            "ok",
-          );
-          if (e.warning) a(e.warning, "err", 14000);
-        } else a(e.error, "err", 8000);
-      }
-      if (w) await t("Planning with the new files...");
-      else C();
-      c(""), n();
-    },
-    t = async (b = "Planning...") => {
-      c(b);
-      let w = await L("/api/plan/run", { reason: "run" });
-      if ((c(""), w.ok))
-        a(
-          `Plan ready: ${P(w.summary.lots)} lots on ${w.summary.days} days, from ${I(w.info.sPlanStart, "ddd dd-mmm")}`,
-          "ok",
-        );
-      else a(w.error, "err", 1e4);
-      C();
-    },
-    g = [];
-  if (o.cloud)
-    g.push([
-      "crit",
-      `The planner folder is inside ${o.cloud} - syncing can damage the data. Stop the planner and move the folder out (Windows: C:\\, Mac: your home folder).`,
-      "#/system",
-    ]);
-  if (o.planError) g.push(["crit", o.planError, null]);
-  if (o.nath?.ordersFrom === "upload") {
-    const action=o.nath.readiness?.nextAction;
-    if(action&&!["issue","generate"].includes(action.kind)){
-      const route=action.kind==="opening"?"/imports/job-cards-opening":action.kind==="stock"?"/imports/greige-stock-u2":action.kind==="closing"?"#/closings":"#/nath";
-      g.push(["warn",action.message,route]);
-    }
-  }
-  for (let b of o.imports.warnings || []) g.push(["warn", b, null]);
-  if (o.nath && o.nath.ordersFrom !== "upload") {
-    for (let b of (o.nath.orders && o.nath.orders.warnings) || []) g.push(["warn", b, "#/nath"]);
-    if (o.nath.newer && o.nath.newer.length && p.role === "planner")
-      g.push(["info", `NathColor has newer data (${o.nath.newer.join(", ")}) - Re-plan takes it`, "#/nath"]);
-  }
-  if (o.holdRequests)
-    g.push([
-      "warn",
-      `${o.holdRequests} hold request${o.holdRequests > 1 ? "s" : ""} from merchandisers`,
-      "#/holds",
-    ]);
-  if (h) {
-    let b = h.info;
-    if (b.notUpd)
-      g.push([
-        "crit",
-        `${b.notUpd} tracker ${b.notUpd === 1 ? "row" : "rows"} NOT UPDATED by the dye house (${b.notUpdDays}) - back in the plan`,
-        "#/closings",
-      ]);
-    if (b.mcNoLot)
-      g.push([
-        "warn",
-        `${b.mcNoLot} ${b.mcNoLot === 1 ? "row" : "rows"} closed in the last 7 days ${b.mcNoLot === 1 ? "has" : "have"} no manual lot no. - add it in the tracker`,
-        "#/tracker",
-      ]);
-    if (b.mcWarn)
-      g.push([
-        "warn",
-        `Machine no. ${b.mcWarn} is entered twice - rename one`,
-        "#/machines",
-      ]);
-    if (b.downInfo)
-      g.push(["info", `Machines down: ${b.downInfo}`, "#/machines"]);
-    if (b.autoReleased && b.autoReleased.length)
-      g.push([
-        "info",
-        `${b.autoReleased.length} hold(s) released by themselves (release date reached, or an old greige stock-report hold)`,
-        "#/holds",
-      ]);
-    if (b.greigeHolds)
-      g.push([
-        "info",
-        `${b.greigeHolds} order line(s) put on hold: greige not ready`,
-        "#/holds",
-      ]);
-    if (!b.jcLoaded && !(o.nath?.ordersFrom === "upload" && ["capacity","tracker"].includes(b.openingMode)))
-      g.push([
-        "warn",
-        "Open jobcard report not imported - open lots are not in the plan",
-        null,
-      ]);
-  }
-  for (let b of o.closings.days || [])
-    if (b.open > 0 && ii() > b.graceEnd)
-      g.push([
-        "crit",
-        `${I(b.day, "ddd dd-mmm")}: ${b.open} tracker rows still open after the grace day`,
-        "#/closings/" + b.day,
-      ]);
-  for (let b of o.stages || []) {
-    let w = b.counts.lots - b.counts.made - b.counts.short,
-      J = b.counts.lab - b.counts.labOk - b.counts.labNot;
-    if (w > 0 && ii() >= b.greigeBy && b.day >= ii())
-      g.push([
-        ii() > b.greigeBy ? "crit" : "warn",
-        `${I(b.day, "ddd dd-mmm")}: ${w} greige lot${w > 1 ? "s" : ""} not made yet (due ${I(b.greigeBy, "ddd dd-mmm")})`,
-        "#/greige/make/" + b.day,
-      ]);
-    if (b.counts.short > 0 && b.day >= ii())
-      g.push([
-        "warn",
-        `${I(b.day, "ddd dd-mmm")}: ${b.counts.short} lot${b.counts.short > 1 ? "s" : ""} greige short at lot making - lines on hold`,
-        "#/greige/short",
-      ]);
-    if (J > 0 && ii() >= b.labBy && b.day >= ii())
-      g.push([
-        ii() > b.labBy ? "crit" : "warn",
-        `${I(b.day, "ddd dd-mmm")}: ${J} lab dip${J > 1 ? "s" : ""} not done (due ${I(b.labBy, "ddd dd-mmm")})`,
-        "#/labdip/" + b.day,
-      ]);
-    if (b.counts.labNot > 0 && b.day >= ii())
-      g.push([
-        "warn",
-        `${I(b.day, "ddd dd-mmm")}: ${b.counts.labNot} lab dip${b.counts.labNot > 1 ? "s" : ""} NOT OK`,
-        "#/labdip/" + b.day,
-      ]);
-  }
-  if (o.redyeOpen)
-    g.push([
-      "info",
-      `${o.redyeOpen} re-dye lot${o.redyeOpen > 1 ? "s" : ""} (rejection / metres short) - planned first`,
-      "#/redye",
-    ]);
-  if (o.carriesPending)
-    g.push([
-      "info",
-      `${o.carriesPending} lot${o.carriesPending > 1 ? "s" : ""} not dyed on their day - carried to the next plan day with the same lot ref`,
-      "#/lots",
-    ]);
-  if (o.finishingReady)
-    g.push([
-      "info",
-      `${o.finishingReady} dyed lot${o.finishingReady > 1 ? "s" : ""} ready for finishing`,
-      "#/finishing",
-    ]);
-  if (o.nath && o.nath.ordersFrom!=="upload" && o.nath.readiness?.stockError)
-    g.push(["warn", o.nath.readiness.stockError, "/imports/greige-stock-u2"]);
-  else if (!o.nath && !o.greigeReport)
-    g.push(["info", "Import a greige stock report.", "#/greige/stock"]);
-  let m = d.P && d.J && Math.floor(d.P.imported_at) === ii();
-  if (o.nath?.ordersFrom === "upload") {
-    const ready=o.nath.readiness||{};
-    m=Boolean(ready.productionReady);
-  } else if (o.nath && o.nath.ordersFrom !== "upload") {
-    const counts = o.nath.orders?.counts;
-    m = Boolean(m && counts && Number(counts.lines) > 0 && !(o.nath.orders?.warnings || []).length);
-  }
-  return i(
-    "div",
-    {
-      children: [
-        i(
-          "div",
-          {
-            class: "row wrap mb16",
-            style: { alignItems: "baseline" },
-            children: [
-              i(
-                "h2",
-                {
-                  style: { fontSize: "20px" },
-                  children: [Vr(), ", ", p.name.split(" ")[0]],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "span",
-                { class: "muted", children: I(o.today, "dddd d mmmm") },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "grid g4",
-            children: [
-              i(
-                "div",
-                {
-                  class: `card step ${m ? "done" : ""}`,
-                  children: [
-                    i(
-                      "div",
-                      {
-                        class: "row",
-                        children: [
-                          i(
-                            "span",
-                            {
-                              class: "n",
-                              children: m
-                                ? i(
-                                    F,
-                                    { n: "check", size: 16 },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  )
-                                : "1",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            { class: "ttl", children: o.nath && o.nath.ordersFrom !== "upload" ? "Orders from NathColor" : "Planning data" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "st",
-                        children: [
-                          d.P
-                            ? i(
-                                "div",
-                                {
-                                  children: [
-                                    i(
-                                      "b",
-                                      { children: "Pendency" },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                    ": ",
-                                    d.P.name,
-                                    " ",
-                                    i(
-                                      "span",
-                                      {
-                                        class: "muted",
-                                        children: ["- ", hi(d.P.imported_at)],
-                                      },
-                                      void 0,
-                                      !0,
-                                      void 0,
-                                      this,
-                                    ),
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              )
-                            : i(
-                                "div",
-                                {
-                                  class: "muted",
-                                  children: "Pendency: not imported",
-                                },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                          d.J && !["capacity","tracker"].includes(o.nath?.readiness?.openingMode)
-                            ? i(
-                                "div",
-                                {
-                                  children: [
-                                    i(
-                                      "b",
-                                      { children: "Jobcards" },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                    ": ",
-                                    d.J.name,
-                                    " ",
-                                    i(
-                                      "span",
-                                      {
-                                        class: "muted",
-                                        children: ["- ", hi(d.J.imported_at)],
-                                      },
-                                      void 0,
-                                      !0,
-                                      void 0,
-                                      this,
-                                    ),
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              )
-                            : i(
-                                "div",
-                                {
-                                  class: "muted",
-                                  children: o.nath?.readiness?.openingMode === "capacity" ? "Production capacity: supervisor approved" : o.nath?.readiness?.openingMode === "tracker" ? "Production load: tracker reconciled" : o.nath?.openingImport?.committed ? (o.nath.readiness?.openingDetail ? "Open Job Cards: imported · reconciliation needed" : "Open Job Cards: saved · sync on Generate") : "Open Job Cards: import required",
-                                },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    (d.G || d.W) &&
-                      i(
-                        "div",
-                        {
-                          class: "small muted",
-                          children: [
-                            d.G
-                              ? i(
-                                  X,
-                                  {
-                                    children: [
-                                      "Greige stock ",
-                                      hi(d.G.imported_at),
-                                    ],
-                                  },
-                                  void 0,
-                                  !0,
-                                  void 0,
-                                  this,
-                                )
-                              : null,
-                            d.G && d.W ? " - " : "",
-                            d.W
-                              ? i(
-                                  X,
-                                  {
-                                    children: [
-                                      "Jobwork list ",
-                                      hi(d.W.imported_at),
-                                    ],
-                                  },
-                                  void 0,
-                                  !0,
-                                  void 0,
-                                  this,
-                                )
-                              : null,
-                          ],
-                        },
-                        void 0,
-                        !0,
-                        void 0,
-                        this,
-                      ),
-                    (o.nath ? i("a", {class:"btn ghost",href:"#/nath",children:"Update planning data"}) : i(
-                      Ii,
-                      {
-                        label: "Order Pendency + Open Job Cards", accept: ".html,.htm,.xls,.xlsx,.xlsm",
-                        onFiles: f,
-                        busy: v,
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    )),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: `card step ${h && !o.stale ? "done" : ""}`,
-                  children: [
-                    i(
-                      "div",
-                      {
-                        class: "row",
-                        children: [
-                          i(
-                            "span",
-                            {
-                              class: "n",
-                              children:
-                                h && !o.stale
-                                  ? i(
-                                      F,
-                                      { n: "check", size: 16 },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    )
-                                  : "2",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            { class: "ttl", children: "Plan" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    h
-                      ? i(
-                          "div",
-                          {
-                            class: "st",
-                            children: [
-                              i(
-                                "div",
-                                {
-                                  children: [
-                                    "From ",
-                                    i(
-                                      "b",
-                                      {
-                                        children: I(
-                                          h.info.sPlanStart,
-                                          "ddd dd-mmm",
-                                        ),
-                                      },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                    ": ",
-                                    P(h.summary.lots),
-                                    " lots on ",
-                                    h.summary.days,
-                                    " days",
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                              i(
-                                "div",
-                                {
-                                  children: [
-                                    P(h.summary.planned),
-                                    " lines planned - ",
-                                    R(h.summary.kgPlan),
-                                    " kg",
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                              i(
-                                "div",
-                                {
-                                  class: "muted small",
-                                  children: [
-                                    "Updated ",
-                                    hi(h.at),
-                                    " by ",
-                                    h.by,
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                            ],
-                          },
-                          void 0,
-                          !0,
-                          void 0,
-                          this,
-                        )
-                      : i(
-                          "div",
-                          {
-                            class: "st muted",
-                            children: o.nath?.readiness?.forecast ? "Draft available from saved Pendency. Production plan is not released yet." : "Upload Order Pendency to start planning.",
-                          },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                    o.stale &&
-                      h &&
-                      i(
-                        M,
-                        {
-                          kind: "warn",
-                          children: "Changes since the last plan",
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    i(
-                      "div",
-                      {
-                        class: "act",
-                        children: [
-                          i(
-                            U,
-                            {
-                              icon: "refresh",
-                              onClick: () => o.nath?.ordersFrom === "upload" ? ci("/nath") : t(),
-                              disabled: !!v || (!o.nath && !d.P),
-                              children: o.nath?.ordersFrom === "upload" ? "Open planning" : "Re-plan",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            U,
-                            {
-                              icon: "grid",
-                              onClick: () => ci(h?"/machine":"/machine/draft"),
-                              disabled: !h&&!o.nath?.readiness?.forecast,
-                              children: h?"Machine plan":"View draft",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: `card step ${l && l.issued ? "done" : ""}`,
-                  children: [
-                    i(
-                      "div",
-                      {
-                        class: "row",
-                        children: [
-                          i(
-                            "span",
-                            { class: "n", children: "3" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            {
-                              class: "ttl",
-                              children: [
-                                "Issue ",
-                                l && l.leadDays
-                                  ? `(${l.leadDays} days ahead)`
-                                  : "next day",
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    l
-                      ? i(
-                          "div",
-                          {
-                            class: "st",
-                            children: [
-                              i(
-                                "div",
-                                {
-                                  children: [
-                                    i(
-                                      "b",
-                                      { children: I(l.day, "dddd dd-mmm") },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                    ": ",
-                                    l.lots,
-                                    " lots, ",
-                                    R(l.kg),
-                                    " kg",
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                              l.greigeBy
-                                ? i(
-                                    "div",
-                                    {
-                                      class: "small",
-                                      children: [
-                                        "Lots made by ",
-                                        I(l.greigeBy, "ddd dd-mmm"),
-                                        ", lab dip by ",
-                                        I(l.labBy, "ddd dd-mmm"),
-                                      ],
-                                    },
-                                    void 0,
-                                    !0,
-                                    void 0,
-                                    this,
-                                  )
-                                : null,
-                              i(
-                                "div",
-                                {
-                                  class: "small mt8",
-                                  children: [
-                                    "All ",
-                                    l.lots,
-                                    " lots go to the greige store",
-                                    l.nMade
-                                      ? ` (${l.nMade} made already - open jobcards)`
-                                      : "",
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                              l.nShort > 0 &&
-                                i(
-                                  "div",
-                                  {
-                                    class: "small",
-                                    style: { color: "var(--warn-text)" },
-                                    children: [
-                                      l.nShort,
-                                      " may be short in the stock report",
-                                    ],
-                                  },
-                                  void 0,
-                                  !0,
-                                  void 0,
-                                  this,
-                                ),
-                              i(
-                                "div",
-                                {
-                                  class: "small muted",
-                                  children: [
-                                    "Lab dip needed: ",
-                                    l.nLab,
-                                    " lots",
-                                    l.lastIssued
-                                      ? ` - last issued ${I(l.lastIssued.day, "ddd dd-mmm")}`
-                                      : "",
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                            ],
-                          },
-                          void 0,
-                          !0,
-                          void 0,
-                          this,
-                        )
-                      : i(
-                          "div",
-                          { class: "st muted", children: o.nath?.readiness?.forecast ? "Draft only. Resolve production items in Planning Data, then Generate / Re-plan." : "Upload Pendency and generate a plan." },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                    i(
-                      "div",
-                      {
-                        class: "act",
-                        children: i(
-                          U,
-                          {
-                            kind: "primary",
-                            icon: "issue",
-                            onClick: () => ci("/issue"),
-                            disabled: !l || (o.nath?.ordersFrom === "upload" && !o.nath.readiness?.issueReady),
-                            children: "Open issue",
-                          },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: "card step",
-                  children: [
-                    i(
-                      "div",
-                      {
-                        class: "row",
-                        children: [
-                          i(
-                            "span",
-                            { class: "n", children: "4" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            { class: "ttl", children: "Dye-house closing" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "st col gap4",
-                        children: [
-                          (o.closings.days || [])
-                            .slice(0, 3)
-                            .map((b) =>
-                              i(
-                                "a",
-                                {
-                                  href: "#/closings/" + b.day,
-                                  class: "row",
-                                  style: { color: "inherit" },
-                                  children: [
-                                    i(
-                                      "span",
-                                      {
-                                        class: "nowrap",
-                                        style: { width: "86px" },
-                                        children: I(b.day, "ddd dd-mmm"),
-                                      },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                    i(
-                                      ki,
-                                      {
-                                        v: b.rows
-                                          ? (b.rows - b.open) / b.rows
-                                          : 0,
-                                        kind:
-                                          b.open === 0
-                                            ? "good"
-                                            : ii() > b.graceEnd
-                                              ? "crit"
-                                              : "",
-                                      },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                    i(
-                                      "span",
-                                      {
-                                        class: "small num nowrap",
-                                        children: [
-                                          b.rows - b.open,
-                                          "/",
-                                          b.rows,
-                                        ],
-                                      },
-                                      void 0,
-                                      !0,
-                                      void 0,
-                                      this,
-                                    ),
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                            ),
-                          !(o.closings.days || []).length &&
-                            i(
-                              "div",
-                              {
-                                class: "muted",
-                                children: "Nothing issued yet.",
-                              },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                          o.closings.last &&
-                            i(
-                              "div",
-                              {
-                                class: "small muted",
-                                children: [
-                                  "Last sent ",
-                                  hi(o.closings.last.at),
-                                  " by ",
-                                  o.closings.last.by,
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "act",
-                        children: [
-                          i(
-                            U,
-                            {
-                              icon: "closing",
-                              onClick: () => ci("/closings"),
-                              children: "Closings",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            U,
-                            {
-                              icon: "tracker",
-                              onClick: () => ci("/tracker"),
-                              children: "Tracker",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        (o.stages || []).length > 0 &&
-          i(Dr, { days: o.stages }, void 0, !1, void 0, this),
-        i(
-          "div",
-          {
-            class: "grid g2 mt16",
-            children: [
-              i(
-                "div",
-                {
-                  class: "card",
-                  children: [
-                    i(
-                      "div",
-                      {
-                        class: "hd",
-                        children: [
-                          i(
-                            "h3",
-                            { children: "Needs attention" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "span",
-                            { class: "badge", children: g.length },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "bd",
-                        children:
-                          g.length === 0
-                            ? i(
-                                "div",
-                                { class: "muted", children: "All clear." },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              )
-                            : i(
-                                "div",
-                                {
-                                  class: "alert-list",
-                                  children: g.map(([b, w, J]) =>
-                                    i(
-                                      "div",
-                                      {
-                                        class: "alert-item",
-                                        children: [
-                                          i(
-                                            "span",
-                                            {
-                                              class: "dot",
-                                              style: {
-                                                background:
-                                                  b === "crit"
-                                                    ? "var(--crit)"
-                                                    : b === "warn"
-                                                      ? "var(--warn)"
-                                                      : "var(--info)",
-                                              },
-                                            },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "div",
-                                            { class: "grow", children: w },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                          J &&
-                                            i(
-                                              "a",
-                                              {
-                                                href: J,
-                                                class: "btn sm ghost",
-                                                children: [
-                                                  "Open ",
-                                                  i(
-                                                    F,
-                                                    { n: "arrow" },
-                                                    void 0,
-                                                    !1,
-                                                    void 0,
-                                                    this,
-                                                  ),
-                                                ],
-                                              },
-                                              void 0,
-                                              !0,
-                                              void 0,
-                                              this,
-                                            ),
-                                        ],
-                                      },
-                                      void 0,
-                                      !0,
-                                      void 0,
-                                      this,
-                                    ),
-                                  ),
-                                },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: "card",
-                  children: [
-                    i(
-                      "div",
-                      {
-                        class: "hd",
-                        children: [
-                          i(
-                            "h3",
-                            { children: "Plan summary" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          h &&
-                            i(
-                              "span",
-                              { class: "small muted", children: h.info.stamp },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "bd",
-                        children: h
-                          ? i(
-                              jr,
-                              { s: h.summary, i: h.info, holdsOn: o.holdsOn },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            )
-                          : i(
-                              "div",
-                              { class: "col gap8", children: o.nath?.readiness?.forecast ? [i("div",{class:"muted",children:"A draft plan is available. Generate the production plan before issuing lots."}),i("a",{class:"btn outline small",href:"#/machine/draft",children:"View draft quantities"})] : "No Pendency saved yet." },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
-}
-function Dr({ days: p }) {
-  let a = ii(),
-    o = (n, v, c, d, h) =>
-      i(
-        "a",
-        {
-          href: d,
-          class: "stagecell",
-          style: { color: "inherit" },
-          children: [
-            i(
-              ki,
-              {
-                v: v ? n / v : 0,
-                kind: v && n === v && !c ? "good" : h ? "crit" : "",
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            i(
-              "span",
-              { class: "small num nowrap", children: v ? `${n}/${v}` : "-" },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            c > 0 &&
-              i(
-                "span",
-                { class: "badge crit", children: c },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-    r = [...p].sort((n, v) => n.day - v.day);
-  return i(
-    "div",
-    {
-      class: "card mt16",
-      children: [
-        i(
-          "div",
-          {
-            class: "hd",
-            children: [
-              i(
-                "div",
-                {
-                  class: "grow",
-                  children: [
-                    i(
-                      "h3",
-                      { children: "Issued days - stages" },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "small muted",
-                        children:
-                          "Lot making (greige + manual lot no.) - lab dip - dyeing - finishing. Red = not OK / greige short / not done.",
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "a",
-                {
-                  class: "btn sm ghost",
-                  href: "#/live",
-                  children: [
-                    i(F, { n: "tv" }, void 0, !1, void 0, this),
-                    "Live board",
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "bd",
-            children: i(
-              "div",
-              {
-                class: "tablewrap",
-                children: i(
-                  "table",
-                  {
-                    class: "t stagetable",
-                    children: [
-                      i(
-                        "thead",
-                        {
-                          children: i(
-                            "tr",
-                            {
-                              children: [
-                                i(
-                                  "th",
-                                  { children: "Dyeing day" },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                                i(
-                                  "th",
-                                  { children: "Lot making" },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                                i(
-                                  "th",
-                                  { children: "Lab dip" },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                                i(
-                                  "th",
-                                  { children: "Dyed" },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                                i(
-                                  "th",
-                                  { children: "Finished" },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                      i(
-                        "tbody",
-                        {
-                          children: r.map((n) => {
-                            let v = n.counts;
-                            return i(
-                              "tr",
-                              {
-                                children: [
-                                  i(
-                                    "td",
-                                    {
-                                      class: "nowrap",
-                                      children: [
-                                        i(
-                                          "b",
-                                          { children: I(n.day, "ddd dd-mmm") },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        n.day === a
-                                          ? i(
-                                              M,
-                                              {
-                                                kind: "info",
-                                                children: "today",
-                                              },
-                                              void 0,
-                                              !1,
-                                              void 0,
-                                              this,
-                                            )
-                                          : null,
-                                      ],
-                                    },
-                                    void 0,
-                                    !0,
-                                    void 0,
-                                    this,
-                                  ),
-                                  i(
-                                    "td",
-                                    {
-                                      children: o(
-                                        v.made,
-                                        v.lots,
-                                        v.short,
-                                        "#/greige/make/" + n.day,
-                                        a > n.greigeBy &&
-                                          v.made + v.short < v.lots,
-                                      ),
-                                    },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                                  i(
-                                    "td",
-                                    {
-                                      children: o(
-                                        v.labOk,
-                                        v.lab,
-                                        v.labNot,
-                                        "#/labdip/" + n.day,
-                                        a > n.labBy &&
-                                          v.labOk + v.labNot < v.lab,
-                                      ),
-                                    },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                                  i(
-                                    "td",
-                                    {
-                                      children: o(
-                                        v.dyed,
-                                        v.lots,
-                                        v.notDone,
-                                        "#/closings/" + n.day,
-                                        a > n.day &&
-                                          v.dyed + v.notDone < v.lots,
-                                      ),
-                                    },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                                  i(
-                                    "td",
-                                    {
-                                      children: o(
-                                        v.finished,
-                                        v.dyed,
-                                        0,
-                                        "#/finishing",
-                                        !1,
-                                      ),
-                                    },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            );
-                          }),
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    ],
-                  },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-          },
-          void 0,
-          !1,
-          void 0,
-          this,
-        ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
-}
-function jr({ s: p, i: a, holdsOn: o }) {
-  let r = [
-    ["ERP lines read", `${P(p.rows)} (${P(p.scope)} in dyeing scope)`],
-    ["Lines to plan", `${P(p.elig)} - ${R(p.kgPlan)} kg`],
-    [
-      "Lots",
-      `${P(p.lots)} on ${p.days} plan days` +
-        (p.backerLots ? ` (incl. ${p.backerLots} backer lots)` : ""),
-    ],
-    [
-      "Planned",
-      `${P(p.planned)} lines` +
-        (p.issued ? ` - ${P(p.issued)} fully in the issued plan` : ""),
-    ],
-    [
-      "Fabric req. date",
-      `${P(p.overdue)} passed - ${P(p.late)} dyed after the date`,
-    ],
-    [
-      "Not planned",
-      `${P(p.notPlanned)} (on hold ${P(p.hold)}; hold list ${o})`,
-    ],
-    ["Small lots", `${P(p.small)} below the min machine load`],
-    [
-      ["capacity","tracker"].includes(a.openingMode) ? "Existing production" : "Open lots (jobcards)",
-      ["capacity","tracker"].includes(a.openingMode) ? "Managed by " + (a.openingMode === "capacity" ? "approved capacity and tracker" : "verified tracker") : `${P(p.openLines)} lines, ${R(p.openKg)} kg` +
-        (p.lotOpenNoReport
-          ? ` - ${p.lotOpenNoReport} lot open but not in the report`
-          : ""),
-    ],
-    ["Machine capacity", `${P(a.totSlots)} lots/day (${P(a.kgCapDay)} kg)`],
-    ["Planning source", a.openingMode === "capacity" ? "Full Pendency · approved free capacity" : a.openingMode === "tracker" ? "Full Pendency · verified tracker" : a.jcNote],
-  ];
-  return i(
-    "div",
-    {
-      class: "kvs",
-      children: r.map(([n, v]) =>
-        i(
-          X,
-          {
-            children: [
-              i("div", { class: "k", children: n }, void 0, !1, void 0, this),
-              i("div", { children: v }, void 0, !1, void 0, this),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-      ),
-    },
-    void 0,
-    !1,
     void 0,
     this,
   );
@@ -5315,7 +3088,7 @@ function Sp({
                 kind: "primary",
                 onClick: w,
                 disabled: l,
-                children: l ? "Saving..." : "Save",
+                children: l ? "Saving…" : "Save",
               },
               void 0,
               !1,
@@ -5698,279 +3471,17 @@ function Sp({
     this,
   );
 }
-var pp = [
-  "Buyer / customer hold",
-  "Greige not ready",
-  "Lab dip / shade",
-  "Payment / credit hold",
-  "Quality issue",
-  "Other",
-];
-function orderHoldMessage(result,action) {
-  const summary=result.n+(action==='hold'?' orders placed on hold.':' orders released.');
-  const skipped=(result.skipped||[]).map(row=>row.id+' · '+row.reason).join(' ');
-  return [summary, skipped, result.planError].filter(Boolean).join(' ');
+// Hold, release or ask to hold order lines, then refresh every open planner view.
+function Hi({ ids, action = "hold", request, onClose, onDone }) {
+  return i(OrderHold, { ids: ids.map(String), action: request ? "request" : action, onClose, onSaved: (result) => { C(); return onDone?.(result); } });
 }
-// Hold Order Lines: every line of the lot is listed with its details; tick one, several or all.
-function HoldLinePicker({ ids, picked, setPicked }) {
-  const details = B(ids.length > 1 ? "/api/plan/lines?" + new URLSearchParams([["limit", "500"], ["all", "1"], ...ids.map((id) => ["oid", id])]) : null, [ids.join(",")], { live: false });
-  const byId = new Map((details.data?.rows || []).map((x) => [String(x.oid || "SO " + x.order).toUpperCase(), x]));
-  const toggle = (id, on) => setPicked((old) => on ? [...new Set([...old, id])] : old.filter((x) => x !== id));
-  // A line that cannot be held (already on hold, closed by the customer...) is shown with its reason and never selected.
-  const blocked = (id) => byId.get(String(id).toUpperCase())?.holdEligibility?.hold || "";
-  s(() => { if (details.data) setPicked((old) => old.filter((id) => !blocked(id))); }, [details.data]);
-  return i("fieldset", { class: "col gap4", children: [
-    i("legend", { class: "small", children: [i("b", { children: picked.length + " of " + ids.length + " order lines selected" }), " ",
-      i(U, { size: "sm", kind: "ghost", onClick: () => setPicked(ids.filter((id) => !blocked(id))), children: "All" }),
-      i(U, { size: "sm", kind: "ghost", onClick: () => setPicked([]), children: "None" })] }),
-    i("div", { class: "col gap4", style: { maxHeight: 260, overflow: "auto" }, children: ids.map((id) => {
-      const x = byId.get(String(id).toUpperCase());
-      return i("label", { key: id, class: "row gap8 small", children: [
-        i("input", { type: "checkbox", checked: picked.includes(id), disabled: !!blocked(id), onChange: (e) => toggle(id, e.target.checked) }),
-        i("span", { children: [i("b", { children: id }), x ? " · " + [x.cust, x.fabric, x.colour, Number(x.pendKg) > 0 ? P(x.pendKg) + " KG" : "", x.status].filter(Boolean).join(" · ") : "",
-          blocked(id) && i("span", { class: "muted", children: " · " + blocked(id) })] }),
-      ] });
-    }) }),
-  ] });
-}
-function Hi({ ids: all, onClose: a, onDone: o, request: r }) {
-  let [p, setPicked] = Z(all),
-    n = u(),
-    [v, c] = Z(pp[0]),
-    [d, h] = Z(""),
-    [l, f] = Z(""),
-    [t, g] = Z(""),
-    [m, b] = Z(!1);
-  return i(
-    Xi,
-    {
-      title: r ? "Ask the planner to hold" : "Put on hold",
-      onClose: a,
-      footer: i(
-        X,
-        {
-          children: [
-            i(U, { onClick: a, children: "Cancel" }, void 0, !1, void 0, this),
-            i(
-              U,
-              {
-                kind: "primary",
-                onClick: async () => {
-                  b(!0);
-                  let J = v === "Other" && d.trim() ? d.trim() : v,
-                    e = r
-                      ? await L("/api/holdreq", { ids: p, why: J, note: t })
-                      : await L("/api/holds/hold", {
-                          ids: p,
-                          why: J,
-                          release: li(l),
-                          note: t,
-                        });
-                  if ((b(!1), e.ok))
-                    n(
-                      r
-                        ? `Hold request sent to the planner (${e.n} line${e.n > 1 ? "s" : ""}).`
-                        : orderHoldMessage(e,"hold"),
-                      "ok",
-                    ),
-                      C(),
-                      o && o(),
-                      a();
-                  else n(e.error, "err");
-                },
-                disabled: m || !p.length,
-                children: m ? "Saving..." : r ? "Send request" : p.length < all.length ? "Hold " + p.length + " of " + all.length : "Hold",
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-      children: i(
-        "div",
-        {
-          class: "col gap12",
-          children: [
-            all.length > 1 ? i(HoldLinePicker, { ids: all, picked: p, setPicked }) : i(
-              "div",
-              {
-                class: "ink2",
-                children: [
-                  p.length,
-                  " order line",
-                  p.length > 1 ? "s" : "",
-                  ": ",
-                  i(
-                    "span",
-                    {
-                      class: "small",
-                      children: [
-                        p.slice(0, 12).join(", "),
-                        p.length > 12 ? ` ... (+${p.length - 12})` : "",
-                      ],
-                    },
-                    void 0,
-                    !0,
-                    void 0,
-                    this,
-                  ),
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-            !r && i("p",{class:"small muted",children:"If an order shares a prepared physical lot, the entire lot waits until the held order is released. Other orders’ independent demand is not held."}),
-            i(
-              N,
-              {
-                label: "Why on hold?",
-                children: i(
-                  "div",
-                  {
-                    class: "chips",
-                    style: { flexWrap: "wrap" },
-                    children: pp.map((J) =>
-                      i(
-                        "button",
-                        {
-                          type: "button",
-                          class: `chip ${v === J ? "on" : ""}`,
-                          onClick: () => c(J),
-                          children: J,
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    ),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            v === "Other" &&
-              i(
-                N,
-                {
-                  label: "Reason",
-                  children: i(
-                    "input",
-                    {
-                      class: "input",
-                      value: d,
-                      onInput: (J) => h(J.target.value),
-                      placeholder: "Type the reason",
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            !r &&
-              i(
-                N,
-                {
-                  label: "Review date (optional)",
-                  hint: "The order stays on hold until manually released.",
-                  children: i(
-                    "input",
-                    {
-                      class: "input",
-                      type: "date",
-                      value: l,
-                      onInput: (J) => f(J.target.value),
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            i(
-              N,
-              {
-                label: "Note (optional)",
-                children: i(
-                  "input",
-                  {
-                    class: "input",
-                    value: t,
-                    onInput: (J) => g(J.target.value),
-                    placeholder: r ? "e.g. buyer asked to stop" : "",
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            i(
-              V,
-              {
-                kind: "info",
-                children: r
-                  ? "The planner gets your request and decides."
-                  : "They stay out of the plan on every refresh until you release them.",
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-    },
-    void 0,
-    !1,
-    void 0,
-    this,
-  );
-}
-function Bi({ lotRef: p, user: a, onClose: o, physicalLot }) {
-  let [r, n] = Z(null),
-    [v, c] = Z(null);
+function Bi({ lotRef: p, user: a, onClose: o, physicalLot, issued }) {
+  let [r, n] = Z(null);
+  const stockToast=u(), stockConfirm=vi();
   return (
     s(() => {
       L("/api/plan/lots?limit=5&q=" + encodeURIComponent(p)).then((d) =>
-        n((d.rows || []).find((h) => h.ref === p) || (d.rows || [])[0] || !1),
+        { const row = (d.rows || []).find((h) => h.ref === p); n(row ? { ...row, planId: d.planId } : !1); },
       );
     }, [p]),
     i(
@@ -5980,11 +3491,11 @@ function Bi({ lotRef: p, user: a, onClose: o, physicalLot }) {
         sub: r ? `${r.mc} - batch ${r.batch} - ${I(r.date, "ddd dd-mmm")}` : "",
         onClose: o,
         footer: (()=>{
-          const lines = a.role === "planner" && r && !r.isBk && i(U,{kind:"danger",icon:"hold",onClick:()=>c(r.oids),children:"Hold these order lines"});
-          // Issued lot: stopping or releasing the physical lot is separate from holding its order requirement.
-          const lot = physicalLot && i(MachineHold,{...physicalLot.actions,batch:physicalLot.cell,issuedDay:physicalLot.day,
-            release:!!physicalLot.cell.planningHold,refresh:async()=>{await physicalLot.actions.refresh(); o();}});
-          return lines || lot ? i("div",{class:"row wrap gap8",children:[lines,lot]}) : null;
+          const planned = !physicalLot && !issued && r && !r.issued && a.role === "planner" && r.slotKey && !r.manualHold && r.planId;
+          const lot = physicalLot ? i(LotHold,{...physicalLot.actions,lot:physicalLot.cell,issuedDay:physicalLot.day,
+            action:physicalLot.cell.planningHold?"release":"hold",refresh:async()=>{await physicalLot.actions.refresh(); o();}})
+            : planned && i(LotSlotActions,{request:L,lot:r,planId:r.planId,date:I,refresh:()=>{C(); o();}});
+          return lot ? i("div",{class:"row wrap gap8",children:lot}) : null;
         })(),
         children: [
           r === null
@@ -6007,6 +3518,7 @@ function Bi({ lotRef: p, user: a, onClose: o, physicalLot }) {
                     class: "col gap16",
                     children: [
                       r.openingHold && i(V, { kind: "warn", children: ["Held: ", r.openingHold, ". Not issuable until the existing Job Card is reconciled (sync the latest Open Job Cards)."] }),
+                      r.ref && !physicalLot && i(LotStock, { lotRef:r.ref, useRead:B, canEdit:a.role==="planner", request:L, confirm:stockConfirm, notify:C, toast:stockToast, Drawer:wi }),
                       i(
                         "div",
                         {
@@ -6109,7 +3621,7 @@ function Bi({ lotRef: p, user: a, onClose: o, physicalLot }) {
                                   )
                                 : "",
                             ],
-                            ["Check", r.check],
+                            ["Plan check", r.check],
                             ...(r.wait?.alternative ? [["Alternative", r.wait.alternative]] : []),
                           ],
                         },
@@ -6138,7 +3650,7 @@ function Bi({ lotRef: p, user: a, onClose: o, physicalLot }) {
                             r.isBk
                               ? i(
                                   "div",
-                                  { class: "ink2", children: r.ids },
+                                  { class: "row wrap gap8 small", children: [...new Set(r.oids||[])].map(id=>i("a",{href:orderHref(id),class:"textlink",children:id},id)) },
                                   void 0,
                                   !1,
                                   void 0,
@@ -6160,7 +3672,7 @@ function Bi({ lotRef: p, user: a, onClose: o, physicalLot }) {
                                                 "span",
                                                 {
                                                   class: "grow",
-                                                  children: d.split(":")[0],
+                                                  children: i("a",{href:orderHref(d.split(":")[0].trim()),class:"textlink",children:d.split(":")[0]}),
                                                 },
                                                 void 0,
                                                 !1,
@@ -6209,15 +3721,6 @@ function Bi({ lotRef: p, user: a, onClose: o, physicalLot }) {
                   void 0,
                   this,
                 ),
-          v &&
-            i(
-              Hi,
-              { ids: v, onClose: () => c(null), onDone: o },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
         ],
       },
       void 0,
@@ -6258,11 +3761,7 @@ function ep({ line: p, user: a, onClose: o }) {
         },
         hint: `Dyed already: ${p.jobQty ? `${P(p.jobQty, 2)} ${p.uom}` : "-"}${t ? ` (about ${R(t)} kg)` : ""}${l.length ? " - lot " + l.join(", ") : ""}. Enter the kg to dye again.`,
       }),
-    m = async () => {
-      let b = await L("/api/holds/release", { ids: [h] });
-      if (b.ok) d(orderHoldMessage(b,"release"), "ok"), C(), o();
-      else d(b.error, "err");
-    };
+    m = () => n("release");
   return i(
     wi,
     {
@@ -6317,7 +3816,7 @@ function ep({ line: p, user: a, onClose: o }) {
                 {
                   kind: "danger",
                   icon: "hold",
-                  onClick: () => n([h]),
+                  onClick: () => n("hold"),
                   disabled:!!p.holdEligibility?.hold, title:p.holdEligibility?.hold,
                   children: "Hold",
                 },
@@ -6334,7 +3833,7 @@ function ep({ line: p, user: a, onClose: o }) {
                 {
                   kind: "danger",
                   icon: "hold",
-                  onClick: () => n([h]),
+                  onClick: () => n("hold"),
                   children: "Ask to hold",
                 },
                 void 0,
@@ -6469,7 +3968,7 @@ function ep({ line: p, user: a, onClose: o }) {
           i(
             Hi,
             {
-              ids: r,
+              ids: [h], action: r,
               onClose: () => n(null),
               onDone: o,
               request: a.role === "merch",
@@ -6729,24 +4228,20 @@ function PlannerMachineStatus({physical,capacity}) {
     i("span",{children:[label," ",i("strong",{children:value})]},label))});
 }
 function useMachineActions(refresh) {
-  const toast=u();
-  return {request:L,refresh,notify:error=>{
-    if(error) toast("Saved. "+error,"warn",9000);
-    C();
-  }};
+  return {request:L,refresh:()=>{ C(); return refresh(); }};
 }
 function SavedMachinePage({ user: p, route: a }) {
   let o = Math.max(1, Math.trunc(Number(a.args[0])) || 1),
-    { data: r, loading: n, error: v, reload: retry } = B("/api/plan/machine?day=" + o, [o]),
+    { data: r, loading: n, error: v, reload: retry, refreshing: turning } = B("/api/plan/machine?day=" + o, [], {keep:true}),
     [c, d] = Z(null),
     [h, l] = Z(!1);
   const actions=useMachineActions(retry);
   Fi(o + "|" + (r ? 1 : 0));
   if(n)return i(T,{});
-  if(!r)return i("section",{class:"card bd machine-workspace col gap12",children:[i("h3",{children:"Unable to load machine plan"}),i("div",{class:"small muted",children:v||"Try again."}),i("div",{class:"row wrap gap8",children:[i(U,{kind:"outline",onClick:retry,children:"Retry"}),i("a",{class:"btn outline",href:"#/nath",children:"Planning Data"})]})]});
-  if (r.noSavedPlan && r.hasPendency===false) return i("section",{class:"card bd col gap12",children:[i("h3",{children:"No machine plan yet"}),i(PlannerMachineStatus,{physical:r.physical}),i("a",{class:"btn primary",href:"#/nath",children:"Open Planning Data"})]}); if (r.noSavedPlan && nathSession && p.role === "planner") return i(DraftMachinePage,{});
+  if(!r)return i("section",{class:"card bd machine-workspace col gap12",children:[i("h3",{children:"Unable to load machine plan"}),i("div",{class:"small muted",children:v||"Try again."}),i("div",{class:"row wrap gap8",children:[i(U,{kind:"outline",onClick:retry,children:"Retry"}),i("a",{class:"btn outline",href:"#/nath",children:"Planner overview"})]})]});
+  if (r.noSavedPlan && r.hasPendency===false) return i("section",{class:"card bd col gap12",children:[i("h3",{children:"No machine plan yet"}),i(PlannerMachineStatus,{physical:r.physical}),i("a",{class:"btn primary",href:"#/nath",children:"Open the planner Overview"})]}); if (r.noSavedPlan && nathSession && p.role === "planner") return i(DraftMachinePage,{});
   let f = r.day;
-  const held=p.role==="planner" && i(HeldBatches,{plan:r,...actions});
+  const held=p.role==="planner" && i(HeldLots,{plan:r,date:I,...actions});
   if (!f) return i("div",{class:"col gap12",children:[
     held,i(PartBoundary,{name:"Planning exceptions",children:i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})})}),i(OpeningWorkloadReview,{data:r}),i(PlannerMachineStatus,{physical:r.physical}),
     i(S,{icon:"grid",title:"No lots planned"})
@@ -6758,13 +4253,12 @@ function SavedMachinePage({ user: p, route: a }) {
     "div",
     {
       class: "saved-machine-workspace",
+      "aria-busy": !!turning && f.day !== o,
       children: [
         r.productionReady===false&&action&&i("div",{class:"clean-alert noprint",role:"status",children:[
           i("span",{children:action.message}),
-          i("a",{class:"btn outline small",href:action.kind==="opening"?"/imports/job-cards-opening":action.kind==="stock"?"/imports/greige-stock-u2":action.kind==="issue"?"#/issue":"#/nath",children:action.kind==="opening"?"Update Job Cards":action.kind==="stock"?"Update Stock":action.kind==="issue"?"Review Lots":"Planning Data"})
+          i("a",{class:"btn outline small",href:action.kind==="opening"?"/imports/job-cards-opening":action.kind==="stock"?"/imports/greige-stock-u2":action.kind==="issue"?"#/issue":"#/nath",children:action.kind==="opening"?"Update Job Cards":action.kind==="stock"?"Update Stock":action.kind==="issue"?"Review Lots":"Plan status"})
         ]}),
-        i(PartBoundary,{name:"Planning exceptions",children:i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})})}),
-        i(PlannerMachineStatus,{physical:r.physical,capacity:r.capacity}),
         i("div", {
           class: "printhead",
           children: i("div", {
@@ -6782,22 +4276,18 @@ function SavedMachinePage({ user: p, route: a }) {
             ],
           }),
         }),
-        i("section",{class:"card machine-workspace machine-toolbar noprint mb12",children:[
-          i("div",{class:"grow",children:[i("h2",{children:r.draftOnly?"Draft machine plan":"Saved machine plan"}),i("div",{class:"small muted",children:r.issued?"Issued — schedule locked":canIssueDay?"Next issue date — review before issue":"Planned schedule"})]}),
-          i("div",{class:"machine-date-controls",children:[i(U,{kind:"outline",disabled:f.day<=1,onClick:()=>ci("/machine/"+(f.day-1)),children:"Previous"}),i("select",{class:"input","aria-label":"Saved machine plan date",value:String(f.day),onChange:e=>ci("/machine/"+e.target.value),children:Array.from({length:t},(_,j)=>i("option",{value:String(j+1),children:I(r.dates[j],"ddd dd-mmm-yyyy")},j))}),i(U,{kind:"outline",disabled:f.day>=t,onClick:()=>ci("/machine/"+(f.day+1)),children:"Next"})]})
-        ]}),
-        nathSession&&p.role==="planner"&&canIssueDay&&i("a",{class:"btn primary mb12",href:"#/issue",children:"Open Issue Plan"}),
-        held,p.role==="planner"&&!r.issued&&!r.draftOnly&&i(ManualSlotEditor,{day:f.date,onSaved:retry}),
         i(
           "div",
           {
-            class: "card pad mb12",
+            class: "card mb12",
             children: [
               i(
                 "div",
                 {
-                  class: "row wrap gap16",
+                  class: "machine-head",
                   children: [
+                    i("div",{class:"machine-day noprint",children:[i("div",{class:"machine-date-controls",children:[i(U,{kind:"outline",disabled:f.day<=1,onClick:()=>ci("/machine/"+(f.day-1)),children:"Previous"}),i("select",{class:"input","aria-label":"Saved machine plan date",value:String(f.day),onChange:e=>ci("/machine/"+e.target.value),children:Array.from({length:t},(_,j)=>i("option",{value:String(j+1),children:I(r.dates[j],"ddd dd-mmm-yyyy")},j))}),i(U,{kind:"outline",disabled:f.day>=t,onClick:()=>ci("/machine/"+(f.day+1)),children:"Next"})]}),
+                      i("div",{class:"small muted",children:r.draftOnly?"Draft plan":r.issued?"Issued. The schedule is locked":canIssueDay?"Next issue date":"Planned"})]}),
                     i(
                       "div",
                       {
@@ -7009,6 +4499,7 @@ function SavedMachinePage({ user: p, route: a }) {
                       {
                         class: "row wrap noprint",
                         children: [
+                          nathSession&&p.role==="planner"&&canIssueDay&&i("a",{class:"btn primary sm",href:"#/issue",children:"Open Issue Plan"}),
                           i(
                             U,
                             {
@@ -7061,40 +4552,6 @@ function SavedMachinePage({ user: p, route: a }) {
                 void 0,
                 this,
               ),
-              !nathSession && canIssueDay &&
-                p.role === "planner" &&
-                i(
-                  "div",
-                  {
-                    class: "mt12 noprint",
-                    children: i(
-                      V,
-                      {
-                        kind: "info",
-                        children: [
-                          "Next production issue - ",
-                          i(
-                            "a",
-                            { href: "#/issue", children: "Issue plan" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          " sends all its lots to the greige store.",
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
             ],
           },
           void 0,
@@ -7102,6 +4559,8 @@ function SavedMachinePage({ user: p, route: a }) {
           void 0,
           this,
         ),
+        i(PartBoundary,{name:"Planning exceptions",children:i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})})}),
+        held,p.role==="planner"&&!r.issued&&!r.draftOnly&&i(ManualSlots,{useRead:B,request:L,date:I,refresh:C}),
         i(
           sp,
           { md: f, physical: r.physical, compact: h, onOpen: (g) => d(g) },
@@ -7110,10 +4569,11 @@ function SavedMachinePage({ user: p, route: a }) {
           void 0,
           this,
         ),
+        i(PlannerMachineStatus,{physical:r.physical,capacity:r.capacity}),
         c &&
           i(
             Bi,
-            { lotRef: c, user: p, onClose: () => d(null),
+            { lotRef: c, user: p, onClose: () => d(null), issued: !!r.issued,
               // Issued day: the physical lot is held or released here, once per lot, never under every card.
               physicalLot: p.role==="planner" && r.issued ? (()=>{const cell=f.rows?.flatMap(m=>m.cells||[]).find(x=>x.kind==="lot"&&x.ref===c);
                 return cell?.canHold ? {cell,day:f.date,actions} : null;})() : null },
@@ -7269,7 +4729,7 @@ function sp({ md: p, physical, compact: a, onOpen: o, controls }) {
                                     void 0,
                                     this,
                                   ),
-                                  physical && i("div",{class:"small muted noprint",title:"Current physical machine status",children:(status.get(r.mc.trim().toUpperCase())||"Unknown").replace("Unknown","Not recorded")}),
+                                  physical && !["","Unknown"].includes(status.get(r.mc.trim().toUpperCase())||"") && i("div",{class:"small muted noprint",title:"Current physical machine status",children:status.get(r.mc.trim().toUpperCase())}),
                                   r.ded &&
                                     i(
                                       "div",
@@ -7305,8 +4765,7 @@ function sp({ md: p, physical, compact: a, onOpen: o, controls }) {
                                     !1,
                                     void 0,
                                     this,
-                                  ), n.transferMessage && i("div",{class:"small warn",children:
-                                    "U-2 "+n.greigeAvailableKg+" KG · Short "+n.greigeShortageKg+" KG · U-3 "+n.u3AvailableKg+" KG · "+n.transferMessage}),
+                                  ), n.u3AvailableKg>0 && i("div",{class:"small warn",title:n.transferMessage,children:"U-3 has "+R(n.u3AvailableKg)+" KG"}),
                                     n.kind==="lot" && controls?.(n)],
                                 },
                                 void 0,
@@ -7520,9 +4979,8 @@ function ro({ c: p, compact: a, onOpen: o }) {
               this,
             ),
           !a && p.util!=null && i("div",{class:"lotno ellipsis",title:p.materialInfo,children:[
-            Math.round(p.util*100)+"% load",p.material&&" · "+({"jobwork-review":"Check receipt",jobwork:"Party stock",made:"Prepared",ok:"U-2 available",none:"Check U-2",short:"U-2 short"}[p.material]||p.material),
+            Math.round(p.util*100)+"% load",p.material&&" · "+({"jobwork-review":"Check receipt",jobwork:"Party stock",made:"Prepared",ok:"In stock",none:"Check U-2",short:"U-2 short"}[p.material]||p.material),
             p.execution && " · "+[p.execution.startMinute,p.execution.endMinute].map(m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0")).join("–")]}),
-          !a && p.small && p.lowReason && i("div",{class:"lotno ellipsis",title:p.lowReason,style:{fontWeight:700},children:"⚠ Small lot: "+p.lowReason}),
           p.requiredBy && i("div",{class:"lotno ellipsis",title:p.delay,children:["Required by ",I(p.requiredBy,"dd-mmm"),p.delay&&" · Late"]}),
           !a && p.jobCards?.length>0 && i("div",{class:"lotno ellipsis",title:p.jobCards.join(", "),children:"JC "+p.jobCards.join(", ")}),
           !a &&
@@ -9116,61 +6574,6 @@ function lo({ user: p }) {
     this,
   );
 }
-function ho({ user: p }) {
-  let a = u(),
-    { data: o, reload: r, error: readError } = B("/api/greige"),
-    [n, v] = Z(""),
-    [c, d] = Z({}),
-    [h, l] = Z("");
-  if ((s(() => d({}), [o]), !o)) return i(T, { read: { error: readError, reload: r } }, void 0, !1, void 0, this);
-  let f = p.role === "planner" || p.role === "greige",
-    t = async (e) => {
-      for (let k of e) {
-        v("Reading " + k.name + "...");
-        let $ = await zi("/api/import", k);
-        if ($.ok && $.kind === "G")
-          a(
-            `Stock report ${$.name}${$.sheet ? ` (sheet ${$.sheet})` : ""}: ${P($.items)} items, ${R($.totalKg)} kg${$.erpNames ? `, ${P($.erpNames)} with ERP name` : ""}${$.released ? ` - ${$.released} order line(s) on hold released` : ""}`,
-            "ok",
-            8000,
-          );
-        else if ($.ok)
-          a(`${$.label}: ${$.name} imported (not a stock report).`, "", 8000);
-        else a($.error, "err", 1e4);
-      }
-      v(""), C(), r();
-    },
-    g = o.stockChoices || [...new Set(o.stockNames.flatMap((e) => e.names))].sort(),
-    m = async (e) => {
-      v("Saving...");
-      let k = await L("/api/greige/map", { rows: e });
-      if ((v(""), k.ok))
-        a(
-          `Names saved${k.released ? ` - ${k.released} order line(s) on hold released` : ""}.${k.replanError ? " Re-plan required: " + k.replanError : ""}`,
-          "ok",
-        );
-      else a(k.error, "err");
-      C(), r();
-    },
-    b = h.trim().toUpperCase(),
-    w = o.stockNames
-      .filter((e) => !b || e.names.join(" ").toUpperCase().includes(b))
-      .sort((e, k) => k.kg - e.kg),
-    J = o.heads || {};
-  return i(
-    "div",
-    {
-      class: "col gap16",
-      children: [
-        i("div",{class:"row wrap gap8",children:[i("a",{class:"btn outline",href:"/stock/greige",target:"_top",children:"Open Greige Stock"}),i("a",{class:"btn ghost",href:"/tools/fabric-mapping",target:"_top",children:"NathColor Fabric Mapping"}),p.role==="planner"&&i("a",{class:"btn ghost",href:"#/nath",children:"Planning Data"})]}),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
-}
 function ja({ user: p, route: a }) {
   let { data: o, error: readError, reload: readAgain } = B("/api/stages");
   if (!o) return i(T, { read: { error: readError, reload: readAgain } }, void 0, !1, void 0, this);
@@ -9936,7 +7339,7 @@ function fo({ x: p, tol: a, onClose: o, onSaved: r, onByOrder }) {
                 kind: "primary",
                 onClick: J,
                 disabled: t,
-                children: t ? "Saving..." : "Save",
+                children: t ? "Saving…" : "Save",
               },
               void 0,
               !1,
@@ -10110,1394 +7513,35 @@ var xp = {
 function StockReportDetails({report,sources=[],unit}) {
   return i("details",{class:"clean-details",children:[i("summary",{children:"Stock report details"}),i("div",{class:"col gap8",children:[unit&&i("div",{class:"small muted",children:"Configured stock: "+unit}),...sources.map(x=>i("div",{class:"small",children:[i("strong",{children:x.unit+": "}),x.included?"Verified source":compactStockMessage(x.error)||"Not ready"]},x.unit)),i($p,{rep:report,user:{role:"viewer"},compact:true})]})]});
 }
-function IssueReviewStatus({issue:m,direct,blocked,missingStock,shortStock,heldStock,total}) {
-  const st=issueStatus(m), needs=st.blocked||st.stale||(direct&&st.stockPending);
-  return i("div",{class:"clean-status col gap8",children:[
-    needs&&i("section",{class:"clean-alert",role:"status",children:[i(F,{n:"alert"}),i("div",{class:"grow",children:[i("strong",{children:st.blocked?"Production verification required":st.stockPending?"Stock needs updating":"Re-plan required"}),i("div",{class:"small",children:st.primary}),st.stale&&(st.blocked||st.stockPending)&&i("div",{class:"small muted",children:"Re-plan after correcting the inputs."})]}),(st.blocked||st.stockPending)&&i("a",{class:"btn outline small",href:st.route,children:st.label})]}),
-    direct&&blocked>0&&i("section",{class:"clean-review-actions",children:[i("div",{class:"grow",children:[i("strong",{children:st.stockPending||st.stale?"Saved stock review":"Stock review"}),i("div",{class:"small muted",children:[`${total-blocked} ready · ${missingStock} unmatched · ${shortStock} short`,heldStock?` · ${heldStock} held`:""]})]}),i("div",{class:"clean-action-row",children:[missingStock>0&&i("a",{class:"btn outline small",href:"/tools/fabric-mapping?scope=issue",children:"Match fabrics"}),shortStock>0&&i("a",{class:"btn outline small",href:"#/greige/short",children:"Greige shortage"})]})]}),
-    i("details",{class:"clean-details",children:[i("summary",{children:"Verification details"}),i("div",{class:"col gap8",children:[...st.details.map(text=>i("div",{class:"small muted",children:text},text)),m.partialError&&i("div",{class:"small muted",children:m.partialError}),i(StockReportDetails,{report:m.greigeReport,sources:m.stockSources||[],unit:m.stockUnit})]})]})
-  ]});
-}
-function ir({ user: p, route }) {
-  const filter=["ready","unmatched","stockshort","heldstock"].find(value=>value===route.q.get("material"))||"all";
-  let a = u(),
-    o = vi(),
-    { data: r, error: requestError, reload: retry } = B("/api/issue"),
-    [n, v] = Z(filter),
-    [c, d] = Z(""),
-    [h, l] = Z(null),
-    [f, t] = Z(null),
-    [arrangement,setArrangement] = Z(""),
-    g = p.role === "planner";
-  s(()=>v(filter),[filter]);
-  if (!r) return requestError ? i(PlanRequestError,{message:requestError,retry}) : i(T, {});
-  if (!r.issue && (r.draft || r.productionAction)) {
-    const action=r.productionAction;
-    const opening=action?.kind==="opening", stock=action?.kind==="stock";
+function ir({ user: p }) {
+  const { data: r, error, reload } = B("/api/issue?scope=day"), toast = u(), confirm = vi(), [busy, setBusy] = Z(false);
+  const planner = p.role === "planner", m = r?.issue;
+  if (!r) return error ? i(PlanRequestError,{message:error,retry:reload}) : i(T, {});
+  if (!m) {
+    const action=r.productionAction, opening=action?.kind==="opening", stock=action?.kind==="stock";
     return i("section",{class:"card pad col gap8",children:[
-      i("h2",{children:"Issue Plan"}),i("p",{role:"status",children:action?.message||"Generate the plan to review lots."}),
-      i("a",{class:"btn outline small",href:opening?"/imports/job-cards-opening":stock?"/imports/greige-stock-u2":"#/nath",children:opening?"Update Job Cards":stock?"Update Stock":"Planning Data"}),
-      r.draft&&i(FixedDateTable,{list:r.draft.fixedDateConflicts,canEdit:g,onChanged:retry})
+      i("h2",{children:"No plan to issue"}),i("p",{role:"status",children:action?.message||"Generate the plan to review lots."}),
+      i("div",{children:i("a",{class:"btn outline small",href:opening?"/imports/job-cards-opening":stock?"/imports/greige-stock-u2":"#/orders",children:opening?"Update Job Cards":stock?"Update stock":"Open Requirements"})}),
+      r.draft&&i(FixedDateTable,{list:r.draft.fixedDateConflicts,canEdit:planner,onChanged:reload})
     ]});
   }
-  let m = r.issue;
-  if (!m)
-    return i(
-      S,
-      {
-        icon: "issue",
-        title: "No plan yet",
-        children: nathSession ? "Re-plan on Today first (it takes the orders from NathColor)." : "Import the ERP files on Today first.",
-      },
-      void 0,
-      !1,
-      void 0,
-      this,
-    );
-  let b = m.rows,
-    w = b.filter((A) => A.stock === "short").length,
-    J = b.filter((A) => A.stock === "made").length,
-    direct = !!m.stockVerifiedMode,
-    blocked = b.filter(A => A.mark !== "OK").length,
-    missingStock = b.filter(A => A.mark !== "OK" && A.tick !== "NO" && A.mappingRequired===true).length,
-    heldStock = b.filter(A => A.tick === "NO").length,
-    shortStock = b.filter(A => A.mark !== "OK" && A.tick !== "NO" && A.stock === "short").length,
-    tk = !!m.greigeTick,
-    tkEdit = tk && g && !m.issued,
-    e = b.filter(
-      (A) =>
-        n === "all" ||
-        (n === "short" && A.stock === "short") ||
-        (n === "notready" && (direct ? A.mark !== "OK" : A.mark === "NO")) ||
-        (n === "ready" && A.mark === "OK") ||
-        (n === "unmatched" && A.mark !== "OK" && A.tick !== "NO" && A.mappingRequired===true) ||
-        (n === "stockshort" && A.mark !== "OK" && A.tick !== "NO" && A.stock === "short") ||
-        (n === "heldstock" && A.tick === "NO") ||
-        (n === "nomark" && A.mark === "") ||
-        (n === "lab" && A.labdip === "NEEDED"),
-    ),
-    k = [];
-  for (let A of e) {
-    let Y = k[k.length - 1];
-    if (!Y || Y.mc !== A.mc) k.push((Y = { mc: A.mc, rows: [] }));
-    Y.rows.push(A);
-  }
-  let $ = async () => {
-      d("Re-planning...");
-      let A = await L("/api/issue/replan", {});
-      if ((d(""), A.ok)) a("Plan refreshed", "ok");
-      else a(A.error, "err");
-      C();
-    },
-    z = async (readyOnly = false, conditional = false) => {
-      if (m.stale || m.productionReady===false) return a("Refresh the plan or resolve production readiness first.","warn");
-      // 1.5.0: the server asks first - old ERP pendency (v10.2), lots greige NOT READY (hold + plan again), lots without a mark
-      if (readyOnly && !(await o({title:"Issue ready lots?",text:`Issue ${m.partialReady} verified lots (${R(m.partialReadyKg)} kg) for this date. ${b.length-m.partialReady} lots remain unissued, including any linked orders/backers. The issued date is frozen and remaining demand stays available for future planning.`,yes:"Issue ready lots"}))) return;
-      if (conditional && !(await o({title:"Conditionally issue lots?",text:"Store must verify receipt of the shortage before Dyehouse can start.",yes:"Issue with instructions"}))) return;
-      let q = { reviewToken: m.reviewToken, ...(readyOnly ? {readyOnly:true} : {}),
-        ...(conditional ? {conditional:true,arrangement:arrangement.trim()} : {}) };
-      for (let n9 = 0; n9 < 4; n9++) {
-        d(direct && blocked && !readyOnly && !conditional ? "Preparing plan..." : "Issuing...");
-        let A = await L("/api/issue/go", q);
-        if ((d(""), !A.ok)) { C(); return a(A.error, "err", 9000); }
-        if (A.ask) {
-          let yes = await o({
-            title:
-              A.ask === "old"
-                ? direct ? "Verify saved ERP data" : "Old ERP pendency"
-                : A.ask === "notready"
-                  ? "Greige NOT READY"
-                  : "Lots without a greige mark",
-            text: A.message,
-            yes:
-              A.ask === "notready"
-                ? direct ? "Hold & prepare plan" : "Hold them and plan the day again"
-                : A.ask === "old" && direct ? "Verify and continue" : "Issue anyway",
-            danger: A.ask !== "blank",
-          });
-          if (!yes) return;
-          if (A.ask === "old") q.okOld = !0;
-          else if (A.ask === "notready") q.replan = !0;
-          else q.okBlank = !0;
-          continue;
-        }
-        if (A.replanned && !A.issued) {
-          a(A.message, "", 14000), C();
-          return;
-        }
-        l(A), C();
-        return;
-      }
-    },
-    gt = async (A) => {
-      // tap: no mark -> GREIGE OK -> NOT READY -> no mark
-      let nx = direct ? (A.tick === "NO" ? "" : "NO") : A.tick === "" ? "OK" : A.tick === "OK" ? "NO" : "";
-      let W = await L("/api/issue/tick", { ref: A.ref, mark: nx, reviewToken: m.reviewToken });
-      if (!W.ok) a(W.error, "err", 8000);
-      C();
-    },
-    ga = async () => {
-      d("Ticking...");
-      let W = await L("/api/issue/allok", { reviewToken: m.reviewToken });
-      if ((d(""), !W.ok)) { C(); return a(W.error, "err", 8000); }
-      if (W.stockVerifiedMode) { C(); return a(`${W.notReady} lots need stock verification.`, "", 6000); }
-      let n2 = W.ticked;
-      if (
-        W.notReady > 0 &&
-        (await o({
-          title: "Greige there after all?",
-          text: `${W.ticked} lots ticked greige OK.
-
-${W.notReady} lots are NOT READY by the greige stock report.
-
-Tick them too = their greige is there - they are issued with the day.
-Cancel = they stay NOT READY - at ISSUE PLAN their order lines go on hold and the day is planned again.`,
-          yes: "Tick them too",
-        }))
-      ) {
-        let K = await L("/api/issue/allok", { includeShort: !0, reviewToken: W.issue?.reviewToken });
-        if (!K.ok) { C(); return a(K.error, "err", 8000); }
-        n2 += K.ticked;
-      }
-      a(`${n2} lot${n2 === 1 ? "" : "s"} ticked greige OK`, "ok"), C();
-    },
-    y = async () => {
-      if (
-        !(await o({
-          title: "Take back the last issue?",
-          danger: !0,
-          yes: "Take it back",
-          text: `${m.lastIssued ? I(m.lastIssued.day, "dddd dd-mmm") : "The last day"} goes back into the plan. Its tracker rows are removed.
-Tell the dye house not to use the plan of that day.
-
-Only possible while the dye house has not closed anything of it.`,
-        }))
-      )
-        return;
-      d("Taking back...");
-      let Y = await L("/api/issue/undo", { day: m.lastIssued?.day, issuedAt: m.lastIssued?.at });
-      if ((d(""), Y.ok))
-        a(
-          `Issue of ${I(Y.day, "ddd dd-mmm")} taken back (${Y.rows} tracker rows removed).`,
-          "ok",
-        );
-      else a(Y.error, "err", 8000);
-      C();
-    };
-  if (m.automaticIssue) return i(IssuePlan, {
-    issue:m, canEdit:g&&!m.filtered, request:L, reload:retry, notify:C,
-    HoldLines:Hi, Swatch:po, Drawer:wi,
+  const undo = async () => {
+    if (!(await confirm({title:"Take back the last issue?",danger:true,yes:"Take it back",
+      text:`${m.lastIssued ? I(m.lastIssued.day, "dddd dd-mmm") : "The last day"} goes back into the plan and its tracker rows are removed. Tell the dye house not to use that plan.\n\nThis is only possible while the dye house has not closed anything of it.`}))) return;
+    setBusy(true);
+    const result = await L("/api/issue/undo", { day: m.lastIssued?.day, issuedAt: m.lastIssued?.at });
+    setBusy(false);
+    if (result.ok) toast(`Issue of ${I(result.day, "ddd dd-mmm")} taken back (${result.rows} tracker rows removed).`, "ok");
+    else toast(result.error, "err", 8000);
+    C();
+  };
+  return i(IssuePlan, {
+    issue:m, canEdit:planner&&!m.filtered, request:L, useRead:B, reload, notify:C, confirm,
+    Swatch:po, Drawer:wi,
     date:day=>I(day,"dddd dd-mmm-yyyy"), shortDate:day=>I(day,"dd-mmm-yyyy"),
-    undo:m.canUndoLast ? y : undefined, undoBusy:!!c,
-    fixedDates:i(FixedDateTable,{list:m.fixedDateConflicts,canEdit:g&&!m.issued,onChanged:retry}),
+    undo:m.canUndoLast ? undo : undefined, undoBusy:busy,
+    fixedDates:m.fixedDateConflicts?.length>0&&i(FixedDateTable,{list:m.fixedDateConflicts,canEdit:planner&&!m.issued,onChanged:reload}),
   });
-  return i(
-    "div",
-    {
-      class: "issue-workspace",
-      children: [
-        i(OpeningWorkloadReview,{data:m}),i(FixedDateTable,{list:r.draft?.fixedDateConflicts||m.fixedDateConflicts||[],canEdit:g&&!m.issued,onChanged:retry}),
-        i(
-          "div",
-          {
-            class: "card pad mb12",
-            children: [
-              i(
-                "div",
-                {
-                  class: "row wrap gap16",
-                  children: [
-                    i(
-                      "div",
-                      {
-                        class: "grow",
-                        children: [
-                          i(
-                            "div",
-                            {
-                              class: "small muted",
-                              children: [
-                                "Day to issue",
-                                m.leadDays
-                                  ? ` - ${m.leadDays} working days ahead of dyeing`
-                                  : "",
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "h2",
-                            {
-                              style: { fontSize: "22px" },
-                              children: I(m.day, "dddd dd-mmm-yyyy"),
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          m.greigeBy
-                            ? i(
-                                "div",
-                                {
-                                  class: "small ink2 mt8",
-                                  children: [
-                                    "Lots made by ",
-                                    i(
-                                      "b",
-                                      { children: I(m.greigeBy, "ddd dd-mmm") },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                    " - lab dips by ",
-                                    i(
-                                      "b",
-                                      { children: I(m.labBy, "ddd dd-mmm") },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                    " - dyeing ",
-                                    i(
-                                      "b",
-                                      { children: I(m.day, "ddd dd-mmm") },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              )
-                            : null,
-                          i(
-                            "div",
-                            {
-                              class: "row wrap mt8 gap12 small",
-                              children: [
-                                i(
-                                  "span",
-                                  {
-                                    children: [
-                                      i(
-                                        "b",
-                                        { children: b.length },
-                                        void 0,
-                                        !1,
-                                        void 0,
-                                        this,
-                                      ),
-                                      " lots",
-                                    ],
-                                  },
-                                  void 0,
-                                  !0,
-                                  void 0,
-                                  this,
-                                ),
-                                i(
-                                  "span",
-                                  {
-                                    children: [
-                                      i(
-                                        "b",
-                                        { children: R(m.kg) },
-                                        void 0,
-                                        !1,
-                                        void 0,
-                                        this,
-                                      ),
-                                      " kg",
-                                    ],
-                                  },
-                                  void 0,
-                                  !0,
-                                  void 0,
-                                  this,
-                                ),
-                                i(
-                                  "span",
-                                  {
-                                    children: [
-                                      i(
-                                        "b",
-                                        { children: m.stageRows },
-                                        void 0,
-                                        !1,
-                                        void 0,
-                                        this,
-                                      ),
-                                      " order lines",
-                                    ],
-                                  },
-                                  void 0,
-                                  !0,
-                                  void 0,
-                                  this,
-                                ),
-                                i(
-                                  "span",
-                                  {
-                                    children: [
-                                      "lab dip ",
-                                      i(
-                                        "b",
-                                        { children: m.nLab },
-                                        void 0,
-                                        !1,
-                                        void 0,
-                                        this,
-                                      ),
-                                    ],
-                                  },
-                                  void 0,
-                                  !0,
-                                  void 0,
-                                  this,
-                                ),
-                                tk &&
-                                  i("span", {
-                                    class: "muted",
-                                    children: direct ? `${m.nOk} ready · ${blocked} not verified` : `greige: ${m.nTick} ticked, ${m.nMadeAuto} lot made, ${m.nAutoOk} OK by stock report, ${m.nNo} NOT READY, ${m.nBlank} no mark`,
-                                  }),
-                                !tk &&
-                                  J > 0 &&
-                                  i(
-                                    "span",
-                                    {
-                                      children: [
-                                        i(
-                                          "b",
-                                          { children: J },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        " lot made (open jobcards)",
-                                      ],
-                                    },
-                                    void 0,
-                                    !0,
-                                    void 0,
-                                    this,
-                                  ),
-                                !tk &&
-                                  w > 0 &&
-                                  i(
-                                    M,
-                                    {
-                                      kind: "crit",
-                                      children: [w, " may be short"],
-                                    },
-                                    void 0,
-                                    !0,
-                                    void 0,
-                                    this,
-                                  ),
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    g &&
-                      i(
-                        "div",
-                        {
-                          class: "row wrap",
-                          children: [
-                            tkEdit && !direct &&
-                              i(U, {
-                                icon: "check",
-                                onClick: ga,
-                                disabled: !!c || !b.length,
-                                children: "All greige OK",
-                              }),
-                            i(
-                              U,
-                              {
-                                icon: "refresh",
-                                onClick: $,
-                                disabled: !!c,
-                                children: "Re-plan",
-                              },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                            !(m.stale || m.productionReady===false) && i(
-                              U,
-                              {
-                                kind: direct && blocked && m.partialReady ? "" : "primary big",
-                                icon: "play",
-                                onClick: () => z(false),
-                                disabled: !!c || m.issued || !b.length || m.stale || m.productionReady===false,
-                                children: c || (direct && blocked ? "Hold & re-plan" : "Issue plan"),
-                              },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                            direct && blocked > 0 && m.partialReady > 0 && !m.stale && m.productionReady!==false && i(U, {
-                              kind:"primary big", icon:"play", onClick:()=>z(true), disabled:!!c || m.issued || m.stale || m.productionReady===false,
-                              children:`Issue ready (${m.partialReady})`,
-                            }),
-                          ],
-                        },
-                        void 0,
-                        !0,
-                        void 0,
-                        this,
-                      ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: "mt12 col gap8",
-                  children: [
-                    g && !m.issued && !m.stale && m.productionReady!==false && m.conditionalLots>0 &&
-                      i("details",{class:"clean-details",children:[
-                        i("summary",{children:`Conditional issue available for ${m.conditionalLots} stock-short lot(s)`}),
-                        i(N,{label:"Material arrangement instructions",children:i("textarea",{class:"input",maxLength:500,value:arrangement,onInput:event=>setArrangement(event.target.value)})}),
-                        i(U,{kind:"primary",disabled:!!c || !arrangement.trim(),onClick:()=>z(false,true),children:"Issue with material shortage"})
-                      ]}),
-                    g && !m.issued && m.nominalLots>0 &&
-                      i("p",{class:"small muted",children:`${m.nominalLots} lot(s) use nominal machine slots. Verify shift and cycle settings for production issue.`}),
-                    m.issued &&
-                      i(
-                        V,
-                        {
-                          kind: "good",
-                          children: [
-                            I(m.day, "dddd dd-mmm"),
-                            " is issued (",
-                            gi(m.issuedInfo.at),
-                            " by ",
-                            m.issuedInfo.by,
-                            "). The plan now starts the next working day - re-plan to see it.",
-                          ],
-                        },
-                        void 0,
-                        !0,
-                        void 0,
-                        this,
-                      ),
-                    !m.issued && i(IssueReviewStatus,{issue:m, direct, blocked, missingStock, shortStock, heldStock, total:b.length}),
-                    !m.issued &&
-                      tk && !direct &&
-                      i(V, {
-                        kind: "info",
-                        children: [
-                          "GREIGE: tap a lot's GREIGE cell to tick it yourself (\u2714 OK / \u2718 NOT READY) or click ",
-                          i("b", { children: "\u2714 All greige OK" }),
-                          ". Without your tick the greige stock report decides (lots of open jobcards: lot made). ",
-                          i("b", { children: "NOT READY" }),
-                          " lots put their order lines on hold and the day is planned again at ISSUE PLAN.",
-                        ],
-                      }),
-                    !m.issued &&
-                      !tk &&
-                      i(
-                        V,
-                        {
-                          kind: "info",
-                          children: [
-                            "Every lot goes to the greige store, with or without an open jobcard - they open the lots.",
-                            w > 0
-                              ? ` ${w} lot${w > 1 ? "s" : ""} may be short in the stock report: the greige store checks ${w > 1 ? "them" : "it"} first.`
-                              : "",
-                            " ",
-                            "No greige: they mark ",
-                            i(
-                              "b",
-                              { children: "Greige short" },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                            " at lot making, and only then the order lines go on hold.",
-                          ],
-                        },
-                        void 0,
-                        !0,
-                        void 0,
-                        this,
-                      ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "toolbar",
-            children: [
-              i(
-                pi,
-                {
-                  value: n,
-                  onChange: v,
-                  options: direct ? [["all","All lots"],["ready",`Ready (${b.length-blocked})`],...(missingStock ? [["unmatched",`Not matched (${missingStock})`]] : []),...(shortStock ? [["stockshort",`Short stock (${shortStock})`]] : []),...(heldStock ? [["heldstock",`Held (${heldStock})`]] : []),["notready",`Not verified (${blocked})`],["lab","Lab dip needed"]] : tk
-                    ? [
-                        ["all", "All lots"],
-                        ["notready", `Not ready (${m.nNo})`],
-                        ["nomark", `No mark (${m.nBlank})`],
-                        ["lab", "Lab dip needed"],
-                      ]
-                    : [
-                        ["all", "All lots"],
-                        ["short", `May be short (${w})`],
-                        ["lab", "Lab dip needed"],
-                      ],
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-              i("div", { class: "grow" }, void 0, !1, void 0, this),
-              m.lastIssued && m.canUndoLast!==false &&
-                g &&
-                i(
-                  U,
-                  {
-                    size: "sm",
-                    kind: "ghost",
-                    icon: "undo",
-                    onClick: y,
-                    disabled: !!c,
-                    children: [
-                      "Undo last issue (",
-                      I(m.lastIssued.day, "dd-mmm"),
-                      ")",
-                    ],
-                  },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-              m.lastIssued &&
-                i(
-                  x,
-                  {
-                    href: `/api/export/day/${m.lastIssued.day}/pack.xlsx`,
-                    children: "Last issued day (Excel)",
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        k.length === 0 &&
-          i(S, { title: "No lots to show" }, void 0, !1, void 0, this),
-        k.map((A) =>
-          i(
-            "div",
-            {
-              class: "mcgroup",
-              children: [
-                i(
-                  "div",
-                  {
-                    class: "hd",
-                    children: [
-                      i(
-                        "span",
-                        { class: "mc", children: A.mc },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                      i(
-                        "span",
-                        {
-                          class: "muted small",
-                          children: [
-                            A.rows.length,
-                            " lots - ",
-                            R(A.rows.reduce((Y, W) => Y + W.kg, 0)),
-                            " kg",
-                          ],
-                        },
-                        void 0,
-                        !0,
-                        void 0,
-                        this,
-                      ),
-                    ],
-                  },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-                i(
-                  "div",
-                  {
-                    class: "card",
-                    children: i(
-                      "div",
-                      {
-                        class: "tablewrap",
-                        children: i(
-                          "table",
-                          {
-                            class: "t",
-                            children: [
-                              i(
-                                "thead",
-                                {
-                                  children: i(
-                                    "tr",
-                                    {
-                                      children: [
-                                        i(
-                                          "th",
-                                          { children: "Batch" },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        i(
-                                          "th",
-                                          { children: "Lot ref" },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        i(
-                                          "th",
-                                          { children: "Colour / customer" },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        i(
-                                          "th",
-                                          { children: "Fabric / article" },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        i(
-                                          "th",
-                                          { class: "n", children: "Kg" },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        tk && i("th", { children: direct ? "Hold" : "Greige OK?" }),
-                                        i(
-                                          "th",
-                                          { children: "Stock report" },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        i(
-                                          "th",
-                                          { children: "Order IDs" },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        i(
-                                          "th",
-                                          { children: "Manual lot nos." },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        i(
-                                          "th",
-                                          { children: "Req. by" },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        i(
-                                          "th",
-                                          { children: "Lab dip" },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                        i("th", {}, void 0, !1, void 0, this),
-                                      ],
-                                    },
-                                    void 0,
-                                    !0,
-                                    void 0,
-                                    this,
-                                  ),
-                                },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                              i(
-                                "tbody",
-                                {
-                                  children: A.rows.map((Y) =>
-                                    i(
-                                      "tr",
-                                      {
-                                        class: (tk ? Y.mark === "NO" : Y.stock === "short")
-                                          ? "row-flag"
-                                          : "",
-                                        children: [
-                                          i(
-                                            "td",
-                                            {
-                                              class: "num",
-                                              children: ["B", Y.batch],
-                                            },
-                                            void 0,
-                                            !0,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "td",
-                                            {
-                                              class: "nowrap bold",
-                                              children: Y.ref,
-                                            },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "td",
-                                            {
-                                              style: {
-                                                minWidth: "200px",
-                                                maxWidth: "280px",
-                                              },
-                                              children: [
-                                                i(
-                                                  "div",
-                                                  {
-                                                    class: "row gap4",
-                                                    children: [
-                                                      i(
-                                                        ri,
-                                                        {
-                                                          name: Y.shade,
-                                                          seq: Y.seq,
-                                                        },
-                                                        void 0,
-                                                        !1,
-                                                        void 0,
-                                                        this,
-                                                      ),
-                                                      i(
-                                                        "b",
-                                                        {
-                                                          class: "ellipsis",
-                                                          children: Y.colour,
-                                                        },
-                                                        void 0,
-                                                        !1,
-                                                        void 0,
-                                                        this,
-                                                      ),
-                                                    ],
-                                                  },
-                                                  void 0,
-                                                  !0,
-                                                  void 0,
-                                                  this,
-                                                ),
-                                                i(
-                                                  "div",
-                                                  {
-                                                    class:
-                                                      "small muted ellipsis",
-                                                    title: Y.cust,
-                                                    children: Y.cust,
-                                                  },
-                                                  void 0,
-                                                  !1,
-                                                  void 0,
-                                                  this,
-                                                ),
-                                                (Y.kind || Y.swatch) &&
-                                                  i(
-                                                    "div",
-                                                    {
-                                                      class:
-                                                        "row wrap gap4 mt8",
-                                                      children: [
-                                                        i(
-                                                          Ai,
-                                                          { r: Y, short: !0 },
-                                                          void 0,
-                                                          !1,
-                                                          void 0,
-                                                          this,
-                                                        ),
-                                                        i(
-                                                          Wi,
-                                                          {
-                                                            text: Y.swatch,
-                                                            small: !0,
-                                                          },
-                                                          void 0,
-                                                          !1,
-                                                          void 0,
-                                                          this,
-                                                        ),
-                                                      ],
-                                                    },
-                                                    void 0,
-                                                    !0,
-                                                    void 0,
-                                                    this,
-                                                  ),
-                                              ],
-                                            },
-                                            void 0,
-                                            !0,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "td",
-                                            {
-                                              class: "wrap",
-                                              children: i(
-                                                "div",
-                                                {
-                                                  class: "clamp",
-                                                  children: Y.fabric,
-                                                },
-                                                void 0,
-                                                !1,
-                                                void 0,
-                                                this,
-                                              ),
-                                            },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "td",
-                                            {
-                                              class: "n",
-                                              children: [
-                                                R(Y.kg),
-                                                Y.note &&
-                                                  i(
-                                                    "div",
-                                                    {
-                                                      children: i(
-                                                        M,
-                                                        {
-                                                          kind: "warn",
-                                                          children: Y.note,
-                                                        },
-                                                        void 0,
-                                                        !1,
-                                                        void 0,
-                                                        this,
-                                                      ),
-                                                    },
-                                                    void 0,
-                                                    !1,
-                                                    void 0,
-                                                    this,
-                                                  ),
-                                              ],
-                                            },
-                                            void 0,
-                                            !0,
-                                            void 0,
-                                            this,
-                                          ),
-                                          tk &&
-                                            i("td", {
-                                              class: "nowrap",
-                                              children: i("button", {
-                                                type: "button",
-                                                class: `gtick ${Y.tick === "OK" ? "ok" : Y.tick === "NO" ? "no" : Y.mark === "OK" ? "auto-ok" : Y.mark === "NO" ? "auto-no" : ""}`,
-                                                disabled: !tkEdit || !Y.keys || !!c || (direct && Y.isBk && Y.tick !== "NO"),
-                                                title: !Y.keys
-                                                  ? "No new greige (carried / re-dye)"
-                                                  : direct ? "Hold or clear manual hold mark; stock is always checked" : "Tap: GREIGE OK - NOT READY - no mark",
-                                                onClick: () => gt(Y),
-                                                children:
-                                                  direct ? (Y.tick === "NO" ? "Clear hold" : "Hold") : Y.tick === "OK"
-                                                    ? "\u2714 OK"
-                                                    : Y.tick === "NO"
-                                                      ? "\u2718 NOT READY"
-                                                      : Y.mark === "NO"
-                                                        ? "NOT READY?"
-                                                        : Y.mark === "OK"
-                                                          ? "(OK)"
-                                                          : "tick",
-                                              }),
-                                            }),
-                                          i(
-                                            "td",
-                                            {
-                                              style: { minWidth: "130px" },
-                                              children: [
-                                                i(
-                                                  wo,
-                                                  {
-                                                    s: direct && (!Y.stock || Y.stock === "none") && !Y.mappingRequired ? "verify" : Y.stock,
-                                                    info: Y.markInfo,
-                                                  },
-                                                  void 0,
-                                                  !1,
-                                                  void 0,
-                                                  this,
-                                                ),
-                                                Y.markInfo &&
-                                                  (Y.markSrc === "opening" || Y.stock === "ok" ||
-                                                    Y.stock === "short" || (direct && Y.stock === "none")) &&
-                                                  i(
-                                                    "div",
-                                                    {
-                                                      class: "markinfo",
-                                                      title: Y.markInfo,
-                                                      children:
-                                                        Y.markInfo.replace(
-                                                          /^(In stock|May be short) - /,
-                                                          "",
-                                                        ),
-                                                    },
-                                                    void 0,
-                                                    !1,
-                                                    void 0,
-                                                    this,
-                                                  ),
-                                              ],
-                                            },
-                                            void 0,
-                                            !0,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "td",
-                                            {
-                                              class: "ids",
-                                              children: i(
-                                                "div",
-                                                {
-                                                  class: "clamp",
-                                                  children: Y.ids,
-                                                },
-                                                void 0,
-                                                !1,
-                                                void 0,
-                                                this,
-                                              ),
-                                            },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "td",
-                                            {
-                                              class: "small",
-                                              children: i(
-                                                "div",
-                                                {
-                                                  class: "clamp",
-                                                  children: Y.openLots,
-                                                },
-                                                void 0,
-                                                !1,
-                                                void 0,
-                                                this,
-                                              ),
-                                            },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "td",
-                                            {
-                                              class: "nowrap",
-                                              children: I(Y.req, "dd-mmm"),
-                                            },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "td",
-                                            {
-                                              children:
-                                                Y.labdip === "NEEDED"
-                                                  ? i(
-                                                      M,
-                                                      {
-                                                        kind: "info",
-                                                        children: "Needed",
-                                                      },
-                                                      void 0,
-                                                      !1,
-                                                      void 0,
-                                                      this,
-                                                    )
-                                                  : i(
-                                                      "span",
-                                                      {
-                                                        class: "muted",
-                                                        children: "-",
-                                                      },
-                                                      void 0,
-                                                      !1,
-                                                      void 0,
-                                                      this,
-                                                    ),
-                                            },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                          i(
-                                            "td",
-                                            {
-                                              children:
-                                                g &&
-                                                !Y.isBk &&
-                                                !m.issued &&
-                                                i(
-                                                  U,
-                                                  {
-                                                    size: "sm",
-                                                    kind: "ghost",
-                                                    icon: "hold",
-                                                    title:
-                                                      "Hold the order lines of this lot",
-                                                    onClick: () =>
-                                                      t(Y.keys.split(", ")),
-                                                  },
-                                                  void 0,
-                                                  !1,
-                                                  void 0,
-                                                  this,
-                                                ),
-                                            },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                        ],
-                                      },
-                                      void 0,
-                                      !0,
-                                      void 0,
-                                      this,
-                                    ),
-                                  ),
-                                },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                            ],
-                          },
-                          void 0,
-                          !0,
-                          void 0,
-                          this,
-                        ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              ],
-            },
-            void 0,
-            !0,
-            void 0,
-            this,
-          ),
-        ),
-        f &&
-          i(Hi, { ids: f, onClose: () => t(null) }, void 0, !1, void 0, this),
-        h &&
-          i(
-            Xi,
-            {
-              title: `${I(h.day, "dddd dd-mmm")} issued`,
-              onClose: () => l(null),
-              footer: i(
-                X,
-                {
-                  children: [
-                    i(
-                      U,
-                      {
-                        onClick: () => {
-                          l(null), ci("/greige/make/" + h.day);
-                        },
-                        children: "Open lot making",
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      U,
-                      {
-                        kind: "primary",
-                        onClick: () => {
-                          l(null), ci("/today");
-                        },
-                        children: "Done",
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              children: i(
-                "div",
-                {
-                  class: "col gap12",
-                  children: [
-                    i(
-                      V,
-                      {
-                        kind: "good",
-                        children: [
-                          h.lots,
-                          " lots, ",
-                          R(h.kg),
-                          " kg, ",
-                          h.rows,
-                          " order lines are frozen for ",
-                          I(h.day, "ddd dd-mmm"),
-                          h.deferred ? `. ${h.deferred} lots were not issued; remaining demand is retained.` : ". The plan now starts from the next working day.",
-                          h.replanError ? ` Next plan needs refresh: ${h.replanError}` : "",
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "ink2",
-                        children: [
-                          "The greige store opens the lots (",
-                          i(
-                            "b",
-                            { children: "Lot making" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          "), the lab does the lab dips (",
-                          i(
-                            "b",
-                            { children: "Lab dip" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          ") and the dye house closes the lots on the day (",
-                          i(
-                            "b",
-                            { children: "Dye-house closing" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          ") - each on a phone / tablet. For printing or e-mail:",
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "row wrap",
-                        children: [
-                          i(
-                            x,
-                            {
-                              href: `/api/export/day/${h.day}/pack.xlsx`,
-                              kind: "primary",
-                              children:
-                                "Day pack (machine plan, lab dip, closing sheet)",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            x,
-                            {
-                              href: `/api/export/day/${h.day}/machine.xlsx`,
-                              children: "Machine plan",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            x,
-                            {
-                              href: `/api/export/day/${h.day}/lotmaking.xlsx`,
-                              children: "Lot making sheet",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            x,
-                            {
-                              href: `/api/export/day/${h.day}/labdip.xlsx`,
-                              children: "Lab dip list",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            x,
-                            {
-                              href: `/api/export/day/${h.day}/closing.xlsx`,
-                              children: "Closing sheet",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
 }
 function pr({ user: p, route: a }) {
   let { data: o, error:loadError, reload } = B("/api/issued"),
@@ -11556,11 +7600,11 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
     n = vi(),
     { data: v, reload: c, error:loadError } = B("/api/issued/" + p, [p]),
     [d, h] = Z(focus?"ALL":$i.get("closing.mc", "ALL")),
-    [l, f] = Z("all"),
-    [t, g] = Z("lots"),
-    [m, b] = Z(focus),
+    [l, f] = useEntryState("closing:show", "all"),
+    [t, g] = useEntryState("closing:tab", "lots"),
+    [m, b] = useEntryState("closing:search", focus),
     [w, J] = Z(!1),
-    [brand, setBrand] = Z(""),
+    [brand, setBrand] = useEntryState("closing:brand", ""),
     sending=Ki(false),
     e = a.role === "planner" || a.role === "dyehouse";
   if (!v) return loadError?i(PlanRequestError,{message:loadError,retry:c}):i(T,{});
@@ -12114,192 +8158,6 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
     this,
   );
 }
-function or({ ids: p, onClose: a, onDone: o }) {
-  let r = u(),
-    [n, v] = Z(""),
-    [c, d] = Z(!1),
-    [h, l] = Z(""),
-    [f, t] = Z(!1);
-  return i(
-    Xi,
-    {
-      title: "Pre-plan",
-      onClose: a,
-      footer: i(
-        X,
-        {
-          children: [
-            i(U, { onClick: a, children: "Cancel" }, void 0, !1, void 0, this),
-            i(
-              U,
-              {
-                kind: "primary",
-                onClick: async () => {
-                  t(!0);
-                  let m = await L("/api/preplan/add", {
-                    ids: p,
-                    day: li(n),
-                    first: c,
-                    note: h,
-                  });
-                  if ((t(!1), m.ok))
-                    r(
-                      `${m.n} order line(s) pre-planned - the plan was refreshed.`,
-                      "ok",
-                    ),
-                      C(),
-                      o && o(),
-                      a();
-                  else r(m.error, "err");
-                },
-                disabled: f,
-                children: f ? "Saving..." : "Pre-plan",
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-      children: i(
-        "div",
-        {
-          class: "col gap12",
-          children: [
-            i(
-              "div",
-              {
-                class: "ink2",
-                children: [
-                  p.length,
-                  " order line",
-                  p.length > 1 ? "s" : "",
-                  ": ",
-                  i(
-                    "span",
-                    {
-                      class: "small",
-                      children: [
-                        p.slice(0, 12).join(", "),
-                        p.length > 12 ? ` ... (+${p.length - 12})` : "",
-                      ],
-                    },
-                    void 0,
-                    !0,
-                    void 0,
-                    this,
-                  ),
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-            i(
-              N,
-              {
-                label: "Dye on",
-                hint: "Their own lot(s) on that day, booked before the auto plan.",
-                children: i(
-                  "input",
-                  {
-                    class: "input",
-                    type: "date",
-                    value: n,
-                    onInput: (m) => v(m.target.value),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            i(
-              "label",
-              {
-                class: "check",
-                children: [
-                  i(
-                    "input",
-                    {
-                      type: "checkbox",
-                      checked: c,
-                      onChange: (m) => d(m.target.checked),
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                  "First - planned before all other orders",
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-            i(
-              N,
-              {
-                label: "Note (optional)",
-                children: i(
-                  "input",
-                  {
-                    class: "input",
-                    value: h,
-                    onInput: (m) => l(m.target.value),
-                    placeholder: "e.g. buyer visit",
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            i(
-              V,
-              {
-                kind: "info",
-                children:
-                  "Fill this in with the merchandiser. The result is shown on the Pre-plan page.",
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-    },
-    void 0,
-    !1,
-    void 0,
-    this,
-  );
-}
 // Shared explicit request failure state; never present an API error as empty orders.
 // The last refresh failed while older data is still on screen.
 function StaleRead({ message, retry }) {
@@ -12324,7 +8182,7 @@ function BulkOrderDialog({action, ids: originalIds, revision, close, done}) {
   const selected=(details.data?.rows||[]).filter(x=>ids.includes(String(x.oid)));
   const redye=action==='redye';
   const [swatchType,setSwatchType]=Z('CUSTOMER'), [standard,setStandard]=Z('');
-  const title={swatch:'Swatch instructions',hold:'Hold selected orders',release:'Release selected orders',preplan:'Pre-plan selected orders',redye:'Re-dye / rejection'}[action];
+  const title={swatch:'Swatch instructions',preplan:'Pre-plan selected orders',redye:'Re-dye / rejection'}[action];
   const update=(id,key,val)=>setEntries(old=>({...old,[id]:{...old[id],[key]:val}}));
   const refs=x=>(x.redyeOptions||[]).filter(o=>!o.blocked).map(o=>o.lot);
   const blockedRefs=x=>(x.redyeOptions||[]).filter(o=>o.blocked);
@@ -12337,20 +8195,17 @@ function BulkOrderDialog({action, ids: originalIds, revision, close, done}) {
   const save=async()=>{
     if(busy||invalid)return;
     setBusy(true);setError('');
-    const result=await L('/api/plan/orders/bulk',{action,ids,revision,reason,note,swatchType,lot:standard,day:action==='preplan'&&!first?li(day):0,first:action==='preplan'&&first,release:action==='hold'?li(day):0,type,entries:selected.map(x=>({oid:String(x.oid),lot:chosenLot(x),kg:entries[x.oid]?.kg}))});
+    const result=await L('/api/plan/orders/bulk',{action,ids,revision,reason,note,swatchType,lot:standard,day:action==='preplan'&&!first?li(day):0,first:action==='preplan'&&first,type,entries:selected.map(x=>({oid:String(x.oid),lot:chosenLot(x),kg:entries[x.oid]?.kg}))});
     setBusy(false);
     if(!result.ok){setError(result.error||'Action failed.');return;}
-    toast(action==='hold'||action==='release'?orderHoldMessage(result,action):result.unchanged?'Existing fixed or FIRST priorities retained.':`${result.n} records updated. ${result.replanned?'Plan refreshed.':result.error?'Re-plan pending: '+result.error:'Re-plan pending.'}`,result.skipped?.length||(!result.replanned&&!result.unchanged)?'warn':'ok');
+    toast(result.unchanged?'Existing fixed or FIRST priorities retained.':`${result.n} records updated. ${result.replanned?'Plan refreshed.':result.error?'Re-plan pending: '+result.error:'Re-plan pending.'}`,result.skipped?.length||(!result.replanned&&!result.unchanged)?'warn':'ok');
     done();C();close();
   };
-  return i(Xi,{title,wide:true,onClose:busy?null:close,footer:i(X,{children:[i(U,{disabled:busy,onClick:close,children:'Cancel'}),i(U,{kind:'primary',disabled:!!(busy||invalid||((action==='hold'||redye)&&!reason.trim())||(action==='preplan'&&!first&&!day)),onClick:save,children:busy?'Saving…':'Confirm '+ids.length+' orders'})]}),children:i('div',{class:'col gap12',children:[
+  return i(Xi,{title,wide:true,onClose:busy?null:close,footer:i(X,{children:[i(U,{disabled:busy,onClick:close,children:'Cancel'}),i(U,{kind:'primary',disabled:!!(busy||invalid||(redye&&!reason.trim())||(action==='preplan'&&!first&&!day)),onClick:save,children:busy?'Saving…':'Confirm '+ids.length+' orders'})]}),children:i('div',{class:'col gap12',children:[
     i('div',{class:'small',children:[i('b',{children:ids.length+' selected Order IDs'}),i('div',{class:'order-id-preview',children:ids.join(', ')}),excluded.length>0&&i('div',{class:'small muted',children:[excluded.length+' excluded from this action. ',i(U,{size:'sm',onClick:()=>setExcluded([]),children:'Restore selection'})]})]}),
     action==='swatch'&&i(N,{label:'Shade standard for unissued work',children:i('select',{class:'input',value:swatchType,onChange:e=>setSwatchType(e.target.value),
       children:[['CUSTOMER','Customer swatch'],['OWN','Own swatch'],['LAST','Last supply'],['','Clear manual instruction']].map(([value,label])=>i('option',{value,children:label},label))})}),
     action==='swatch'&&swatchType==='LAST'&&input('Last supply lot',standard,setStandard,{maxLength:160}),
-    action==='hold'&&input('Hold reason',reason,setReason,{placeholder:'Reason for holding'}),
-    action==='hold'&&input('Review date (optional)',day,setDay,{type:'date'}),
-    action==='release'&&i('p',{class:'small muted',children:'Release these order-specific holds. Issued production and order-wide holds are not removed.'}),
     action==='preplan'&&(details.loading?i(T,{}):details.error?i(V,{kind:'warn',children:details.error}):preplanBad.length>0?i('div',{class:'col gap4',children:[i(V,{kind:'warn',children:'Ineligible: '+preplanBad.map(x=>x.oid+' — '+(x.hold?'held':x.status==='In issued plan'?'already issued':x.status==='In carried lot'?'carried':'no fresh pending quantity')).join('; ')}),i(U,{onClick:()=>setExcluded(old=>[...new Set([...old,...preplanBad.map(x=>String(x.oid))])]),children:'Exclude ineligible orders'})]}):selected.length!==ids.length?i(V,{kind:'warn',children:'Selection changed. Close and select current orders again.'}):null),
     action==='preplan'&&i(N,{label:'Priority',children:i('select',{class:'input',value:first?'first':'date',onChange:e=>setFirst(e.target.value==='first'),children:[i('option',{value:'first',children:'FIRST · earliest slot'}),i('option',{value:'date',children:'Requested dyeing date'})]})}),
     action==='preplan'&&!first&&input('Dyeing date',day,setDay,{type:'date'}),
@@ -12358,7 +8213,7 @@ function BulkOrderDialog({action, ids: originalIds, revision, close, done}) {
     redye&&input('Reason',reason,setReason),
     redye&&selected.some(row=>!refs(row).length)&&i('details',{class:'small muted',children:[i('summary',{children:'Find a missing original lot'}),i('p',{children:'Check Dye-house Closing or the closed lots in Pendency. Reconcile shared physical lots before requesting re-dye.'})]}),
     redye&&(details.error?i(V,{kind:'warn',children:details.error}):details.loading?i(T,{}):i('div',{class:'order-bulk-rows',children:selected.map(x=>i('div',{class:'order-bulk-row',children:[i('div',{children:[i('b',{children:x.oid}),i('div',{class:'small muted',children:x.fabric+' · '+x.colour}),...blockedRefs(x).map(o=>i(V,{kind:'warn',children:o.lot+' — '+o.reason})),i(U,{size:'sm',onClick:()=>remove(String(x.oid)),children:!refs(x).length?'Exclude — unavailable lot':'Exclude this order'})]}),i(N,{label:'Original lot',children:i('select',{class:'input',value:chosenLot(x),onChange:e=>update(x.oid,'lot',e.target.value),children:[i('option',{value:'',children:refs(x).length?'Select closed lot':blockedRefs(x).length?'Already requested — see active request above':'No verified closed lot'}),...(x.redyeOptions||[]).map(o=>i('option',{value:o.lot,disabled:!!o.blocked,children:o.lot+' · '+(o.blocked?'Active request #'+o.activeRequest.id:o.source)+(o.maxKg!=null?' · max '+o.maxKg+' KG':' · verify actual KG')}))]})}),i('div',{class:'col gap4',children:[input('Rejected KG',entries[x.oid]?.kg||'',v=>update(x.oid,'kg',v),{type:'number',disabled:!refs(x).length,min:'0.001',max:maxFor(x)??undefined,step:'any'}),maxFor(x)>0&&i(U,{size:'sm',onClick:()=>update(x.oid,'kg',String(maxFor(x))),children:'Use full '+maxFor(x)+' KG (if all rejected)'})]})]},String(x.oid)))})),
-    action!=='release'&&input('Note (optional)',note,setNote),error&&i(V,{kind:'warn',children:error})
+    input('Note (optional)',note,setNote),error&&i(V,{kind:'warn',children:error})
   ]})});
 }
 function nr({user:p,route:a}) {
@@ -12369,9 +8224,10 @@ function nr({user:p,route:a}) {
   const size=[50,100,250].includes(Number(url.get('limit'))) ? Number(url.get('limit')) : 100;
   const setPage=index=>update({page:index ? index+1 : null});
   const setSize=limit=>update({limit,page:null});
-  const [selection,setSelection]=Z(new Set()),[selectedRevision,setSelectedRevision]=Z(''),[detail,setDetail]=Z(null),[action,setAction]=Z(''),[selecting,setSelecting]=Z(false);
+  const [selectedRevision,setSelectedRevision]=useEntryState('lines:revision',''),[action,setAction]=Z(''),[selecting,setSelecting]=Z(false);
   const advanced=['brand','fabric','colour','order','lot','risk','sort'].some(key=>filters[key]);
   const serialized=new URLSearchParams(filters).toString(), search=Qi(serialized,300);
+  const [selection,setSelection]=useEntrySelection('lines:picked',()=>new Set(),p.owners+'|'+serialized);
   const params=new URLSearchParams(search);params.set('limit',String(size));params.set('offset',String(page*size));
   const requestKey='/api/plan/lines?'+params;
   const request=B(requestKey,[search,page,size]);
@@ -12381,8 +8237,8 @@ function nr({user:p,route:a}) {
   const currentSelectionContext=Ki(''); currentSelectionContext.current=p.owners+'|'+serialized+'|'+(K?.revision||'');
   const ready=!!(K&&!waiting&&!request.error&&(merch||!K.draftOnly)&&!K.stale);
   const activeSelection=ready&&K.revision===selectedRevision?selection:new Set();
-  s(()=>{setSelection(new Set());setSelectedRevision('');},[serialized,p.owners]);
   const rows=Array.isArray(K?.rows)?K.rows:[], selectable=rows.filter(x=>x.selectable), total=K?.total||0;
+  const [detail,setDetail]=useEntryRecord('lines:open',rows,x=>String(x.oid));
   const bulkLimit=K?.bulkLimit||500;
   const resetSelection=()=>{setSelection(new Set());setSelectedRevision('');};
   const change=(key,value)=>{resetSelection();update({[key]:value,page:null,...(key==='customer'?{cust:null}:{})});};
@@ -12391,13 +8247,14 @@ function nr({user:p,route:a}) {
   const allMatches=async()=>{const context=currentSelectionContext.current;setSelecting(true);const q=new URLSearchParams(search);q.set('selection','1');const result=await L(scopedPath('/api/plan/lines?'+q,p.owners));setSelecting(false);if(context!==currentSelectionContext.current)return;if(result.ok&&!result.draftOnly&&!result.stale&&result.revision===K.revision)choose(new Set(result.ids));else toast(result.error||'Plan changed. Refresh the search.','err');};
   const datalist=(key,label,options)=>i(N,{label,children:i(X,{children:[i('input',{class:'input',value:filters[key],list:'order-filter-'+key,placeholder:'All '+label.toLowerCase(),onInput:e=>change(key,e.target.value)}),i('datalist',{id:'order-filter-'+key,children:(options||[]).map(v=>i('option',{value:v},v))})]})});
   const dropdown=(key,label,options)=>i(N,{label,children:i('select',{class:'input',value:filters[key],onChange:e=>change(key,e.target.value),children:[i('option',{value:'',children:'All'}),...(options||[]).map(v=>i('option',{value:v,children:v},v))]})});
+  const NUMERIC=new Set(['Existing KG','Fresh requirement','Planned KG','Qty to dye','Pending KG']);
   const cols=[['Customer',x=>x.cust],['Order No.',x=>x.order],['Order ID',x=>x.jw ? i('a',{href:'#/jobwork?q='+encodeURIComponent(x.oid),onClick:e=>e.stopPropagation(),children:x.oid}) : i('a',{href:'/orders/detail/'+encodeURIComponent(x.oid),onClick:e=>e.stopPropagation(),children:x.oid})],['Source',x=>x.jw?'Jobwork':x.existingOnly?'Existing Job Card':x.carryQty>0?'Pendency and carry-forward':'ERP Pendency'],['Job Cards',x=>x.jcNos],['Existing KG',x=>P(x.openKg,2)],['Fresh requirement',x=>P(x.newQty,2)],['Planned KG',x=>P(x.planKg,2)],['Brand',x=>x.brand],['Fabric / Article',x=>[x.fabric,x.article&&x.article!==x.fabric?x.article:''].filter(Boolean).join(' / ')],['Colour',x=>x.colour],['UOM',x=>x.uom],['Qty to dye',x=>P(x.pendQty||0,2)],['Pending KG',x=>R(x.pendKg||0)],['Delivery',x=>I(x.del,'dd-mmm-yy')],['Group',x=>x.grp],['Fabric req. by',x=>I(x.req,'dd-mmm-yy')],['Dye by',x=>I(x.dyeDeadline,'dd-mmm-yy')],['Dye from',x=>I(x.start,'dd-mmm-yy')],['Dye to',x=>I(x.end,'dd-mmm-yy')],['Lot refs',x=>x.ref],['Open lots',x=>x.openLots],['Status',x=>i('div',{class:'row wrap gap4',children:[i(M,{children:x.status}),x.waitDetail&&i('details',{children:[i('summary',{children:'Machine limits'}),x.waitDetail]}),x.stockStatus?.includes('shortage')&&i(M,{kind:'warn',children:x.stockStatus}),x.prePlan&&i(M,{kind:'info',children:x.prePlan})]})],['Dye deadline check',x=>i(Ti,{r:x.risk})],['Merchandisers',x=>x.merch]];
   const checked=selectable.length>0&&selectable.every(x=>activeSelection.has(String(x.oid)));
   const pages=Math.max(1,Math.ceil(total/size));
   s(()=>{if(!waiting&&page>=pages)setPage(pages-1);},[waiting,page,pages]);
   const summary=K?.summary||{};
   return i('div',{class:'orders-workbench col gap12',children:[
-    i('section',{class:'card order-search-card',children:[i('div',{class:'row wrap gap8',children:[i('h3',{children:'Find dyeing requirements'}),i('div',{class:'grow'}),i(U,{onClick:clear,children:'Clear filters'}),waiting?i(U,{disabled:true,children:'Export Excel'}):i(x,{href:'/api/export/lines.xlsx?'+search,children:'Export Excel'})]}),i('div',{class:'order-filters',children:[
+    i('section',{class:'card order-search-card',children:[i('div',{class:'row wrap gap8 order-search-actions',children:[i(U,{onClick:clear,children:'Clear filters'}),waiting?i(U,{disabled:true,children:'Export Excel'}):i(x,{href:'/api/export/lines.xlsx?'+search,children:'Export Excel'})]}),i('div',{class:'order-filters',children:[
       i(N,{label:'Search',children:i('input',{class:'input',value:filters.q,placeholder:'Order, fabric or colour',onInput:e=>change('q',e.target.value)})}),
       i(N,{label:'Order IDs',children:i('input',{class:'input',value:filters.oid,placeholder:'One or more Order IDs',onInput:e=>change('oid',e.target.value)})}),
       datalist('customer','Customer',Q.custs),dropdown('status','Planning status',Q.statuses)
@@ -12416,487 +8273,35 @@ function nr({user:p,route:a}) {
     K?.stale&&i(V,{kind:'warn',children:'Saved plan is stale. Search is read-only until Generate / Re-plan succeeds.'}),
     K?.missing?.length>0&&i(V,{kind:'warn',children:'IDs not found in these filters: '+K.missing.join(', ')}),
     editable&&i('div',{class:'card order-actions row wrap gap8',children:[i('b',{children:activeSelection.size+' selected'}),i(U,{size:'sm',disabled:!ready||selecting||!K?.selectable||K.selectable>bulkLimit,onClick:allMatches,title:K?.selectable>bulkLimit?'Narrow filters to '+bulkLimit+' or fewer, or select pages manually.':'Select all eligible matching Order IDs',children:selecting?'Selecting…':'Select matching ('+(K?.selectable||0)+')'}),i(U,{size:'sm',disabled:!activeSelection.size||selecting,onClick:resetSelection,children:'Clear selection'}),i('div',{class:'grow'}),...(planner?[['hold','Hold'],['release','Release'],['preplan','Pre-plan'],['swatch','Swatch'],['redye','Re-dye / Rejection']]:[['priorityRequest','Pre-plan'],['shadeRequest','Swatch'],...(K?.draftOnly?[]:[['request','Request hold']])]).map(([k,label])=>i(U,{size:'sm',disabled:!activeSelection.size||selecting,onClick:()=>setAction({kind:k,ids:[...activeSelection],revision:selectedRevision}),children:label},k))]}),
-    i('div',{class:'card',children:request.error?i(PlanRequestError,{message:request.error,retry:request.reload}):waiting?i(T,{}):!rows.length?i(S,{title:'No order lines match',children:'Clear filters or generate a saved machine plan in Planning Data.'}):i(X,{children:[i('div',{class:'tablewrap max order-results',children:i('table',{class:'t',children:[i('thead',{children:i('tr',{children:[editable&&i('th',{class:'cb',children:i('input',{type:'checkbox','aria-label':'Select this page',disabled:!ready||!selectable.length,checked,onChange:()=>{const next=new Set(activeSelection);selectable.forEach(x=>checked?next.delete(String(x.oid)):next.add(String(x.oid)));choose(next);}})}),...cols.map(([label])=>i('th',{children:label},label))]})}),i('tbody',{children:rows.map((row,index)=>i('tr',{class:'click '+(activeSelection.has(String(row.oid))?'sel':''),onClick:e=>{if(!e.target.closest('input,button'))setDetail({...row,searchRevision:K.revision});},children:[editable&&i('td',{children:i('input',{type:'checkbox','aria-label':'Select '+row.oid,disabled:!ready||!row.selectable,checked:activeSelection.has(String(row.oid)),onChange:e=>{const next=new Set(activeSelection);e.target.checked?next.add(String(row.oid)):next.delete(String(row.oid));choose(next);}})}),...cols.map(([label,fn])=>i('td',{children:fn(row)},label))]},String(row.i??row.row??index)))})]})}),i('div',{class:'table-foot row wrap gap8',children:[i('span',{class:'small muted',children:`${page*size+1}–${Math.min((page+1)*size,total)} of ${total}`}),i('div',{class:'grow'}),i('select',{class:'input','aria-label':'Rows per page',value:size,onChange:e=>setSize(Number(e.target.value)),children:[50,100,250].map(n=>i('option',{value:n,children:n+' / page'},n))}),i(U,{size:'sm',disabled:page===0,onClick:()=>setPage(page-1),children:'Previous'}),i('span',{children:`${page+1} / ${pages}`}),i(U,{size:'sm',disabled:page+1>=pages,onClick:()=>setPage(page+1),children:'Next'})]})]})}),
-    detail&&i(ep,{line:detail,user:ready&&detail.selectable&&detail.searchRevision===K.revision?p:{...p,role:'director'},onClose:()=>setDetail(null)}),action?.kind==='request'&&i(Hi,{ids:action.ids,request:true,onClose:()=>setAction(''),onDone:resetSelection}),merch&&action&&action.kind!=='request'&&i(RequestDialog,{ids:action.ids,initial:action.kind==='shadeRequest'?'SWATCH':'FIRST',close:()=>setAction(''),done:()=>{resetSelection();request.reload();}}),planner&&action&&action.kind!=='request'&&i(BulkOrderDialog,{action:action.kind,ids:action.ids,revision:action.revision,close:()=>setAction(''),done:()=>{resetSelection();request.reload();}})
+    i('div',{class:'card',children:request.error?i(PlanRequestError,{message:request.error,retry:request.reload}):waiting?i(T,{}):!rows.length?i(S,{title:'No order lines match',children:'Clear filters or generate a saved machine plan in the planner Overview.'}):i(X,{children:[i('div',{class:'tablewrap max order-results',children:i('table',{class:'t',children:[i('thead',{children:i('tr',{children:[editable&&i('th',{class:'cb',children:i('input',{type:'checkbox','aria-label':'Select this page',disabled:!ready||!selectable.length,checked,onChange:()=>{const next=new Set(activeSelection);selectable.forEach(x=>checked?next.delete(String(x.oid)):next.add(String(x.oid)));choose(next);}})}),...cols.map(([label])=>i('th',{class:NUMERIC.has(label)?'n':undefined,children:label},label))]})}),i('tbody',{children:rows.map((row,index)=>i('tr',{class:'click '+(activeSelection.has(String(row.oid))?'sel':''),onClick:e=>{if(!e.target.closest('input,button'))setDetail({...row,searchRevision:K.revision});},children:[editable&&i('td',{children:i('input',{type:'checkbox','aria-label':'Select '+row.oid,disabled:!ready||!row.selectable,checked:activeSelection.has(String(row.oid)),onChange:e=>{const next=new Set(activeSelection);e.target.checked?next.add(String(row.oid)):next.delete(String(row.oid));choose(next);}})}),...cols.map(([label,fn])=>i('td',{class:NUMERIC.has(label)?'n':undefined,children:fn(row)},label))]},String(row.i??row.row??index)))})]})}),i('div',{class:'table-foot row wrap gap8',children:[i('span',{class:'small muted',children:`${page*size+1}–${Math.min((page+1)*size,total)} of ${total}`}),i('div',{class:'grow'}),i('select',{class:'input','aria-label':'Rows per page',value:size,onChange:e=>setSize(Number(e.target.value)),children:[50,100,250].map(n=>i('option',{value:n,children:n+' / page'},n))}),i(U,{size:'sm',disabled:page===0,onClick:()=>setPage(page-1),children:'Previous'}),i('span',{children:`${page+1} / ${pages}`}),i(U,{size:'sm',disabled:page+1>=pages,onClick:()=>setPage(page+1),children:'Next'})]})]})}),
+    detail&&i(ep,{line:detail,user:ready&&detail.selectable&&detail.searchRevision===K.revision?p:{...p,role:'director'},onClose:()=>setDetail(null)}),['request','hold','release'].includes(action?.kind)&&i(Hi,{ids:action.ids,action:action.kind,request:action.kind==='request',onClose:()=>setAction(''),onDone:()=>{resetSelection();request.reload();}}),merch&&action&&action.kind!=='request'&&i(RequestDialog,{ids:action.ids,initial:action.kind==='shadeRequest'?'SWATCH':'FIRST',close:()=>setAction(''),done:()=>{resetSelection();request.reload();}}),planner&&action&&!['request','hold','release'].includes(action.kind)&&i(BulkOrderDialog,{action:action.kind,ids:action.ids,revision:action.revision,close:()=>setAction(''),done:()=>{resetSelection();request.reload();}})
   ]});
 }
-function vr({ user: p, route }) {
-  const [params,update]=useWorkspaceQuery();
-  const a=params.get("q")||"", r=params.get("day")||"", v=params.get("shade")||"", d=Number(params.get("limit"))||500;
-  const o=q=>update({q}), n=day=>update({day}), c=shade=>update({shade}), h=limit=>update({limit});
-  let [l, f] = Z(new Set()),
-    [t, g] = Z(null),
-    [m, b] = Z(null),
-    w = Qi(a, 300),
-    J = B("/api/plan/meta"),
-    e = new URLSearchParams({ q: w, day: r, shade: v, mc:params.get("mc")||"", limit: String(d) }),
-    { data: rawLots, loading: $, error: lotsError, reload: reloadLots } = B("/api/plan/lots?" + e, [w, r, v, d]),
-    k = rawLots && Array.isArray(rawLots.rows) ? { ...rawLots, kg: rawLots.kg ?? 0 } : null;
-  s(() => f(new Set()), [w, r, v]);
-  let z = p.role === "planner",
-    y = p.role === "merch",
-    A =
-      J.data && J.data.plan
-        ? J.data.plan.dates.slice(0, J.data.plan.maxDay)
-        : [],
-    Y = [
-      {
-        h: "Day",
-        r: (W) =>
-          W.day
-            ? i(
-                "span",
-                { class: "nowrap", children: I(W.date, "ddd dd-mmm") },
-                void 0,
-                !1,
-                void 0,
-                this,
-              )
-            : i(
-                "span",
-                { class: "muted", children: "-" },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-      },
-      {
-        h: "Lot ref",
-        r: (W) =>
-          i(
-            "span",
-            { class: "bold nowrap", children: W.ref || "no machine" },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-      },
-      { h: "M/C", r: (W) => W.mc },
-      { h: "Batch", n: !0, r: (W) => W.batch || "" },
-      { h: "Kg", n: !0, r: (W) => R(W.kg) },
-      { h: "Load", n: !0, r: (W) => (W.day ? fi(W.util) : "") },
-      {
-        h: "Colour",
-        r: (W) =>
-          i(
-            "div",
-            {
-              class: "row gap4",
-              children: [
-                i(ri, { name: W.shade, seq: W.seq }, void 0, !1, void 0, this),
-                i(
-                  "span",
-                  {
-                    class: "ellipsis",
-                    style: { maxWidth: "170px" },
-                    children: W.colour,
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              ],
-            },
-            void 0,
-            !0,
-            void 0,
-            this,
-          ),
-      },
-      { h: "Fabric / article", cls: "wrap", r: (W) => W.fabric },
-      {
-        h: "Customer",
-        cls: "wrap",
-        r: (W) => W.cust + (W.custCount > 1 ? ` +${W.custCount - 1}` : ""),
-      },
-      { h: "Order IDs", cls: "ids", r: (W) => W.ids },
-      { h: "Manual lot nos.", cls: "ids", r: (W) => W.openLots },
-      {
-        h: "Req. by",
-        r: (W) =>
-          i(
-            "span",
-            { class: "nowrap", children: I(W.req, "dd-mmm") },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-      },
-      {
-        h: "Lab dip",
-        r: (W) =>
-          W.labdip === "NEEDED"
-            ? i(
-                M,
-                { kind: "info", children: "Needed" },
-                void 0,
-                !1,
-                void 0,
-                this,
-              )
-            : "",
-      },
-      {
-        h: "Check",
-        r: (W) =>
-          W.check === "OK"
-            ? ""
-            : i("span", { title: W.wait?.alternative || W.lowReason || undefined, children: [i(
-                M,
-                {
-                  kind: W.check === "Small lot" ? "warn" : "crit",
-                  children: W.check,
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ), W.wait?.alternative && i("div", { class: "small muted", children: W.wait.alternative })] }),
-      },
-    ];
-  return i(
-    "div",
-    {
-      children: [
-        i(
-          "div",
-          {
-            class: "toolbar",
-            children: [
-              i(
-                "input",
-                {
-                  class: "input",
-                  style: { width: "240px" },
-                  placeholder: "Search lot ref, ID, colour, lot no...",
-                  value: a,
-                  onInput: (W) => o(W.target.value),
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-              i(
-                "select",
-                {
-                  class: "input",
-                  value: r,
-                  onChange: (W) => n(W.target.value),
-                  children: [
-                    i(
-                      "option",
-                      { value: "", children: "All days" },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i("option",{value:"scheduled",children:"Scheduled"}),i("option",{value:"unassigned",children:"Unscheduled"}),
-                    A.map((W, G) =>
-                      i(
-                        "option",
-                        {
-                          value: G + 1,
-                          children: ["Day ", G + 1, " - ", I(W, "ddd dd-mmm")],
-                        },
-                        void 0,
-                        !0,
-                        void 0,
-                        this,
-                      ),
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "select",
-                {
-                  class: "input",
-                  value: v,
-                  onChange: (W) => c(W.target.value),
-                  children: [
-                    i(
-                      "option",
-                      { value: "", children: "All shades" },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    ["WHITE", "LIGHT", "MEDIUM", "DARK", "BLACK"].map((W) =>
-                      i(
-                        "option",
-                        { value: W, children: W },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i("div", { class: "grow" }, void 0, !1, void 0, this),
-              k &&
-                i(
-                  "span",
-                  {
-                    class: "small ink2",
-                    children: [
-                      i(
-                        "b",
-                        { children: P(k.total) },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                      " lots - ",
-                      i("b", { children: R(k.kg) }, void 0, !1, void 0, this),
-                      " kg ",
-                      $ &&
-                        i(
-                          "span",
-                          { class: "spinner" },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                    ],
-                  },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-              i(
-                x,
-                {
-                  href:
-                    "/api/export/lots.xlsx?" +
-                    new URLSearchParams({ q: w, day: r, shade: v }),
-                  children: "Excel",
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "card",
-            children: lotsError || (!$ && !k)
-              ? i(PlanRequestError, { message: lotsError || "Invalid lot response from the server.", retry: reloadLots })
-              : !k
-              ? i(T, {}, void 0, !1, void 0, this)
-              : i(
-                  X,
-                  {
-                    children: [
-                      i(
-                        j,
-                        {
-                          cols: Y,
-                          rows: k.rows,
-                          keyOf: (W) => W.k,
-                          selected: z ? l : null,
-                          onSelect: f,
-                          onRow: (W) => W.ref && g(W.ref),
-                          empty: i(
-                            S,
-                            { title: "No lots match" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                      k.total > k.rows.length &&
-                        i(
-                          "div",
-                          {
-                            class: "table-foot",
-                            children: [
-                              i(
-                                "span",
-                                {
-                                  class: "small muted",
-                                  children: [
-                                    "Showing ",
-                                    k.rows.length,
-                                    " of ",
-                                    P(k.total),
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                              i(
-                                U,
-                                {
-                                  size: "sm",
-                                  onClick: () => h(d + 1000),
-                                  children: "Show more",
-                                },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                            ],
-                          },
-                          void 0,
-                          !0,
-                          void 0,
-                          this,
-                        ),
-                    ],
-                  },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-          },
-          void 0,
-          !1,
-          void 0,
-          this,
-        ),
-        l.size > 0 &&
-          z &&
-          i(
-            "div",
-            {
-              class: "selbar",
-              children: [
-                i(
-                  "span",
-                  { children: [l.size, " lots selected"] },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-                i(
-                  U,
-                  {
-                    size: "sm",
-                    kind: "primary",
-                    icon: "hold",
-                    onClick: () =>
-                      b([
-                        ...new Set(
-                          k.rows
-                            .filter((W) => l.has(W.k))
-                            .flatMap((W) => W.oids),
-                        ),
-                      ]),
-                    children: "Hold their order lines",
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-                i(
-                  U,
-                  {
-                    size: "sm",
-                    kind: "ghost",
-                    onClick: () => f(new Set()),
-                    children: "Clear",
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              ],
-            },
-            void 0,
-            !0,
-            void 0,
-            this,
-          ),
-        t &&
-          i(
-            Bi,
-            { lotRef: t, user: p, onClose: () => g(null) },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-        m &&
-          i(
-            Hi,
-            { ids: m, onClose: () => b(null), onDone: () => f(new Set()) },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
+function vr({ user: p }) {
+  const confirm = vi();
+  return i(LotsView, { useRead:B, useSettled:Qi, canEdit:p.role==="planner", date:I, request:L, confirm, notify:C, toast:u(), Drawer:wi, HoldLines:Hi, LotDetails:Bi, Download:x, user:p });
 }
 var Jo = (p) => (p ? I(p, "iso") : "");
 function dr({ user: p }) {
   let a = u(),
-    o = vi(),
     { data: r, reload: n, error: readError } = B("/api/holds"),
-    [v, c] = Z(p.role === "merch" ? "req" : "hold"),
+    [w, setReleasing] = Z(null),
+    [deciding, setDeciding] = Z(""),
+    [v, c] = useEntryState("holds:tab", p.role === "merch" ? "req" : "hold"),
     [d, h] = Z(null),
-    [l, f] = Z(new Set()),
+    [picked, f] = useEntryState("holds:picked", new Set()),
     t = p.role === "planner";
   if (!r) return i(T, { read: { error: readError, reload: n } }, void 0, !1, void 0, this);
+  const l = new Set(r.rows.filter((z) => picked.has(z.id)).map((z) => z.id));
   let g = r.rows.filter((z) => z.hold === "Y"),
     m = r.rows.filter((z) => z.hold !== "Y"),
     b = r.requests.filter((z) => z.status === "open"),
-    w = async (z) => {
-      let y = await L("/api/holds/release", { ids: z });
-      if (y.ok) a(orderHoldMessage(y,"release"), "ok");
-      else a(y.error, "err");
-      f(new Set()), C();
-    },
     J = async (z, y) => {
+      if (deciding) return;
+      setDeciding(z.id + (y ? "hold" : "reject"));
       let A = await L("/api/holdreq/decide", { id: z.id, approve: y });
-      if (A.ok)
-        a(y ? orderHoldMessage(A,"hold") : "Request rejected", "ok");
+      setDeciding("");
+      if (A.ok) { const said = y ? holdResult(A,"hold") : { text: "Request rejected." }; a(said.text, said.warn ? "warn" : "ok"); }
       else a(A.error, "err");
       C();
     },
@@ -12958,11 +8363,13 @@ function dr({ user: p }) {
           ),
       },
       {
-        h: "Review date",
+        h: "Release Date",
         r: (z) =>
           i(
             "span",
-            { class: "nowrap", children: I(z.release, "dd-mmm") },
+            // A date saved before Release Dates existed was a reminder. It never releases anything.
+            z.release && z.manual === 1 ? { class: "small muted", title: "Saved as a reminder. It does not release the order. Open the row to set a Release Date.", children: "Old review date " + I(z.release, "dd-mmm") }
+              : { class: "nowrap", children: z.release ? I(z.release, "dd-mmm") : i("span", { class: "muted", children: "Until released" }) },
             void 0,
             !1,
             void 0,
@@ -13063,7 +8470,7 @@ function dr({ user: p }) {
                     value: v,
                     onChange: c,
                     options: [
-                      ["hold", `On hold (${g.length})`],
+                      ["hold", `On hold (${g.length + (r.batches?.machineHolds.length || 0)})`],
                       ["other", `Priority / own swatch (${m.length})`],
                       [
                         "req",
@@ -13083,7 +8490,7 @@ function dr({ user: p }) {
                   {
                     kind: "primary",
                     icon: "plus",
-                    onClick: () => h({ hold: !0, why: pp[0] }),
+                    onClick: () => h({ hold: !0 }),
                     children: "Add",
                   },
                   void 0,
@@ -13107,6 +8514,7 @@ function dr({ user: p }) {
           void 0,
           this,
         ),
+        v === "hold" && t && i(HeldLots, { plan: r.batches, date: I, request: L, refresh: C }),
         v === "hold" &&
           i(
             "div",
@@ -13314,8 +8722,9 @@ function dr({ user: p }) {
                                 i(
                                   U,
                                   {
+                                    disabled: !!deciding,
                                     onClick: () => J(z, !1),
-                                    children: "Reject",
+                                    children: deciding === z.id + "reject" ? "Rejecting…" : "Reject",
                                   },
                                   void 0,
                                   !1,
@@ -13326,8 +8735,9 @@ function dr({ user: p }) {
                                   U,
                                   {
                                     kind: "primary",
+                                    disabled: !!deciding,
                                     onClick: () => J(z, !0),
-                                    children: "Hold it",
+                                    children: deciding === z.id + "hold" ? "Holding order…" : "Hold order",
                                   },
                                   void 0,
                                   !1,
@@ -13375,7 +8785,7 @@ function dr({ user: p }) {
                   {
                     size: "sm",
                     kind: "primary",
-                    onClick: () => w(r.rows.filter((z) => l.has(z.id)).map(e)),
+                    onClick: () => setReleasing(r.rows.filter((z) => l.has(z.id)).map(e)),
                     children: "Release",
                   },
                   void 0,
@@ -13403,11 +8813,12 @@ function dr({ user: p }) {
             void 0,
             this,
           ),
+        w && i(Hi, { ids: w, action: "release", onClose: () => setReleasing(null), onDone: () => f(new Set()) }),
         d &&
           i(
-            zo,
+            HoldRow,
             {
-              h: d,
+              row: d, request: L, isoDate: Jo, notify: a,
               onClose: () => h(null),
               onSaved: () => {
                 h(null), C();
@@ -13422,360 +8833,6 @@ function dr({ user: p }) {
     },
     void 0,
     !0,
-    void 0,
-    this,
-  );
-}
-function zo({ h: p, onClose: a, onSaved: o }) {
-  let r = u(),
-    n = vi(),
-    [v, c] = Z({
-      id: p.id,
-      oid: p.oid || "",
-      so: p.so || "",
-      pri: p.pri ?? "",
-      hold: p.hold === "Y" || p.hold === !0,
-      own: p.own === "Y",
-      why: p.why || "",
-      release: Jo(p.release),
-      since: p.since,
-      note: p.note || "",
-    }),
-    d = (f, t) => c((g) => ({ ...g, [f]: t })),
-    h = async () => {
-      let f = await L("/api/holds/save", { ...v, release: li(v.release) });
-      if (f.ok) r(f.replanned?"Hold saved. Plan refreshed.":("Hold saved. "+(f.planError||"")), f.planError?"warn":"ok"), o();
-      else r(f.error, "err");
-    },
-    l = async () => {
-      if (
-        !(await n({
-          title: "Delete this row?",
-          text: "The line goes back to normal planning (default priority, no hold).",
-          danger: !0,
-          yes: "Delete",
-        }))
-      )
-        return;
-      const result=await L("/api/holds/delete", { id: p.id });
-      if(result.ok)o();else r(result.error,"err");
-    };
-  return i(
-    wi,
-    {
-      title: p.hold==="Y" && p.why==="Customer short closed / cancelled" ? "Customer closure · enter a note to reopen" : p.id ? "Hold list row" : "Add to the hold list",
-      onClose: a,
-      footer: i(
-        X,
-        {
-          children: [
-            p.id &&
-              i(
-                U,
-                {
-                  kind: "danger",
-                  icon: "trash",
-                  onClick: l,
-                  children: "Delete",
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            i("div", { class: "grow" }, void 0, !1, void 0, this),
-            i(U, { onClick: a, children: "Cancel" }, void 0, !1, void 0, this),
-            i(
-              U,
-              { kind: "primary", onClick: h, children: "Save" },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-      children: i(
-        "div",
-        {
-          class: "col gap12",
-          children: [
-            i(
-              "div",
-              {
-                class: "grid g2",
-                children: [
-                  i(
-                    N,
-                    {
-                      label: "Order ID",
-                      hint: "One order line",
-                      children: i(
-                        "input",
-                        {
-                          class: "input",
-                          value: v.oid,
-                          onInput: (f) => d("oid", f.target.value),
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                  i(
-                    N,
-                    {
-                      label: "or Order No.",
-                      hint: "Every line of the order",
-                      children: i(
-                        "input",
-                        {
-                          class: "input",
-                          value: v.so,
-                          onInput: (f) => d("so", f.target.value),
-                          disabled: !!v.oid,
-                        },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-            i(
-              "label",
-              {
-                class: "check",
-                children: [
-                  i(
-                    "input",
-                    {
-                      type: "checkbox",
-                      checked: v.hold,
-                      onChange: (f) => d("hold", f.target.checked),
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                  "On hold (kept out of the plan)",
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-            v.hold &&
-              i(
-                X,
-                {
-                  children: [
-                    i(
-                      N,
-                      {
-                        label: "Reason",
-                        children: [
-                          i(
-                            "div",
-                            {
-                              class: "chips",
-                              style: { flexWrap: "wrap" },
-                              children: pp.map((f) =>
-                                i(
-                                  "button",
-                                  {
-                                    type: "button",
-                                    class: `chip ${v.why === f ? "on" : ""}`,
-                                    onClick: () => d("why", f),
-                                    children: f,
-                                  },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                              ),
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "input",
-                            {
-                              class: "input mt8",
-                              value: v.why,
-                              onInput: (f) => d("why", f.target.value),
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      N,
-                      {
-                        label: "Review date",
-                        hint: "Release manually when ready",
-                        children: i(
-                          "input",
-                          {
-                            class: "input",
-                            type: "date",
-                            value: v.release,
-                            onInput: (f) => d("release", f.target.value),
-                          },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            i(
-              N,
-              {
-                label: "Priority (1 = plan first ... 4 = last)",
-                hint: "Empty = default priority (Settings)",
-                children: i(
-                  "select",
-                  {
-                    class: "input",
-                    value: v.pri,
-                    onChange: (f) => d("pri", f.target.value),
-                    children: [
-                      i(
-                        "option",
-                        { value: "", children: "Default" },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                      [1, 2, 3, 4].map((f) =>
-                        i(
-                          "option",
-                          { value: f, children: f },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                      ),
-                    ],
-                  },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            i(
-              "label",
-              {
-                class: "check",
-                children: [
-                  i(
-                    "input",
-                    {
-                      type: "checkbox",
-                      checked: v.own,
-                      onChange: (f) => d("own", f.target.checked),
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                  "Own swatch - always its own lot (not clubbed)",
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-            !v.hold &&
-              i(
-                N,
-                {
-                  label: "Note",
-                  children: i(
-                    "input",
-                    {
-                      class: "input",
-                      value: v.why,
-                      onInput: (f) => d("why", f.target.value),
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-    },
-    void 0,
-    !1,
     void 0,
     this,
   );
@@ -15262,11 +10319,11 @@ function hr({ user: p }) {
 }
 function gr({ user: p, route: a }) {
   let o = B("/api/issued"),
-    [r, n] = Z(a.q.get("day") || ""),
-    [v, c] = Z(""),
-    [d, h] = Z(""),
+    [r, n] = useEntryState("tracker:day", a.q.get("day") || ""),
+    [v, c] = useEntryState("tracker:status", ""),
+    [d, h] = useEntryState("tracker:search", ""),
     [l, f] = Z(null),
-    [page, setPage] = Z(1),
+    [page, setPage] = useEntryState("tracker:page", 1),
     t = Qi(d, 300),
     { data: g, loading: trackerLoading, error: trackerError, reload: reloadTracker } = B(
       "/api/tracker?" + new URLSearchParams({ day: t.trim()?"":r, status: v, q: t, page }),
@@ -18660,7 +13717,7 @@ function $r({ user: p }) {
   let a = u(),
     { data: o, reload: r, error: readError } = zp(),
     n = B("/api/plan/colours"),
-    [v, c] = Z(""),
+    [v, c] = useEntryState("colours:search", ""),
     [d, h] = Z({ colour: "", shade: "MEDIUM" }),
     [l, f] = Z(null),
     [t, g] = Z(!1);
@@ -22220,412 +17277,12 @@ A backup of the app data is made first.`,
     this,
   );
 }
-function Zr({ user: p, route: a }) {
-  let o = a.q.get("q") || "",
-    { data: r, error: searchError, reload: retrySearch } = B("/api/search?q=" + encodeURIComponent(o), [o]),
-    [n, v] = Z(null),
-    [c, d] = Z(null);
-  if (!o)
-    return i(
-      S,
-      { icon: "search", title: "Type in the search box above" },
-      void 0,
-      !1,
-      void 0,
-      this,
-    );
-  if(searchError) return i(PlanRequestError,{message:searchError,retry:retrySearch});
-  if (!r) return i(T, {}, void 0, !1, void 0, this);
-  let h = !r.lines.length && !r.lots.length && !r.tracker.length;
-  return i(
-    "div",
-    {
-      class: "col gap16",
-      children: [
-        i(ClosurePanel,{closures:r.closures}),
-        i(
-          "div",
-          {
-            class: "ink2",
-            children: [
-              "Results for ",
-              i("b", { children: o }, void 0, !1, void 0, this),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        r.lineTotal>r.lines.length && i(V,{kind:'info',children:[`Showing ${r.lines.length} of ${r.lineTotal} order lines. `,i('a',{href:'#/orders?'+new URLSearchParams({q:o,all:'1'}),children:'Open complete Orders search'})]}),
-        h &&
-          i(
-            S,
-            {
-              icon: "search",
-              title: "Nothing found",
-              children: "Try a shorter part of the number or name.",
-            },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-        r.lines.length > 0 &&
-          i(
-            "div",
-            {
-              class: "card",
-              children: [
-                i(
-                  "div",
-                  {
-                    class: "hd",
-                    children: [
-                      i(
-                        "h3",
-                        { children: "Order lines" },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                      i(
-                        "span",
-                        { class: "badge", children: r.lines.length },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    ],
-                  },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-                i(
-                  "div",
-                  {
-                    class: "bd",
-                    style: { padding: "8px 0 0" },
-                    children: i(
-                      j,
-                      {
-                        max: !1,
-                        rows: r.lines,
-                        keyOf: (l) => l.i,
-                        onRow: v,
-                        cols: [
-                          { h: "Customer", cls: "wrap", r: (l) => l.cust },
-                          { h: "Order", r: (l) => l.order },
-                          { h: "Order ID", r: (l) => l.oid },
-                          {
-                            h: "Colour",
-                            r: (l) =>
-                              i(
-                                "div",
-                                {
-                                  class: "row gap4",
-                                  children: [
-                                    l.shade &&
-                                      i(
-                                        ri,
-                                        { name: l.shade },
-                                        void 0,
-                                        !1,
-                                        void 0,
-                                        this,
-                                      ),
-                                    l.colour,
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                          },
-                          { h: "Fabric", cls: "wrap", r: (l) => l.fabric },
-                          {
-                            h: "Status",
-                            r: (l) =>
-                              i(
-                                M,
-                                { children: l.status },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                          },
-                          {
-                            h: "Req. check",
-                            r: (l) =>
-                              i(Ti, { r: l.risk }, void 0, !1, void 0, this),
-                          },
-                          { h: "Lot refs", cls: "ids", r: (l) => l.ref },
-                          {
-                            h: "Manual lots",
-                            cls: "ids",
-                            r: (l) => l.openLots,
-                          },
-                        ],
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              ],
-            },
-            void 0,
-            !0,
-            void 0,
-            this,
-          ),
-        r.lots.length > 0 &&
-          i(
-            "div",
-            {
-              class: "card",
-              children: [
-                i(
-                  "div",
-                  {
-                    class: "hd",
-                    children: [
-                      i("h3", { children: "Lots" }, void 0, !1, void 0, this),
-                      i(
-                        "span",
-                        { class: "badge", children: r.lots.length },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    ],
-                  },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-                i(
-                  "div",
-                  {
-                    class: "bd",
-                    style: { padding: "8px 0 0" },
-                    children: i(
-                      j,
-                      {
-                        max: !1,
-                        rows: r.lots,
-                        keyOf: (l) => l.k,
-                        onRow: (l) => l.ref && d(l.ref),
-                        cols: [
-                          { h: "Day", r: (l) => I(l.date, "ddd dd-mmm") },
-                          {
-                            h: "Lot ref",
-                            r: (l) =>
-                              i(
-                                "b",
-                                { children: l.ref },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                          },
-                          { h: "Kg", n: !0, r: (l) => R(l.kg) },
-                          {
-                            h: "Colour",
-                            r: (l) =>
-                              i(
-                                "div",
-                                {
-                                  class: "row gap4",
-                                  children: [
-                                    i(
-                                      ri,
-                                      { name: l.shade },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                    l.colour,
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                          },
-                          { h: "Customer", cls: "wrap", r: (l) => l.cust },
-                          { h: "Order IDs", cls: "ids", r: (l) => l.ids },
-                          {
-                            h: "Manual lots",
-                            cls: "ids",
-                            r: (l) => l.openLots,
-                          },
-                        ],
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              ],
-            },
-            void 0,
-            !0,
-            void 0,
-            this,
-          ),
-        r.tracker.length > 0 &&
-          i(
-            "div",
-            {
-              class: "card",
-              children: [
-                i(
-                  "div",
-                  {
-                    class: "hd",
-                    children: [
-                      i(
-                        "h3",
-                        { children: "Tracker (issued days)" },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                      i(
-                        "span",
-                        { class: "badge", children: r.tracker.length },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                    ],
-                  },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-                i(
-                  "div",
-                  {
-                    class: "bd",
-                    style: { padding: "8px 0 0" },
-                    children: i(
-                      j,
-                      {
-                        max: !1,
-                        rows: r.tracker,
-                        keyOf: (l) => l.id,
-                        cols: [
-                          {
-                            h: "Plan date",
-                            r: (l) => I(l.plan_date, "ddd dd-mmm"),
-                          },
-                          { h: "Lot refs", cls: "ids", r: (l) => l.refs },
-                          { h: "Customer", cls: "wrap", r: (l) => l.cust },
-                          { h: "Order ID", r: (l) => l.oid },
-                          {
-                            h: "Plan qty",
-                            n: !0,
-                            r: (l) => P(l.plan_qty, 1) + " " + l.uom,
-                          },
-                          {
-                            h: "Status",
-                            r: (l) =>
-                              l.status
-                                ? i(
-                                    M,
-                                    { children: l.status },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  )
-                                : "open",
-                          },
-                          {
-                            h: "Manual lot no.",
-                            cls: "ids",
-                            r: (l) => l.manual_lots,
-                          },
-                        ],
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              ],
-            },
-            void 0,
-            !0,
-            void 0,
-            this,
-          ),
-        n &&
-          i(
-            ep,
-            { line: n, user: p, onClose: () => v(null) },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-        c &&
-          i(
-            Bi,
-            { lotRef: c, user: p, onClose: () => d(null) },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
-}
 function Or({ user: p, route }) {
   const focus=route.q.get("q")||"";
   const [selected,selectMaterial]=Z(null);
   const materialAccess=(p.plannerRoles||[p.role]).some(role=>['planner','director','dyehouse','greige'].includes(role));
   const [query,setQuery]=Z(focus);
-  const [jwSel,setJwSel]=Z(new Set()),[jwNote,setJwNote]=Z(""),[jwBusy,setJwBusy]=Z(false);
+  const [jwSel,setJwSel]=useEntryState("jobwork:picked",new Set()),[jwNote,setJwNote]=Z(""),[jwBusy,setJwBusy]=Z(false),[jwHold,setJwHold]=Z("");
   let a = u(),
     { data: o, reload: r, error } = B("/api/jobwork"),
     [c, d] = Z(focus?"all":"open"),
@@ -22654,6 +17311,7 @@ function Or({ user: p, route }) {
     {
       class: "col gap16",
       children: [
+        jwHold && i(Hi,{ids:jwOpen.map(g=>g.id),action:jwHold,onClose:()=>setJwHold(""),onDone:()=>setJwSel(new Set())}),
         selected && i(JobworkMaterial,{item:selected,request:L,onClose:()=>selectMaterial(null),onSaved:r},selected.id),
         i(
           "div",
@@ -22928,6 +17586,8 @@ function Or({ user: p, route }) {
                   class: "bd col gap8",
                   children: [h&&jwSel.size>0&&i("div",{class:"selbar",role:"region","aria-label":"Selected Jobwork lines",children:[
                     i("span",{children:`${jwSel.size} selected`}),
+                    jwOpen.some(g=>!g.plan?.hold)&&i(U,{size:"sm",disabled:jwBusy,onClick:()=>setJwHold("hold"),children:"Hold"}),
+                    jwOpen.some(g=>g.plan?.hold)&&i(U,{size:"sm",disabled:jwBusy,onClick:()=>setJwHold("release"),children:"Release hold"}),
                     jwOpen.length>0&&i("input",{class:"input",style:{minWidth:"220px"},placeholder:"Why closed (required)",value:jwNote,disabled:jwBusy,"aria-label":"Why the Jobwork lines are closed",onInput:e=>setJwNote(e.target.value)}),
                     jwOpen.length>0&&i(U,{size:"sm",kind:"danger",disabled:jwBusy,onClick:()=>jwAct(true),children:jwBusy?"Saving…":`Close ${jwOpen.length} line(s)`}),
                     jwManual.length>0&&i(U,{size:"sm",disabled:jwBusy,onClick:()=>jwAct(false),children:`Reopen ${jwManual.length} closed here`}),
@@ -23236,62 +17896,6 @@ var qo = {
     "Not done": { k: "not", i: "x", t: "Not done" },
   },
   Yp = (p) => qo[p.closing] || { k: "wait", i: "minus", t: "Waiting" };
-function To({ snapshot }) {
-  let [p, a] = Z(Date.now());
-  let base = Ki({ snapshot: null, received: Date.now() });
-  if (base.current.snapshot !== snapshot) base.current = { snapshot, received: Date.now() };
-  const clock = Number(snapshot) > 0 ? new Date((snapshot - 25569) * 86400000 + Math.max(0, p - base.current.received)) : new Date(p);
-  return (
-    s(() => {
-      let o = setInterval(() => a(Date.now()), 5000);
-      return () => clearInterval(o);
-    }, []),
-    i(
-      "span",
-      {
-        class: "lv-clock",
-        children: clock.toLocaleTimeString("en-IN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          ...(Number(snapshot) > 0 ? { timeZone: "UTC" } : {}),
-        }),
-      },
-      void 0,
-      !1,
-      void 0,
-      this,
-    )
-  );
-}
-function Co(p) {
-  let [a, o] = Z({ w: 0, h: 0 });
-  return (
-    s(() => {
-      let r = p.current;
-      if (!r) return;
-      let n = () =>
-          o((c) =>
-            c.w === r.clientWidth && c.h === r.clientHeight
-              ? c
-              : { w: r.clientWidth, h: r.clientHeight },
-          ),
-        v = new ResizeObserver(n);
-      return v.observe(r), n(), () => v.disconnect();
-    }, [p.current]),
-    a
-  );
-}
-function Fo(p, a, o, r, n) {
-  let v = { c: 1, s: 0, th: 0 };
-  for (let c = 1; c <= Math.max(1, p); c++) {
-    let d = Math.ceil(p / c),
-      h = (a - r * (c - 1)) / c,
-      l = (o - r * (d - 1)) / d,
-      f = Math.min(h / n, l);
-    if (f > v.s) v = { c, s: f, th: l };
-  }
-  return v;
-}
 
 // 1.5.2 live board: one card per machine with every batch of the day - status, batch no., colour, manual lot no., kg,
 // then customer and material. Statuses reflect recorded closings only; TV mode fits the machine cards to the screen.
@@ -23316,262 +17920,6 @@ var lvKind = (l) => (l.kind === "carry" ? "CARRIED" : l.kind === "redye" || l.ki
       .filter(Boolean);
     return a.length > 1 ? `${a[0]} +${a.length - 1}` : a[0] || "";
   };
-function LvBatch({ l: p }) {
-  let o = Yp(p),
-    r = lvKind(p),
-    n = lvCust(p.cust) || p.cust || "",
-    v = p.greige === "SHORT";
-  return i("div", {
-    class: `lv2-b ${o.k}`,
-    title: [
-      `B${p.batch} ${p.colour} - ${R(p.kg)} kg${p.manualLot ? " - lot " + p.manualLot : ""}`,
-      p.cust || "",
-      p.fabric || "",
-      o.t,
-    ].filter(Boolean).join("\n"),
-    children: [
-      i("span", {
-        class: `lv2-st ${o.k}`,
-        role: "img",
-        "aria-label": o.t,
-        children: i(F, { n: o.i }),
-      }),
-      i("b", { class: "lv2-bn", children: ["B", p.batch] }),
-      i("div", {
-        class: "lv2-l1",
-        children: [
-          i("i", { class: `sw sw${p.seq || 3}` }),
-          i("span", { class: "lv2-col", children: p.colour }),
-          r && i("span", { class: "lv2-tag", children: r }),
-          v
-            ? i("span", { class: "lv2-tag bad", children: "GREIGE SHORT" })
-            : i("span", {
-                class: `lv2-lot ${p.manualLot ? "" : "none"}`,
-                title: p.manualLot ? "Lot " + p.manualLot : "No manual lot no. yet",
-                children: lvLot(p.manualLot) || "\u2013",
-              }),
-          i("span", { class: "lv2-kg", children: [R(p.kg), " kg"] }),
-        ],
-      }),
-      i("div", {
-        class: "lv2-l2",
-        children: [
-          i("span", { class: "lv2-cust", children: n }),
-          i("span", { class: "lv2-fab", children: lvFab(p.fabric) || p.fabric }),
-        ],
-      }),
-    ],
-  });
-}
-function LvCard({ mc: p, lots: a }) {
-  let o = a.find((f) => !f.closing) || null,
-    r = a.filter((f) => f.closing === "Done").length,
-    n = a.filter((f) => f.closing === "Not done").length,
-    v = a.filter((f) => f.closing === "Part done").length,
-    c = !o,
-    d = o || a[a.length - 1],
-    h = a.reduce((f, t) => f + (t.kg || 0), 0);
-  return i("div", {
-    class: `lv-card2 ${c ? (n ? "end-bad" : v ? "end-part" : "end-ok") : ""} sh${d.seq || 3}`,
-    children: [
-      i("div", {
-        class: "lv2-h",
-        children: [
-          i("span", { class: "lv2-mc", children: p }),
-          c &&
-            i("span", {
-              class: `lv2-end ${n ? "bad" : v ? "part" : "ok"}`,
-              children: [i(F, { n: n ? "x" : v ? "half" : "check" }), n ? `${n} not done` : v ? `${v} part done` : "All done"],
-            }),
-          i("span", { class: "lv2-sum", children: [i("b", { children: [r, "/", a.length] }), " done · ", R(h), " kg"] }),
-        ],
-      }),
-      i("div", { class: "lv2-list", children: a.map((f) => i(LvBatch, { l: f })) }),
-    ],
-  });
-}
-function LvGrid({ lots: p, tv: a }) {
-  let o = Ki(null),
-    r = Co(o),
-    [k, y] = Z(1),
-    [W, Y] = Z(22),
-    x = Ki(""),
-    n = [],
-    v = new Map();
-  for (let d of p) {
-    if (!v.has(d.mc)) v.set(d.mc, []), n.push(d.mc);
-    v.get(d.mc).push(d);
-  }
-  for (let d of n) v.get(d).sort((h, l) => (h.batch || 0) - (l.batch || 0));
-  let nb = Math.max(1, ...n.map((d) => v.get(d).length)),
-    sg = p.reduce((t, l) => t + String(l.colour || "").length + String(l.manualLot || "").length + String(l.cust || "").length + String(l.fabric || "").length, 0),
-    fk = `${r.w}x${r.h}:${n.length}:${nb}:${p.length}:${sg}`,
-    c = null;
-  a = a && r.w >= 900 && r.h >= 360 && window.innerWidth > 1000 && window.innerWidth >= window.innerHeight;
-  if (a && r.w > 0 && r.h > 0) {
-    // the type size that lets every card (machine name + all its batches, two lines each) fit: try every column count
-    let g = Math.max(6, Math.round(Math.min(r.w, r.h * 1.8) / 160)),
-      eh = 2.95 + nb * 2.5,
-      ew = W,
-      L = [];
-    for (let cc = 1; cc <= Math.max(1, n.length); cc++) {
-      let rows = Math.ceil(n.length / cc),
-        cw = (r.w - g * (cc - 1)) / cc,
-        ch = (r.h - g * (rows - 1)) / rows - 4,
-        f = Math.min(ch / eh, cw / ew);
-      L.push({ c: cc, f, rows, wem: cw / f });
-    }
-    // the biggest type; when another layout is nearly as big (4%) but gives wider cards (less text cut), take that one
-    let fm = Math.max(...L.map((e) => e.f)),
-      b = L.filter((e) => e.f >= fm * 0.96).sort((e, q) => q.wem - e.wem || q.f - e.f)[0];
-    c = {
-      gridTemplateColumns: `repeat(${b.c}, minmax(0, 1fr))`,
-      gridTemplateRows: `repeat(${b.rows}, minmax(0, 1fr))`,
-      gap: g + "px",
-      fontSize: Math.max(6, b.f * k).toFixed(2) + "px",
-    };
-  }
-  // after drawing: if a card still runs over, take the type size down a little until all fit
-  s(() => {
-    if (!a || !o.current || !r.w) return;
-    if (x.current !== fk) {
-      x.current = fk;
-      let fs = parseFloat(getComputedStyle(o.current).fontSize) || 14,
-        ws = (e, gp) => (e ? [...e.children].reduce((t, q) => t + q.scrollWidth, 0) + Math.max(0, e.children.length - 1) * gp * fs : 0),
-        w = [...o.current.querySelectorAll(".lv2-b")]
-          .map((e) => Math.max(3.2 * fs + ws(e.children[2], 0.35), 1.3 * fs + ws(e.children[3], 0.45 * 0.9)) / fs + 1.8)
-          .sort((q, z) => q - z),
-        nw = w.length ? Math.min(28, Math.max(21, w[Math.floor(w.length * 0.5)])) : 22;
-      if (Math.abs(nw - W) > 0.25 || k !== 1) {
-        Y(nw), y(1);
-        return;
-      }
-    }
-    let over = [...o.current.children].some((e) => e.scrollHeight > e.clientHeight + 1);
-    if (over && k > 0.5) y(k * 0.95);
-  });
-  return i("div", {
-    class: `lv-grid2 ${a ? "fit" : ""}`,
-    ref: o,
-    style: c,
-    children: n.map((d) => i(LvCard, { mc: d, lots: v.get(d) })),
-  });
-}
-function LvStage({ title: p, x: a, icon: o, what: r, today: n }) {
-  if (!a)
-    return i("div", {
-      class: "lv-chip",
-      children: [
-        i(F, { n: o }),
-        i("div", {
-          class: "lv-chip-b",
-          children: [
-            i("div", { class: "lv-chip-t", children: p }),
-            i("div", { class: "lv-chip-v muted", children: "No issued day for this stage yet" }),
-          ],
-        }),
-      ],
-    });
-  let v = a.counts,
-    c = r === "lab",
-    d = c ? v.lab : v.lots,
-    h = c ? v.labOk : v.made,
-    l = c ? v.labNot : v.short,
-    f = c ? a.labBy : a.greigeBy,
-    t = a.lots.filter((b) => (c ? b.labdip === "NEEDED" && b.lab !== "OK" : b.greige !== "MADE")),
-    g = (n || ii()) > f && t.length > 0;
-  return i("div", {
-    class: `lv-chip ${g ? "late" : ""}`,
-    children: [
-      i(F, { n: o }),
-      i("div", {
-        class: "lv-chip-b",
-        children: [
-          i("div", {
-            class: "lv-chip-t",
-            children: [p, i("span", { children: ["for ", I(a.day, "ddd dd-mmm"), " - due ", I(f, "ddd")] }), g && i("span", { class: "lv-late", children: "LATE" })],
-          }),
-          i("div", {
-            class: "lv-chip-v",
-            children: [
-              i("span", { children: [i("b", { children: [h, "/", d] }), c ? " OK" : " made"] }),
-              l > 0 && i("span", { class: "bad", children: [i("b", { children: l }), c ? " not OK" : " short"] }),
-              i("span", { children: [i("b", { children: t.length }), " to do"] }),
-            ],
-          }),
-        ],
-      }),
-    ],
-  });
-}
-function LvStrip({ r: p }) {
-  let a = p.finishing,
-    o = p.next;
-  return i("div", {
-    class: "lv-strip",
-    children: [
-      i(LvStage, { title: "Lab dip", x: p.lab, icon: "flask", what: "lab", today: p.today }),
-      i(LvStage, { title: "Lot making", x: p.greige, icon: "roll", what: "greige", today: p.today }),
-      i("div", {
-        class: `lv-chip ${a.late ? "late" : ""}`,
-        children: [
-          i(F, { n: "ruler" }),
-          i("div", {
-            class: "lv-chip-b",
-            children: [
-              i("div", { class: "lv-chip-t", children: ["Finishing", i("span", { children: [R(a.readyKg), " kg ready"] })] }),
-              i("div", {
-                class: "lv-chip-v",
-                children: [
-                  i("span", { children: [i("b", { children: P(a.ready) }), " ready"] }),
-                  i("span", { class: a.late ? "bad" : "", title: "past the finishing target", children: [i("b", { children: P(a.late) }), " late"] }),
-                  i("span", { title: "finished today", children: [i("b", { children: P(a.today) }), " today"] }),
-                ],
-              }),
-            ],
-          }),
-        ],
-      }),
-      i("div", {
-        class: "lv-chip",
-        children: [
-          i(F, { n: "issue" }),
-          i("div", {
-            class: "lv-chip-b",
-            children: [
-              i("div", { class: "lv-chip-t", children: ["Next day to issue", o && i("span", { children: I(o.day, "ddd dd-mmm") })] }),
-              i("div", {
-                class: "lv-chip-v",
-                children: o
-                  ? [
-                      i("span", { children: [i("b", { children: o.lots }), " lots"] }),
-                      i("span", { class: o.issued ? "ok" : "warn", children: o.issued ? "issued" : "not issued yet" }),
-                    ]
-                  : i("span", { children: "-" }),
-              }),
-            ],
-          }),
-        ],
-      }),
-      i("div", {
-        class: "lv-chip",
-        children: [
-          i(F, { n: "repeat" }),
-          i("div", {
-            class: "lv-chip-b",
-            children: [
-              i("div", { class: "lv-chip-t", children: "Re-dye" }),
-              i("div", {
-                class: "lv-chip-v",
-                children: i("span", { class: p.redye ? "warn" : "", children: [i("b", { children: p.redye }), " waiting"] }),
-              }),
-            ],
-          }),
-        ],
-      }),
-    ],
-  });
-}
 function liveBoardPath(tv) {
   const params=new URLSearchParams();
   if(tv) params.set('tv','1');
@@ -23580,685 +17928,6 @@ function liveBoardPath(tv) {
 }
 function Ep({tv,controls,notice}) {
   return i(LiveBoard,{tv,controls,notice,enterTV:()=>ci(liveBoardPath(true))});
-}
-function Bo({ d: p, today: a }) {
-  let o = p.lots,
-    r = { done: 0, part: 0, not: 0, wait: 0 },
-    n = 0;
-  for (let c of o) {
-    r[Yp(c).k]++;
-    if (c.closing === "Done" || c.closing === "Part done") n += Number(c.kgDone ?? (c.closing === "Done" ? c.kg : 0)) || 0;
-  }
-  let v = Math.max(1, o.length);
-  return i(
-    "div",
-    {
-      class: "lv-sum",
-      children: [
-        i(
-          "div",
-          {
-            class: "lv-sum-t",
-            children: [
-              "Dyeing ",
-              p.day === a ? "today" : I(p.day, "ddd dd-mmm"),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "lv-sum-main",
-            children: [
-              i("b", { children: r.done }, void 0, !1, void 0, this),
-              i(
-                "span",
-                { children: ["/ ", o.length, " lots done"] },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "lv-bar",
-            role: "img",
-            "aria-label": `${r.done} done, ${r.part} part, ${r.not} not done, ${r.wait} waiting`,
-            children: [
-              i(
-                "i",
-                { class: "done", style: { width: (r.done / v) * 100 + "%" } },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-              i(
-                "i",
-                { class: "part", style: { width: (r.part / v) * 100 + "%" } },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-              i(
-                "i",
-                { class: "not", style: { width: (r.not / v) * 100 + "%" } },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "lv-sum-k",
-            children: [
-              i(
-                "span",
-                {
-                  class: "part",
-                  children: [
-                    i(F, { n: "half" }, void 0, !1, void 0, this),
-                    r.part,
-                    " part",
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "span",
-                {
-                  class: "not",
-                  children: [
-                    i(F, { n: "x" }, void 0, !1, void 0, this),
-                    r.not,
-                    " not done",
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "span",
-                {
-                  class: "wait",
-                  children: [
-                    i(F, { n: "minus" }, void 0, !1, void 0, this),
-                    r.wait,
-                    " waiting",
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "span",
-                { children: [R(n), " kg dyed"] },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
-}
-function _o({ lots: p, tv: a }) {
-  let o = Ki(null),
-    r = Co(o),
-    n = [],
-    v = new Map();
-  for (let d of p) {
-    if (!v.has(d.mc)) v.set(d.mc, []), n.push(d.mc);
-    v.get(d.mc).push(d);
-  }
-  for (let d of n) v.get(d).sort((h, l) => (h.batch || 0) - (l.batch || 0));
-  let c = null;
-  if (a && r.w > 0 && r.h > 0) {
-    let d = Math.max(6, Math.round(r.w / 260)),
-      h = Fo(n.length, r.w, r.h, d, 1.7),
-      l = Math.max(10, Math.min(window.innerHeight * 0.034, h.s * 0.155));
-    c = {
-      gridTemplateColumns: `repeat(${h.c}, minmax(0, 1fr))`,
-      gridAutoRows: `${Math.floor(h.th)}px`,
-      gap: d + "px",
-      fontSize: l + "px",
-    };
-  }
-  return i(
-    "div",
-    {
-      class: `lv-grid ${a ? "fit" : ""}`,
-      ref: o,
-      style: c,
-      children: n.map((d) =>
-        i(uo, { mc: d, lots: v.get(d) }, void 0, !1, void 0, this),
-      ),
-    },
-    void 0,
-    !1,
-    void 0,
-    this,
-  );
-}
-function uo({ mc: p, lots: a }) {
-  let o = a.find((f) => !f.closing) || null,
-    r = a.filter(
-      (f) => f.closing === "Done" || f.closing === "Part done",
-    ).length,
-    n = a.filter((f) => f.closing === "Not done"),
-    v = a.filter((f) => f.closing === "Part done"),
-    c = !o,
-    d = o || a[a.length - 1],
-    h = a.reduce((f, t) => f + (t.kg || 0), 0),
-    l = a.map(
-      (f) =>
-        `B${f.batch} ${f.colour} - ${R(f.kg)} kg - ${Yp(f).t}${f.manualLot ? " - lot " + f.manualLot : ""}`,
-    ).join(`
-`);
-  return i(
-    "div",
-    {
-      class: `lv-tile ${c ? (n.length ? "end-bad" : v.length ? "end-part" : "end-ok") : ""} sh${d.seq || 3}`,
-      title: l,
-      children: [
-        i(
-          "div",
-          {
-            class: "lv-tile-h",
-            children: [
-              i(
-                "span",
-                { class: "lv-mc", children: p },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-              i(
-                "span",
-                { class: "lv-cnt", children: [r, "/", a.length] },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "lv-pips",
-            children: a.map((f) =>
-              i(
-                "i",
-                {
-                  class: `pip ${Yp(f).k} ${f === o ? "now" : ""}`,
-                  title: `B${f.batch} ${f.colour} - ${Yp(f).t}`,
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            ),
-          },
-          void 0,
-          !1,
-          void 0,
-          this,
-        ),
-        c
-          ? i(
-              "div",
-              {
-                class: "lv-now",
-                children: [
-                  n.length
-                    ? i(
-                        "div",
-                        {
-                          class: "lv-col bad",
-                          children: [
-                            i(F, { n: "x" }, void 0, !1, void 0, this),
-                            i(
-                              "span",
-                              {
-                                class: "ellipsis",
-                                children: [n.length, " not done"],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                          ],
-                        },
-                        void 0,
-                        !0,
-                        void 0,
-                        this,
-                      )
-                    : v.length
-                      ? i(
-                          "div",
-                          {
-                            class: "lv-col part",
-                            children: [
-                              i(F, { n: "half" }, void 0, !1, void 0, this),
-                              i(
-                                "span",
-                                {
-                                  class: "ellipsis",
-                                  children: [v.length, " part done"],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              ),
-                            ],
-                          },
-                          void 0,
-                          !0,
-                          void 0,
-                          this,
-                        )
-                      : i(
-                          "div",
-                          {
-                            class: "lv-col ok",
-                            children: [
-                              i(F, { n: "check" }, void 0, !1, void 0, this),
-                              i(
-                                "span",
-                                { class: "ellipsis", children: "All done" },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                            ],
-                          },
-                          void 0,
-                          !0,
-                          void 0,
-                          this,
-                        ),
-                  i(
-                    "div",
-                    {
-                      class: "lv-meta",
-                      children:
-                        n.length || v.length
-                          ? [...n, ...v]
-                              .sort((f, t) => f.batch - t.batch)
-                              .map((f) => `B${f.batch} ${f.colour}`)
-                              .join(", ")
-                          : `${a.length} ${a.length === 1 ? "batch" : "batches"} - ${R(h)} kg`,
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  ),
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            )
-          : i(
-              "div",
-              {
-                class: "lv-now",
-                children: [
-                  i(
-                    "div",
-                    {
-                      class: "lv-col",
-                      children: [
-                        i(
-                          "i",
-                          { class: `sw sw${d.seq || 3}` },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                        i(
-                          "span",
-                          { class: "ellipsis", children: d.colour },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                      ],
-                    },
-                    void 0,
-                    !0,
-                    void 0,
-                    this,
-                  ),
-                  i(
-                    "div",
-                    {
-                      class: "lv-meta",
-                      children: [
-                        i(
-                          "b",
-                          { children: ["B", d.batch] },
-                          void 0,
-                          !0,
-                          void 0,
-                          this,
-                        ),
-                        " - ",
-                        R(d.kg),
-                        " kg",
-                        d.manualLot ? " - " + d.manualLot : "",
-                        d.kind === "carry"
-                          ? " - carried"
-                          : d.kind === "redye" || d.kind === "short"
-                            ? " - re-dye"
-                            : "",
-                      ],
-                    },
-                    void 0,
-                    !0,
-                    void 0,
-                    this,
-                  ),
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
-}
-function Gr({ title: p, x: a, icon: o, what: r, today: n }) {
-  if (!a)
-    return i(
-      "div",
-      {
-        class: "lv-card",
-        children: [
-          i(
-            "div",
-            {
-              class: "lv-ct",
-              children: [i(F, { n: o }, void 0, !1, void 0, this), p],
-            },
-            void 0,
-            !0,
-            void 0,
-            this,
-          ),
-          i(
-            "div",
-            {
-              class: "lv-muted",
-              children: "No issued day for this stage yet.",
-            },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-        ],
-      },
-      void 0,
-      !0,
-      void 0,
-      this,
-    );
-  let v = a.counts,
-    c = r === "lab",
-    d = c ? v.lab : v.lots,
-    h = c ? v.labOk : v.made,
-    l = c ? v.labNot : v.short,
-    f = c ? a.labBy : a.greigeBy,
-    t = a.lots.filter((b) => (c ? b.labdip === "NEEDED" && !b.lab : !b.greige)),
-    g = (n || ii()) > f && t.length > 0,
-    m = Math.max(1, d);
-  return i(
-    "div",
-    {
-      class: `lv-card ${g ? "late" : ""}`,
-      children: [
-        i(
-          "div",
-          {
-            class: "lv-ct",
-            children: [
-              i(F, { n: o }, void 0, !1, void 0, this),
-              p,
-              i(
-                "span",
-                { class: "lv-for", children: ["for ", I(a.day, "ddd dd-mmm")] },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              g &&
-                i(
-                  "span",
-                  { class: "lv-late", children: "LATE" },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "lv-nums",
-            children: [
-              i(
-                "div",
-                {
-                  children: [
-                    i(
-                      "b",
-                      {
-                        children: [
-                          h,
-                          i(
-                            "small",
-                            { children: ["/", d] },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "span",
-                      { children: c ? "lab dips OK" : "lots opened" },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: l ? "bad" : "",
-                  children: [
-                    i("b", { children: l }, void 0, !1, void 0, this),
-                    i(
-                      "span",
-                      { children: c ? "not OK" : "greige short" },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  children: [
-                    i("b", { children: t.length }, void 0, !1, void 0, this),
-                    i(
-                      "span",
-                      { children: ["to do - due ", I(f, "ddd")] },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "lv-bar thin",
-            children: [
-              i(
-                "i",
-                { class: "done", style: { width: (h / m) * 100 + "%" } },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-              i(
-                "i",
-                { class: "not", style: { width: (l / m) * 100 + "%" } },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        t.length > 0 &&
-          t.length <= 12 &&
-          i(
-            "div",
-            {
-              class: "lv-chips",
-              children: t.map((b) =>
-                i(
-                  "span",
-                  { children: [b.mc, " B", b.batch] },
-                  void 0,
-                  !0,
-                  void 0,
-                  this,
-                ),
-              ),
-            },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
 }
 // Rules page (Rule Maker): server-checked rules, revisions, read-only preview, search, bulk actions, archive.
 // the lines two rules disagree on (they stay unplanned until one rule is changed)
@@ -24408,10 +18077,10 @@ function Xr({ user: p }) {
     { data: r, error: readError, reload: readAgain } = B("/api/rules"),
     [n, v] = Z(() => { let w = ruleDraft; ruleDraft = ""; return w ? { start: w, key: 1 } : null; }),
     [c, d] = Z(!1),
-    [q, setQ] = Z(""),
-    [cat, setCat] = Z(""),
+    [q, setQ] = useEntryState("rules:search", ""),
+    [cat, setCat] = useEntryState("rules:category", ""),
     [picked, setPicked] = Z([]),
-    [flt, setFlt] = Z("all"),
+    [flt, setFlt] = useEntryState("rules:show", "all"),
     [pv, setPv] = Z(null),
     [arcOpen, setArcOpen] = Z(!1);
   if (!r) return i(T, { read: { error: readError, reload: readAgain } });
@@ -24683,7 +18352,8 @@ function Cmpx({ user: p }) {
             i("div", {
               class: "row wrap gap8 mt12",
               children: [
-                i("input", { type: "file", accept: ".xlsm,.xlsx", onChange: (W) => sf((W.target.files && W.target.files[0]) || null) }),
+                i("label", { class: "btn outline file-choice", children: [f ? f.name : "Choose planner workbook",
+                  i("input", { type: "file", accept: ".xlsm,.xlsx", disabled: !!bz, "aria-label": "Planner workbook", onChange: (W) => { const picked = W.target.files && W.target.files[0]; if (picked) sf(picked); W.target.value = ""; } })] }),
                 i(U, { kind: "primary", icon: "play", onClick: go, disabled: !!bz || !f, children: bz || "Compare plans" }),
               ],
             }),
@@ -24855,187 +18525,6 @@ var gsTake = 300,
             ? "0"
             : P(v, Number.isInteger(v) ? 0 : 2)
         : String(v);
-function Gstock(props) {
-  if(!nathSession)return i(LegacyGstock,props);
-  return i("section",{class:"card bd col gap12",children:[i("h3",{children:"Greige Stock"}),i("div",{class:"small muted",children:"Inventory is maintained in NathColor. Planning data is synchronized from Planning Data."}),i("div",{class:"row wrap gap8",children:[i("a",{class:"btn primary",href:"/stock/greige",target:"_top",children:"Open Greige Stock"}),props.user.role==="planner"&&i("a",{class:"btn outline",href:"#/nath",children:"Planning Data"})]})]});
-}
-function LegacyGstock({ user: p }) {
-  let a = u(),
-    { data: o, reload: r, error: readError } = B("/api/greige/stock"),
-    [n, v] = Z(""),
-    [c, d] = Z("all"),
-    [h, l] = Z(gsTake),
-    [f, t] = Z("");
-  if ((s(() => l(gsTake), [n, c]), !o)) return i(T, { read: { error: readError, reload: r } });
-  let g = p.role === "planner" || p.role === "greige",
-    m = async (e) => {
-      for (let k of e) {
-        t("Reading " + k.name + "...");
-        let $ = await zi("/api/import", k);
-        if ($.ok && $.kind === "G")
-          a(
-            `Stock report ${$.name}${$.sheet ? ` (sheet ${$.sheet})` : ""}: ${P($.items)} items, ${R($.totalKg)} kg${$.erpNames ? `, ${P($.erpNames)} with ERP name` : ""}${$.released ? ` - ${$.released} order line(s) on hold released` : ""}`,
-            "ok",
-            8000,
-          );
-        else if ($.ok) a(`${$.label}: ${$.name} imported (not a stock report).`, "", 8000);
-        else a($.error, "err", 1e4);
-      }
-      t(""), C(), r();
-    },
-    top = i("div", {
-      class: `grid ${g ? "g2" : ""} gs-headrow`,
-      children: [
-        i($p, { rep: o.report, user: p }),
-        g && (nathSession ? i(NathStock, { user: p, reload: r, upload: i(Ii, { label: "New greige stock report (.xlsx)", multiple: !1, onFiles: m, busy: f }) })
-          : i(Ii, { label: "New greige stock report (.xlsx)", multiple: !1, onFiles: m, busy: f })),
-      ],
-    });
-  if (!o.report) return i("div", { class: "col gap16", children: [top] });
-  let w = o.head,
-    J = o.group || [],
-    K = o.kgCol,
-    Q = o.fabricCol,
-    dt = w.map((e) => /DATE/i.test(String(e))),
-    nc = w.map((e, j) => {
-      let a1 = 0,
-        b1 = 0;
-      for (let q of o.rows) gsEmpty(q[j]) || (typeof q[j] == "number" ? a1++ : b1++);
-      return a1 > 0 && a1 >= b1;
-    }),
-    q = n.trim().toUpperCase(),
-    rows = o.rows.filter(
-      (e) => (c === "all" || Number(e[K]) > 0) && (!q || e.join(" ").toUpperCase().includes(q)),
-    ),
-    tot = (e) => Q >= 0 && /^\s*(GRAND\s+)?TOTAL\b/i.test(String(e[Q] || "")),
-    sp = [];
-  // the row above the headings (e.g. the dates over RECD / ISSUED): a label spans the empty cells after it
-  if (J.some((e) => !gsEmpty(e)))
-    for (let j = 0; j < w.length; j++) {
-      if (j === 0 || gsEmpty(J[j])) {
-        sp.push({ t: gsTop(J[j]), n: 1, j });
-        continue;
-      }
-      let k2 = j + 1;
-      while (k2 < w.length && gsEmpty(J[k2])) k2++;
-      sp.push({ t: gsTop(J[j]), n: k2 - j, j }), (j = k2 - 1);
-    }
-  return i("div", {
-    class: "col gap16",
-    children: [
-      top,
-      i("div", {
-        class: "card gs-card",
-        children: [
-          i("div", {
-            class: "hd",
-            children: [
-              i("div", {
-                class: "grow",
-                children: [
-                  i("h3", { children: "Stock report as imported" }),
-                  i("div", {
-                    class: "small muted",
-                    children: [
-                      P(o.rows.length),
-                      " rows · ",
-                      w.length,
-                      " columns",
-                      K >= 0 ? ` · stock (kg) column: ${String(w[K]).replace(/\s*\n\s*/g, " ")}` : "",
-                    ],
-                  }),
-                ],
-              }),
-              i("div", {
-                class: "search",
-                children: [
-                  i(F, { n: "search" }),
-                  i("input", {
-                    placeholder: "Find fabric, location, any value...",
-                    value: n,
-                    onInput: (e) => v(e.target.value),
-                    "aria-label": "Find in the stock report",
-                  }),
-                ],
-              }),
-              K >= 0 &&
-                i(pi, {
-                  value: c,
-                  onChange: d,
-                  options: [
-                    ["all", "All rows"],
-                    ["stock", "In stock"],
-                  ],
-                }),
-            ],
-          }),
-          i("div", {
-            class: "bd",
-            children: [
-              o.title.length > 0 && i("div", { class: "small muted mb8", children: o.title.join(" · ") }),
-              rows.length === 0
-                ? i(S, { icon: "search", title: "Nothing found", children: q ? `No row has "${n.trim()}".` : "No row has stock." })
-                : i("div", {
-                    class: "tablewrap gs-wrap",
-                    children: i("table", {
-                      class: "t gs-t",
-                      children: [
-                        i("thead", {
-                          children: [
-                            sp.length > 0 &&
-                              i("tr", {
-                                class: "gs-top",
-                                children: sp.map((e) =>
-                                  i("th", {
-                                    colSpan: e.n,
-                                    class: `${e.j === 0 ? "fix" : ""} ${e.n > 1 ? "grp" : ""} ${e.t ? "" : "nolab"}`,
-                                    children: e.t,
-                                  }),
-                                ),
-                              }),
-                            i("tr", {
-                              children: w.map((e, j) =>
-                                i("th", {
-                                  class: `${j === 0 ? "fix" : ""} ${j === K ? "kg" : ""} ${nc[j] ? "n" : ""}`,
-                                  children: String(e).replace(/\s*\n\s*/g, " ") || " ",
-                                }),
-                              ),
-                            }),
-                          ],
-                        }),
-                        i("tbody", {
-                          children: rows.slice(0, h).map((e) =>
-                            i("tr", {
-                              class: tot(e) ? "gs-tot" : "",
-                              children: e.map((y, j) =>
-                                i("td", {
-                                  class: `${j === 0 ? "fix" : ""} ${j === K ? "kg" : ""} ${typeof y == "number" ? "n" : ""} ${y === 0 ? "z" : ""}`,
-                                  title: j === 0 || (typeof y == "string" && y.length > 26) ? String(y) : void 0,
-                                  children: gsCell(y, dt[j]),
-                                }),
-                              ),
-                            }),
-                          ),
-                        }),
-                      ],
-                    }),
-                  }),
-              rows.length > 0 &&
-                i("div", {
-                  class: "row wrap gap8 mt12 small muted",
-                  children: [
-                    i("span", { children: ["Showing ", P(Math.min(h, rows.length)), " of ", P(rows.length), " rows"] }),
-                    rows.length > h && i(U, { size: "sm", onClick: () => l(h + gsTake), children: `Show ${gsTake} more` }),
-                    rows.length > h && i(U, { size: "sm", kind: "ghost", onClick: () => l(rows.length), children: "Show all" }),
-                  ],
-                }),
-            ],
-          }),
-        ],
-      }),
-    ],
-  });
-}
 
 // ================================================================ NathColor (the planner inside NathColor)
 function nathMode(x) {
@@ -25044,16 +18533,6 @@ function nathMode(x) {
   for(const role of Object.keys(Eo))Eo[role]=Eo[role].filter(page=>page!=="stock");
 
   Op.system.t = "Data";
-}
-function nathSignedOut(to) {
-  try {
-    for (let k of ["nc.jwt_token", "nc.username", "nc.user", "nc.menuoptionslist"]) localStorage.removeItem(k);
-  } catch {}
-  try {
-    (window.top || window).location.href = to || "/login";
-  } catch {
-    location.href = to || "/login";
-  }
 }
 var NATH_IMP = {
   orders: "/imports/orders-book", jobcards: "/imports/job-cards-opening", closing: "/imports/job-cards-closing", dyeing: "/imports/dyeing-programs",
@@ -25064,92 +18543,18 @@ function nathT(iso) {
   let d = new Date(iso);
   return d.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }) + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
-function NathLogin({ nath: x }) {
-  let url = (x.login || "/login") + "?next=" + encodeURIComponent(location.pathname + location.search);
-  s(() => {
-    if (x.blocked) return;
-    let t = 0;
-    try {
-      t = Number(sessionStorage.getItem("jki.nathGo") || 0);
-      if (Date.now() - t > 60000) {
-        sessionStorage.setItem("jki.nathGo", String(Date.now()));
-        (window.top || window).location.href = url;
-      }
-    } catch {}
-  }, []);
-  return i("div", {
-    class: "login",
-    children: i("div", {
-      class: "box card pad col gap12",
-      children: [
-        i(Jbrand, { kind: "center" }),
-        i("h2", { children: "Sign in with your NathColor account" }),
-        x.blocked
-          ? i(V, { kind: "warn", children: x.blocked })
-          : i("p", { class: "ink2", children: "The planner opens after you sign in to NathColor. TVs and tablets stay signed in for 30 days." }),
-        i("div", {
-          class: "row wrap gap8",
-          children: [
-            !x.blocked && i("a", { class: "btn primary", href: url, target: "_top", children: "Sign in to NathColor" }),
-            i("a", { class: "btn", href: x.home || "/", target: "_top", children: "NathColor" }),
-          ],
-        }),
-      ],
-    }),
-  });
-}
 // Today, step 1
-function NathStep({ home: o, user: p, busy: v, setBusy: c, reload: n, toast: a }) {
-  let x = o.nath || {},
-    od = x.orders,
-    k = (od && od.counts) || {},
-    go = async () => {
-      c("Taking the orders from NathColor...");
-      let r = await L("/api/nath/refresh", {});
-      c("");
-      if (r.ok) {
-        let q = r.counts || {};
-        a(
-          r.changed && r.changed.length
-            ? `From NathColor: ${P(q.lines)} order lines, ${P(q.openJobcards)} open job cards${r.changed.includes("G") ? ", the greige stock" : ""} - now Re-plan`
-            : "The planner has NathColor's latest data already.",
-          "ok",
-          9000,
-        );
-      } else a(r.error, "err", 1e4);
-      C(), n();
-    };
-  return i("div", {
-    class: "col gap8 nath-step",
-    children: [
-      i("div", {
-        class: "small muted",
-        children: od
-          ? [`${P(k.lines)} order lines · ${P(k.openJobcards)} open job cards · taken `, hi(od.at)]
-          : "Not taken from NathColor yet.",
-      }),
-      x.newer && x.newer.length > 0 && i("div", { class: "small nath-newer", children: ["Newer in NathColor: ", x.newer.join(", ")] }),
-      i("div", {
-        class: "row wrap gap8",
-        children: [
-          p.role === "planner" && i(U, { kind: "primary", icon: "repeat", onClick: go, disabled: !!v, children: v || "Sync NathColor" }),
-          i("a", { class: "btn primary", href: "/imports/pendency", children: "Upload Pendency" }),
-        ],
-      }),
-    ],
-  });
-}
 // the 'NathColor data' page
 function DraftMachinePage() {
   const {data:physical}=B("/api/machine-status",[]);
   const {data:demand,loading,error,reload}=B("/api/nath/pendency/saved-forecast",[],{live:false});
   const [selected,setDemandDay]=Z(0);
   const [machine,setMachine]=Z("");
-  const [holdIds,setHoldIds]=Z(null);
+  const [holding,setHolding]=Z(null);
   const actions=useMachineActions(reload);
   const days=demand?.days||[], demandDay=Math.min(Math.max(0,selected),Math.max(0,days.length-1)), day=days[demandDay];
   if(loading)return i(T,{});
-  if(!demand?.ok)return i("section",{class:"card bd col gap12 machine-workspace",children:[i("h3",{children:"No machine plan available"}),i("div",{class:"small muted",children:error||"Upload Full Order Pendency to generate a machine plan."}),i("div",{class:"row wrap gap8",children:[i("a",{class:"btn primary",href:"#/nath",children:"Planning Data"}),i(U,{kind:"outline",onClick:reload,children:"Retry"})]})]});
+  if(!demand?.ok)return i("section",{class:"card bd col gap12 machine-workspace",children:[i("h3",{children:"No machine plan available"}),i("div",{class:"small muted",children:error||"Upload Full Order Pendency to generate a machine plan."}),i("div",{class:"row wrap gap8",children:[i("a",{class:"btn primary",href:"#/nath",children:"Planner overview"}),i(U,{kind:"outline",onClick:reload,children:"Retry"})]})]});
   const rows=day?.rows||[], selectedMachine=rows.some(m=>m.mc===machine)?machine:"";
   const visible=selectedMachine?rows.filter(m=>m.mc===selectedMachine):rows;
   return i("section",{class:"card machine-workspace draft-machine-view col gap12",children:[
@@ -25160,14 +18565,14 @@ function DraftMachinePage() {
     i("div",{class:"small muted",children:`${P(demand.open)} orders with open Job Cards · ${P(demand.reviewCount)} to check · ${P(demand.excludedCount)} need no dyeing · ${P(demand.unallocated)} lots waiting for a machine`}),
     !!(demand.reviewCount||demand.excludedCount)&&i("details",{class:"machine-review",children:[i("summary",{children:"Order review"}),i("div",{class:"row wrap gap8",children:[...Object.entries(demand.reviewCategories||{}).map(([label,count])=>i("span",{class:"small",children:`${label} (${P(count)})`},label)),i(x,{href:"/api/nath/pendency/exceptions.xlsx",children:"Download review"})]}),demand.reviewCount>demand.review.length&&i("div",{class:"small muted",children:`Showing ${demand.review.length} of ${demand.reviewCount} orders to check.`}),i("div",{class:"tablewrap direct-exception-table",tabIndex:0,"aria-label":"Order exceptions",children:i("table",{class:"t",children:[i("thead",{children:i("tr",{children:["Order ID","Fabric","Qty","Reason"].map(h=>i("th",{scope:"col",children:h},h))})}),i("tbody",{children:demand.review.map((e,j)=>i("tr",{children:[e.orderId,e.fabric,e.quantity==null?"—":P(e.quantity)+" "+e.uom,e.reason].map((v,k)=>i("td",{children:String(v??"")},k))},j))})]})})]}),
     demand.totalDays>days.length&&i("div",{class:"small muted",children:`Showing first ${days.length} of ${demand.totalDays} forecast days.`}),
-    i(HeldBatches,{plan:demand,...actions}),
-    holdIds&&i(Hi,{ids:holdIds,onClose:()=>setHoldIds(null),onDone:reload}),
+    i(HeldLots,{plan:demand,date:I,...actions}),
+    holding&&i(LotHoldDialog,{lot:holding,plan:demand,action:"hold",...actions,onClose:()=>setHolding(null)}),
     !day&&i("div",{class:"small muted",children:"No lots can be planned in this draft."}),
     day&&i("div",{class:"col gap12",children:[
       i("div",{class:"machine-toolbar",children:[i("div",{class:"machine-date-controls",children:[i(U,{kind:"outline",disabled:demandDay===0,onClick:()=>setDemandDay(demandDay-1),children:"Previous"}),i("select",{class:"input","aria-label":"Forecast date",value:String(demandDay),onChange:e=>setDemandDay(Number(e.target.value)),children:days.map((d,j)=>i("option",{value:String(j),children:d.label},j))}),i(U,{kind:"outline",disabled:demandDay>=days.length-1,onClick:()=>setDemandDay(demandDay+1),children:"Next"})]}),i("select",{class:"input machine-filter","aria-label":"Filter machines",value:selectedMachine,onChange:e=>setMachine(e.target.value),children:[i("option",{value:"",children:"All machines"}),...rows.map(m=>i("option",{value:m.mc,children:m.mc},m.mc))]})]}),
       i("div",{class:"machine-day-summary",children:[i("strong",{children:day.label}),i("span",{children:`${P(day.lots??rows.reduce((n,m)=>n+m.cells.filter(c=>c.kind==="lot").length,0))} lots · ${P(day.kg??rows.reduce((n,m)=>n+(m.kg||0),0))} KG`})]}),
-      i("div",{class:"tablewrap machine-table-scroll",tabIndex:0,"aria-label":"Draft machine schedule",children:i("table",{class:"t quick-machine responsive-machine-grid",children:[i("thead",{children:i("tr",{children:["Machine",...Array.from({length:day.maxB},(_,j)=>"Batch "+(j+1)),"KG"].map(h=>i("th",{scope:"col",children:h},h))})}),i("tbody",{children:visible.map(m=>i("tr",{children:[i("td",{class:"machine-name",children:[i("strong",{children:m.mc}),m.cap&&i("span",{class:"small muted",children:P(m.cap)+" KG capacity"})]}),...m.cells.map((cell,j)=>i("td",{"data-label":"Batch "+(j+1),class:cell.kind==="none"?"machine-none":"machine-batch",children:cell.kind==="lot"?i("div",{class:"machine-lot col gap4",children:[i("b",{children:cell.colour+" · "+P(cell.kg)+" KG"}),i("span",{children:cell.fabric}),i("span",{class:"small muted",children:cell.ids})],...(cell.isBk||!cell.oids?.length?{}:{role:"button",tabIndex:0,title:"Hold order lines",
-  onClick:()=>setHoldIds(cell.oids),onKeyDown:e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setHoldIds(cell.oids);}}})}):i("span",{class:"machine-slot-state",children:String(cell.text??"").replace(/^FREE/i,"Unallocated")})},j)),i("td",{class:"machine-total","data-label":"Total KG",children:P(m.kg)})]},m.mc))})]})})
+      i("div",{class:"tablewrap machine-table-scroll",tabIndex:0,"aria-label":"Draft machine schedule",children:i("table",{class:"t quick-machine responsive-machine-grid",children:[i("thead",{children:i("tr",{children:["Machine",...Array.from({length:day.maxB},(_,j)=>"Batch "+(j+1)),"KG"].map(h=>i("th",{scope:"col",children:h},h))})}),i("tbody",{children:visible.map(m=>i("tr",{children:[i("td",{class:"machine-name",children:[i("strong",{children:m.mc}),m.cap&&i("span",{class:"small muted",children:P(m.cap)+" KG capacity"})]}),...m.cells.map((cell,j)=>i("td",{"data-label":"Batch "+(j+1),class:cell.kind==="none"?"machine-none":"machine-batch",children:cell.kind==="lot"?i("div",{class:"machine-lot col gap4",children:[i("b",{children:cell.colour+" · "+P(cell.kg)+" KG"}),i("span",{children:cell.fabric}),i("span",{class:"small muted",children:cell.ids})],...(cell.isBk||!cell.oids?.length?{}:{role:"button",tabIndex:0,"aria-haspopup":"dialog",title:"Hold this lot or its orders",
+  onClick:()=>setHolding({...cell,mc:m.mc,batch:j+1}),onKeyDown:e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setHolding({...cell,mc:m.mc,batch:j+1});}}})}):i("span",{class:"machine-slot-state",children:String(cell.text??"").replace(/^FREE/i,"Unallocated")})},j)),i("td",{class:"machine-total","data-label":"Total KG",children:P(m.kg)})]},m.mc))})]})})
     ]})
   ]});
 }
@@ -25240,7 +18645,7 @@ function PlanningSetupPanel({data,reload}) {
     try{const q=await L("/api/nath/pendency/capacity",revoke?{revoke:true}:{scope:scope.fingerprint,evidence:capacityEvidence.trim(),exclusive:true});if(!q.ok)throw new Error(q.error);toast(revoke?"Capacity approval removed.":"Machine pool approved. Generate / Re-plan next.","ok");C();await reload();if(!revoke)ci("/nath");}catch(e){setError(e.message);}finally{setBusy("");}
   };
   return i("section",{class:"card bd col gap12 erp-planning-setup",children:[
-      i("div",{class:"setup-heading",children:[i("h3",{children:"Review existing production"}),i("a",{class:"btn outline",href:"#/nath",children:"Back to Planning Data"})]}),
+      i("div",{class:"setup-heading",children:[i("h3",{children:"Review existing production"}),i("a",{class:"btn outline",href:"#/nath",children:"Back to Overview"})]}),
       error&&i(V,{kind:"warn",children:error}),
       direct&&i(ClubReviewPanel,{data,reload}),
       ready.error&&!review&&i(V,{kind:"warn",children:ready.error}),
@@ -25368,7 +18773,7 @@ function FinishOrderLines({x,tol,onClose,onSaved}) {
   ]})});
 }
 function FixedDateTable({list,canEdit,onChanged,title}) {
-  const toast=u(),[busy,setBusy]=Z(""),[notes,setNotes]=Z({}),[find,setFind]=Z(""),[show,setShow]=Z("all"),[page,setPage]=Z(0),[picked,setPicked]=Z(new Set()),[bulkNote,setBulkNote]=Z("");
+  const toast=u(),[busy,setBusy]=Z(""),[notes,setNotes]=Z({}),[find,setFind]=Z(""),[show,setShow]=Z("all"),[page,setPage]=Z(0),[picked,setPicked]=useEntryState('dates:picked',new Set()),[bulkNote,setBulkNote]=Z("");
   if(!list?.length)return null;
   const key=f=>[f.id,f.fixed,f.proposed,f.ref].join("|"),size=25,term=find.trim().toUpperCase();
   const rows=list.filter(f=>(show==="all"||(show==="waiting")===!f.approved)&&(!term||[f.order,f.ref,f.reason].join(" ").toUpperCase().includes(term)));
@@ -25545,89 +18950,9 @@ function RequestsPanel({user}) {
     done.length>0&&i("details",{class:"card pad",open:history,onToggle:e=>setHistory(e.currentTarget.open),children:[i("summary",{children:`Decided requests (${done.length})`}),history&&list(done,false)]})
   ]});
 }
+function MesRoute(props) { return i(MesPage, { ...props, confirm: vi() }); }
 function PrePlanWorkspace(props) {
   return i("div",{class:"col gap12",children:[props.user.canSeeRequests&&i(RequestsPanel,{user:props.user}),i(PrePlanPage,{user:props.user,request:L,upload:zi,useRead:B,toast:u(),refresh:C,formatDate:I,generate:()=>L("/api/nath/pendency/generate",{})})]});
-}
-const CLOSURE_KIND={"Finished":"good","Closed without finishing date":"good","Open":"warn","Short closed / cancelled":"","Not issued":""};
-function ClosurePanel({closures}) {
-  const list=Object.entries(closures||{});
-  if(!list.length)return null;
-  return i("section",{class:"card pad col gap8",children:[
-    i("h3",{children:"Final fabric closure"}),
-    i("div",{class:"tablewrap",children:i("table",{class:"t",children:[
-      i("thead",{children:i("tr",{children:["Order ID","State","Last actual finishing","Final fabric closure","Still open"].map(h=>i("th",{children:h},h))})}),
-      i("tbody",{children:list.map(([oid,c])=>i("tr",{children:[
-        i("td",{class:"nowrap bold",children:oid}),
-        i("td",{children:i(M,{kind:CLOSURE_KIND[c.state]??"",children:c.state})}),
-        i("td",{class:"nowrap",children:c.finishedOn?I(c.finishedOn,"ddd dd-mmm-yyyy"):"-"}),
-        i("td",{class:"nowrap",children:c.finalFabricClosureOn?I(c.finalFabricClosureOn,"ddd dd-mmm-yyyy"):c.disposition?`${c.disposition.why}${c.disposition.on?" "+I(c.disposition.on,"dd-mmm-yyyy"):""}`:"-"}),
-        i("td",{class:"small",children:c.openCount?[...(c.open||[]).map((o,n)=>i("div",{children:String(o)},n)),c.openCount>(c.open||[]).length&&i("div",{class:"tiny muted",children:`+${c.openCount-(c.open||[]).length} more`})]:"-"})
-      ]},oid))})
-    ]})}),
-  ]});
-}
-function ManualSlotEditor({day,onSaved}) {
-  const toast=u(),[open,setOpen]=Z(false),[search,setSearch]=Z(""),[busy,setBusy]=Z(false);
-  const [form,setForm]=Z({key:"",action:"move",day:I(day,"iso"),mc:"",batch:"",note:""});
-  const term=search.trim(), query=Qi(term,250);
-  const {data,error,reload,loading,refreshing}=B(open?"/api/plan/slots?q="+encodeURIComponent(query)+(form.action==="assign"?"&waiting=1":form.action==="hold"?"&hold=1":""):null);
-  const searching=term!==query||loading;
-  const editSearch=event=>{
-    const value=event.currentTarget.value;
-    setSearch(value);
-    if(form.key&&value.trim()!==term) setForm(old=>({...old,key:""}));
-  };
-  s(()=>{setForm(previous=>({...previous,day:I(day,"iso")}));},[day]);
-  const field=(key,value)=>setForm(previous=>({...previous,[key]:value}));
-  const needsSlot=!['hold','release'].includes(form.action);
-  const choices=form.action==="release"?(data?.slots||[]):(data?.lots||[]);
-  const selectedLot=choices.find(lot=>lot.key===form.key);
-  const canSave=!busy&&!searching&&!refreshing&&!error&&!!selectedLot&&!!data?.planId&&(!data.stale||form.action==="release");
-  const exceptions=form.action==="assign" ? (selectedLot?.thresholdMachines||[]) : [];
-  const lower=exceptions.find(m=>m.name===form.mc);
-  const availableMachines=(data?.machines||[]).filter(machine=>!selectedLot?.club||exceptions.some(m=>m.name===machine.name)||
-    selectedLot.club.machineFit.eligible.includes(machine.name));
-  const save=async event=>{
-    event.preventDefault();
-    if(!canSave)return;
-    setBusy(true);
-    try{
-      const result=await L("/api/plan/slots",{...form,belowTarget:!!lower,day:li(form.day),planId:data.planId});
-      if(!result.ok){toast([result.error||"Could not save the slot change.",result.action].filter(Boolean).join(" "),"err",9000);reload();return;}
-      toast(result.replanned?"Machine plan updated.":"Assignment released. Review planning data to re-plan.","ok");
-      setForm(old=>({...old,key:"",note:""}));reload();onSaved();C();
-    }finally{setBusy(false);}
-  };
-  const actions=[["move","Move to a free batch"],["assign","Assign an unplanned lot"],["replace","Replace a scheduled lot"],["swap","Swap two scheduled lots"],["hold","Hold a lot"],["release","Release an assignment or hold"]];
-  return i("details",{class:"card pad mb12 noprint",open,onToggle:e=>setOpen(e.currentTarget.open),children:[
-    i("summary",{children:"Manual machine slots"}),
-    open&&i("div",{class:"col gap8 mt8",children:[
-      // Keep the form mounted across request keys and keep variable warnings in one child.
-      error&&!searching&&i(PlanRequestError,{message:error,retry:reload}),
-      i("form",{class:"col gap8",onSubmit:save,children:[
-        data?.stale&&i(V,{kind:"warn",children:"Generate the production plan before editing batches."}),
-        (data?.slots||[]).filter(x=>x.status==="conflict").map(x=>i(V,{kind:"warn",children:x.reason},x.key)),
-        i("div",{class:"row wrap gap8",children:[
-          i(N,{label:"Slot action",children:i("select",{class:"input",value:form.action,onChange:e=>setForm(old=>({...old,action:e.target.value,key:""})),children:actions.map(([v,t])=>i("option",{value:v,children:t},v))})}),
-          form.action!=="release"&&i(N,{label:"Find a lot",children:i("input",{class:"input","aria-label":"Find a lot",value:search,onChange:editSearch,placeholder:"Lot, card, Order ID, fabric or colour"})}),
-          i(N,{label:"Lot to change",children:i("select",{class:"input","aria-label":"Lot to change",required:true,disabled:searching||!!error,value:selectedLot?.key||"",onChange:e=>field("key",e.target.value),children:[i("option",{value:"",children:searching?"Searching…":error?"Unavailable":!choices.length?"No matches":"Select a lot"}),...choices.map(l=>i("option",{value:l.key,children:l.ids?[l.ref||"Unplanned",l.ids,l.colour,R(l.kg)+" kg"].join(" · "):[l.hold?"Held lot":I(l.day,"dd-mmm")+" "+l.mc+" B"+l.batch,l.note].join(" · ")},l.key))]})})
-        ]}),
-        needsSlot&&selectedLot?.club&&!availableMachines.length&&i(V,{kind:"warn",children:selectedLot.club.reason}),
-        needsSlot&&i("div",{class:"row wrap gap8",children:[
-          i(N,{label:"Working date",children:i("input",{class:"input",type:"date",required:true,value:form.day,onInput:e=>field("day",e.target.value)})}),
-          i(N,{label:"Target machine",children:i("select",{class:"input",required:true,value:form.mc,onChange:e=>setForm(old=>({...old,mc:e.target.value,batch:""})),children:[i("option",{value:"",children:"Select a machine"}),...availableMachines.map(m=>i("option",{value:m.name,children:m.name},m.name))]})}),
-          i(N,{label:"Batch number",children:i("input",{class:"input",type:"number",min:1,max:data?.machines?.find(m=>m.name===form.mc)?.batches,required:true,value:form.batch,onInput:e=>field("batch",e.target.value)})})
-        ]}),
-        lower&&i(V,{kind:"warn",children:i("label",{children:[
-          i("input",{type:"checkbox",required:true},form.key+form.mc),
-          " Approve "+selectedLot.kg+" KG below the "+lower.target+" KG target on "+lower.name+
-          ". Verified minimum "+lower.min+" KG. "+lower.evidence]})}),
-        form.action==="assign"&&selectedLot&&!exceptions.length&&i("small",{children:"Below-target assignments require a matching verified machine profile in Settings."}),
-        i(N,{label:"Reason for change",children:i("input",{class:"input",required:true,maxLength:300,value:form.note,onInput:e=>field("note",e.target.value)})}),
-        i(U,{kind:"primary",type:"submit",disabled:!canSave,children:busy?"Saving…":"Save slot change"})
-      ]})
-    ]})
-  ]});
 }
 function OwnerExceptions({ex,busy,onSync}) {
   if(!ex)return null;
@@ -25794,7 +19119,7 @@ function NathPage({ user: p, settingsOnly=false }) {
       else a(q.error, "err", 1e4);
     },
     save = async () => {
-      c("Saving...");
+      c("Saving import settings…");
       let q = await L("/api/nath/options", op);
       c("");
       if (q.ok) a("Saved - the next Re-plan takes the data that way.", "ok"), setOpt(null), C(), r();
@@ -25870,7 +19195,7 @@ function NathPage({ user: p, settingsOnly=false }) {
             class: "card",
             children: [
               i("div", { class: "hd", children: [i("h3", { class: "grow", children: "Orders and job cards" }),
-                pl && i("a",{class:"btn ghost",href:"#/nath",children:"Planning Data"})] }),
+                pl && i("a",{class:"btn ghost",href:"#/nath",children:"Planner overview"})] }),
               i("div", {
                 class: "bd col gap8",
                 children: x.ordersFrom === "upload"
@@ -25996,12 +19321,6 @@ function NathPage({ user: p, settingsOnly=false }) {
   });
 }
 // Greige stock page: from NathColor
-function NathStock({user:p}) {
-  return i("div",{class:"row wrap gap8",children:[
-    i("a",{class:"btn outline",href:"/imports/greige-stock-u2",children:"Update U-2 stock"}),
-    p.role==="planner"&&i("a",{class:"btn ghost",href:"#/nath",children:"Planning Data"})
-  ]});
-}
 function NathRestore({ user: p }) {
   let a = u(),
     o = vi(),
@@ -26039,12 +19358,11 @@ function NathRestore({ user: p }) {
 }
 var Op = {
     quality: { t: "Quality acceptance", i: "tracker", c: QualityPage },
-    mes: { t: "MES execution", i: "tracker", c: MesPage },
-    today: { t: "Today", i: "today", c: _a },
-    machine: { t: "Machine plan", i: "grid", c: Sa },
-    issue: { t: "Issue plan", i: "issue", c: ir },
+    mes: { t: "MES execution", i: "tracker", c: MesRoute },
+    machine: { t: "Machine Plan", i: "grid", c: Sa },
+    issue: { t: "Issue Plan", i: "issue", c: ir },
     closings: { t: "Dye-house closing", i: "closing", c: pr },
-    orders: { t: "Dyeing Requirement", i: "orders", c: nr },
+    orders: { t: "Requirements", i: "orders", c: nr },
     lots: { t: "Lots", i: "lots", c: vr },
     holds: { t: "Holds", i: "hold", c: dr },
     preplan: { t: "Pre-plan", i: "pin", c: PrePlanWorkspace },
@@ -26057,7 +19375,7 @@ var Op = {
     colours: { t: "Colours", i: "colour", c: $r },
     settings: { t: "Settings", i: "settings", c: Jr },
 
-    nath: { t: "Planning Data", i: "data", c: NathPage },
+    nath: { t: "Overview", i: "data", c: NathPage },
     system: { t: "Data & backup", i: "data", c: Yr },
     greige: { t: "Lot making & greige", i: "roll", c: Da },
     labdip: { t: "Lab dip", i: "flask", c: ja },
@@ -26070,7 +19388,7 @@ var Op = {
   },
   Ir = {
     planner: [
-      ["Daily", ["today", "nath", "machine", "issue", "closings", "live"]],
+      ["Daily", ["nath", "machine", "issue", "closings", "live"]],
       ["Stages", ["greige", "stock", "labdip", "finishing", "redye"]],
       [
         "Plan",
@@ -26118,7 +19436,7 @@ var Op = {
     quality: [["Quality", ["quality"]]],
   },
   Eo = {
-    planner: ["today", "machine", "issue", "closings", "orders"],
+    planner: ["machine", "issue", "closings", "orders"],
     director: ["dashboard", "live", "machine", "orders"],
     dyehouse: ["closings", "machine", "live", "tracker"],
     merch: ["orders", "lots", "holds", "dashboard"],
@@ -26146,13 +19464,12 @@ var Op = {
   pn = new Set(["dyehouse", "greige", "lab", "finishing"]),
   an = {
     "Dye-house closing": "Closing",
-    "Issue plan": "Issue",
+    "Issue Plan": "Issue",
     "Lot making & greige": "Lot making",
     "Live board": "Live",
     "Re-dye list": "Re-dye",
     "Greige stock": "Stock",
   };
-const nathEmbedded = true;
 
 // TV presentation is a route within the authenticated app. Mark the host only
 // while an authorized live board is mounted. The outer shell then releases its space.
@@ -26203,7 +19520,7 @@ function PlannerShell({user,app,route,root}) {
   const base=(Ir[role]||[]).map(([name,pages])=>[name,name==='Daily'&&pages.includes('nath')?['nath',...pages.filter(id=>id!=='nath')]:pages]);
   const groups = base.map(([name,pages])=>[name==='My customers'?'Planning':name,pages.filter(id=>id!=='users' && (id!=='system'||user.admin))]).filter(([,pages])=>pages.length);
   if (user.globalView) {
-    const readPages=['today','machine','issue','orders','lots','preplan','rules','holds','calendar','dashboard','tracker','nath',
+    const readPages=['machine','issue','orders','lots','preplan','rules','holds','calendar','dashboard','tracker','nath',
       'greige','labdip','finishing','redye','jobwork','live','quality','mes','closings','machines','colours','settings','compare'];
     const current=new Set(groups.flatMap(([,pages])=>pages));
     const additional=readPages.filter(id=>!current.has(id));
@@ -26224,17 +19541,15 @@ function PlannerShell({user,app,route,root}) {
   const tv=page==='live'&&route.q.get('tv')==='1';
   if(tv)return i(up,{children:i(TvWorkspace,{root})});
   return i(up,{children:i('div',{class:'planner-scroll'+(route.embedded?' planner-inline':'')+(user.canExport?'':user.nathRoles?.includes('merch')?' planner-merch-export':' planner-view-only-export'),children:[
-    !route.embedded&&i('header',{class:'planner-heading noprint',children:[
-      i('div',{class:'planner-title',children:i('h1',{children:title(page)})}),
-      null
-    ]}),
+    // The open tab above already names a planner tab: its heading is there for screen readers only.
+    !route.embedded&&(isPlannerTab(page)?i('h1',{class:'sr-only',children:title(page)}):i('header',{class:'planner-heading noprint',children:i('div',{class:'planner-title',children:i('h1',{children:title(page)})})})),
     i(route.embedded?'section':'main',{class:'content planner-content',children:i(Op[page].c,{user:viewUser,route:{...route,page},app},page+owners)})
   ]})});
 }
 export function PlannerRuntime({route,onNavigate,onNavigateHost,root}) {
   const [session,setSession]=Z(null),[error,setError]=Z('');
   const refresh=Ua(async()=>{
-    const response=await L('/api/session');
+    const response=await takePlannerSession() || await L('/api/session');
     if(response?.ok===false){setError(response.error||'Unable to load planner session.');setSession(null);return;}
     if(response?.nath)nathMode(response.nath);
     setError('');setSession(response);
@@ -26243,6 +19558,7 @@ export function PlannerRuntime({route,onNavigate,onNavigateHost,root}) {
     plannerRoot=root;navigatePlanner=onNavigate;navigateHost=onNavigateHost;
     return ()=>{ji();if(ti){ti.remove();ti=null;}for(const event of ['scroll','resize','blur','hashchange','pointercancel'])window.removeEventListener(event,ji,true),window.removeEventListener(event,ji,false);plannerRoot=null;navigatePlanner=()=>{};navigateHost=()=>{};};
   },[root,onNavigate,onNavigateHost]);
+  s(()=>startPlannerPart(route.page),[route.page]);
   s(()=>{refresh();Qa(refresh);return()=>{sharedReads.clear();Qa(()=>{});};},[refresh]);
   if(error)return i('div',{class:'planner-request card pad',children:[i('h2',{children:'Planner unavailable'}),i('p',{children:error}),i(U,{onClick:refresh,children:'Retry'})]});
   if(!session)return i(T,{text:'Loading dyeing planner…'});

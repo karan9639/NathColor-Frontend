@@ -30,7 +30,7 @@ export function PlanCalendar({ useRead, formatDate }) {
   if (error && !data) return <div className="card pad col gap8" role="alert"><strong>The calendar could not be loaded.</strong><span>{error}</span><div className="row wrap gap8"><button type="button" className="btn outline" onClick={reload}>Try again</button>{custom && <button type="button" className="btn outline" onClick={() => choose('14')}>Show 14 working days</button>}</div></div>;
   if (loading || !data) return <p role="status" className="card pad">Loading calendar…</p>;
   const plan = calendarView(data);
-  if (!plan) return <section className="card pad col gap8"><h2>No saved plan</h2><p className="small muted">Generate a plan in Planning Data to see the calendar.</p></section>;
+  if (!plan) return <section className="card pad col gap8"><h2>No saved plan</h2><p className="small muted">Generate a plan in the planner Overview to see the calendar.</p></section>;
   const { totals, range, waiting, dates, heat } = plan, limit = { min: formatDate(plan.from, 'iso') || undefined, max: formatDate(plan.to, 'iso') || undefined };
   return <div className="col gap16 plan-calendar">
     <div className="toolbar">
@@ -42,7 +42,7 @@ export function PlanCalendar({ useRead, formatDate }) {
         <input className="input" type="date" aria-label="To date" required min={draft.from || limit.min} max={limit.max} value={draft.to} onChange={event => setDraft(old => ({ ...old, to: event.target.value }))}/>
         <button className="btn primary sm" disabled={!draft.from || !draft.to}>Show</button></form>}
     </div>
-    {(data.draftOnly || data.stale) && <div className="clean-alert" role="status"><span>{data.draftOnly ? 'Draft from saved planning data. Dates may change before issue.' : 'This plan is out of date. Update it before you use these dates.'}</span><a className="btn outline small" href={plannerHref('nath')}>Planning Data</a></div>}
+    {(data.draftOnly || data.stale) && <div className="clean-alert" role="status"><span>{data.draftOnly ? 'Draft from saved planning data. Dates may change before issue.' : 'This plan is out of date. Update it before you use these dates.'}</span><a className="btn outline small" href={plannerHref('nath')}>Planner overview</a></div>}
     {error && <div className="clean-alert" role="alert"><span>{error} The calendar below may be out of date.</span><button type="button" className="btn outline small" onClick={reload}>Try again</button></div>}
     <section className="card pad plan-facts" aria-label="Whole plan">
       <Fact label="Lots in the plan" value={num(totals.lots)} detail={totals.lots !== null && `${num(totals.scheduled)} scheduled · ${num(totals.unscheduled)} without a slot`}/>

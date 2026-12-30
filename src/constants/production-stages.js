@@ -3,7 +3,7 @@ const STENTERS = ['ST-1', 'ST-2', 'ST-3', 'ST-4'];
 export const STAGES = [
     {
         slug: 'dyes-issue',
-        title: 'Dyes & Chemicals Issue',
+        title: 'Chemical issue',
         description: 'Record when dyes and chemicals are issued to a lot. Dyeing starts later, in MES.',
         endpoint: '/update_dyes_chem',
         doneKey: 'DYESCHEMISSUEDATE',
@@ -11,7 +11,7 @@ export const STAGES = [
     },
     {
         slug: 'jet-loading',
-        title: 'Jet Loading',
+        title: 'Jet loading',
         description: 'Record the jet a lot is loaded into. MES Start is recorded separately.',
         endpoint: '/jet_loading',
         doneKey: 'JETLOADINGDATE',
@@ -22,7 +22,7 @@ export const STAGES = [
     },
     {
         slug: 'rope-opener',
-        title: 'Rope Opener',
+        title: 'Rope opening',
         description: 'Record rope opening after unloading from jet.',
         endpoint: '/rope_opener',
         doneKey: 'ROPEOPENERDATE',
@@ -30,7 +30,7 @@ export const STAGES = [
     },
     {
         slug: 'heat-setting',
-        title: 'Heat Set Loading',
+        title: 'Heat setting',
         description: 'Record heat setting on a stenter.',
         endpoint: '/heatsetting',
         doneKey: 'HEATSETTINGDATE',
@@ -41,7 +41,7 @@ export const STAGES = [
     },
     {
         slug: 'stenter-loading',
-        title: 'Stenter Loading (Finishing)',
+        title: 'Stenter loading',
         description: 'Record each stenter pass. The lot is finished in the Finishing report.',
         endpoint: '/finishing',
         doneKey: 'FINISHINGDATE',

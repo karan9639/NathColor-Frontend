@@ -28,12 +28,10 @@ export default function MachineExceptions({ onResolved }) {
   const actions = {
     review: review => run('/nath/pendency/generate', { review }),
     mark: body => run('/nath/exceptions', body),
-    hold: (action, ids, note) => run('/holds/' + action, { ids, why: 'Planning exception', note }),
+    changed: () => onResolved?.(),
   };
-  const skipped = act.data?.skipped || [];
   return <div className="noprint mb12">
     {act.isError && <p role="alert" className="small">{errorMessage(act.error)}</p>}
-    {skipped.length > 0 && <p role="status" className="small">{skipped.length} not changed: {skipped.slice(0, 5).map(row => row.id + ' · ' + row.reason).join(' ')}</p>}
     <PlanningWarnings exceptions={view.data.exceptions} actions={actions} busy={act.isPending}/>
   </div>;
 }

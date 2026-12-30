@@ -11,7 +11,11 @@ const input=(name,v,set,type='text',max=type==='datetime-local' ? nowLocalDateTi
  label(name,el('input',{className:'input',type,max,value:v,onChange:e=>set(e.target.value)}));
 const shownOption=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)?formatDate(value):value;
 const select=(name,v,set,options)=>label(name,el('select',{className:'input',value:v,onChange:e=>set(e.target.value)},...options.map(([k,s])=>el('option',{key:k,value:k},shownOption(s)))));
-const btn=(name,click,disabled=false)=>el('button',{type:'button',className:'btn primary',disabled,onClick:click},name);
+const btn=(name,click,disabled=false,kind='primary')=>el('button',{type:'button',className:'btn '+kind,disabled,onClick:click},name);
+// Buttons keep their own width inside a form or a card.
+const actions=(...buttons)=>el('div',{className:'row wrap gap8'},...buttons);
+const TYPES=[['RECEIVED','Received'],['EXPECTED','Expected']], SOURCES=[['OWN KNITTING','Own knitting'],['SUPPLIER','Supplier']];
+const nameOf=(options,value)=>options.find(([key])=>key===value)?.[1]||value;
 const iso=d=>d?new Date(Date.UTC(1899,11,30)+d*86400000).toISOString().slice(0,10):'';
 const displayDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(value)?formatDate(value,value.includes('T')):value;
 function request(path,data){
@@ -24,8 +28,14 @@ function linkJobCard(body){
 }
 const freshReceipt={type:'RECEIVED',date:'',fabric:'',kg:'',rolls:'',source:'OWN KNITTING',supplier:'',greigeLot:'',orderIds:'',remarks:'',movementRef:'',widthMm:'',gsm:''};
 const receiptFields = {date:'In-house / expected date',fabric:'Fabric / Article',kg:'KG',rolls:'Rolls',greigeLot:'Greige lot no.',supplier:'Supplier / challan',orderIds:'Order IDs',remarks:'Remarks',movementRef:'Movement document',widthMm:'Actual width (mm)',gsm:'Actual GSM'};
-function table(head,rows){return el('div',{style:{overflowX:'auto'}},el('table',{className:'table',style:{width:'100%',minWidth:580}},el('thead',null,el('tr',null,...head.map(x=>el('th',{key:x},x)))),el('tbody',null,...rows.map(([key,...cells])=>el('tr',{key},...cells.map((c,j)=>el('td',{key:j},displayDate(c))))))));}
-export function MesPage({user,route}){
+function table(head,rows,empty='Nothing recorded yet.'){
+ if(!rows.length)return el('p',{className:'small muted'},empty);
+ const numeric=name=>/KG$/.test(name)?'n':undefined;
+ return el('div',{className:'tablewrap stack-table'},el('table',{className:'t'},
+   el('thead',null,el('tr',null,...head.map((name,j)=>el('th',{key:j,scope:'col',className:numeric(name)},name||el('span',{className:'sr-only'},'Action'))))),
+   el('tbody',null,...rows.map(([key,...cells])=>el('tr',{key},...cells.map((cell,j)=>el('td',{key:j,className:j?numeric(head[j]):'stack-title','data-label':j&&head[j]?head[j]:undefined},displayDate(cell))))))));
+}
+export function MesPage({user,route,confirm}){
  const linkedDay=route?.q.get('day')||'',linkedRef=route?.q.get('ref')||'';
  const [data,setData]=useState(null),[day,setDay]=useState(linkedDay),[error,setError]=useState(''),[busy,setBusy]=useState(false),[note,setNote]=useState(''),[tab,setTab]=useState('WIP'),[search,setSearch]=useState(linkedRef),[receipt,setReceipt]=useState(freshReceipt),[ref,setRef]=useState(''),[manual,setManual]=useState(''),[selectedJobCards,setSelectedJobCards]=useState([]),[greigeDate,setGreigeDate]=useState(''),[status,setStatus]=useState('MADE'),[start,setStart]=useState(''),[end,setEnd]=useState(''),[reason,setReason]=useState(''),[mc,setMc]=useState(''),[jetTime,setJetTime]=useState(''),[jetReason,setJetReason]=useState('');
  useEffect(()=>{setDay(linkedDay);setSearch(linkedRef);setTab('WIP');},[linkedDay,linkedRef]);
@@ -121,7 +131,7 @@ export function MesPage({user,route}){
      !greigeDate&&selected.jobCardDates?.length>0&&el('p',{className:'small muted'},'Job Card date (reference): ',selected.jobCardDates.map(card=>card.jobCard+' · '+formatDate(card.date)).join(', ')),
      status==='MADE'&&selected.stockRolls?.length>0&&input('Reserved roll numbers (comma-separated)',scannedRolls,setScannedRolls)),
    el('div',{className:'row wrap gap8'},
-     btn(correcting?'Save correction':'Save lot making',()=>save('/lot',{
+     btn(busy?'Saving lot…':correcting?'Save correction':'Save lot making',()=>save('/lot',{
        day:data.day,ref,status,manualLot:manual,date:status==='MADE'?greigeDate:'',
        rollNos:rollNumbers(scannedRolls),jobCards:selectedJobCards,expectedGreige:selected.greige,
      },()=>setCorrecting(false)),busy),
@@ -129,20 +139,31 @@ export function MesPage({user,route}){
  ) : selected&&el('div',{className:'col gap8'},
    el('p',null,selected.greige==='MADE'?'Made':selected.greige==='SHORT'?'Greige short':'Pending',
      ' · Lot No. ',selected.manualLot||'Unassigned',' · Greige In-house Date ',formatDate(selected.trace?.date)||'Not recorded'),
-   !selected.lotMakingLocked&&btn('Correct lot',()=>setCorrecting(true),busy));
+   !selected.lotMakingLocked&&actions(btn('Correct lot',()=>setCorrecting(true),busy,'outline')));
 
  const tabs=['WIP',...(store?['Greige receipts','Lot making']:[]),...(dye?['Batch times','Jets']:[]),...(view?['MES events']:[])];
- if(!data)return el('div',{className:'card pad'},error||'Loading MES…',btn('Refresh',refresh));
+ if(!data)return el('div',{className:'card pad row wrap gap8'},error?el('span',{role:'alert'},error):el('span',{role:'status'},'Loading MES…'),error&&btn('Try again',refresh,false,'outline'));
  const lots=data.lots;
- return el('div',{className:'col gap12'},error&&el('p',{role:'alert',style:{color:'#b91c1c'}},error),note&&el('p',{role:'status'},note),!data.enabled&&card('Supervised MES activation',el('p',null,'Strict greige trace is OFF for existing production history. Record receipts and reconcile pre-existing MADE lots before PPC enables the rule.'),plan&&btn('Enable strict greige trace',()=>{if(window.confirm('Enable for new lot-making marks? Existing historical lots are not automatically backfilled.'))save('/settings',{enabled:true});},busy)),el('div',{className:'row gap8',style:{flexWrap:'wrap'}},...tabs.map(x=>el('button',{type:'button',key:x,className:'btn '+(x===tab?'primary':'outline'),onClick:()=>setTab(x)},x))),fields(select('Issued dyeing day',String(day||data.day||''),v=>{if(saving.current)return;loadSequence.current++;setDay(v);choose('');},data.days.length?data.days.map(d=>[String(d),iso(d)]):[['','No issued days']]),btn('Refresh',refresh,busy)),
- tab==='WIP'&&card('Issued-day work in progress',input('Search lot, fabric, colour, jet or manual lot',search,editSearch),search.trim()?el(ProductionResults,{query:search,scope:'mes',onSelect:showMatch,renderLot:hit=>hit.day===data.day&&ref===hit.ref?fields(store&&btn('Lot making',()=>setTab('Lot making')),dye&&btn('Batch times',()=>setTab('Batch times'))):null}):table(['Lot / jet','Fabric / colour','KG','Greige In-house Date','Stage','Late'],lots.map(l=>[l.ref,l.ref+' / '+l.mc,l.fabric+' / '+l.colour,l.kg,l.trace?.date||'Not recorded',l.stage,l.late?'LATE':'—']))),
- tab==='Greige receipts'&&card('Greige in-house',fields(select('Type',receipt.type,v=>rf('type',v),[['RECEIVED','RECEIVED'],['EXPECTED','EXPECTED']]),...Object.entries(receiptFields).map(([k,title])=>input(title,receipt[k],v=>rf(k,v),k==='date'?'date':['kg','rolls','widthMm','gsm'].includes(k)?'number':'text',k==='date'&&receipt.type==='RECEIVED'?todayISO():undefined)),select('Source',receipt.source,v=>rf('source',v),[['OWN KNITTING','OWN KNITTING'],['SUPPLIER','SUPPLIER']])),btn('Save receipt',saveReceipt,busy),table(['Date','Type','Fabric','KG','Allocated KG','Status / action'],data.receipts.map(r=>[r.id,r.date,r.type,r.fabric,r.kg,r.used,r.void?'Taken out':el('button',{className:'btn outline',disabled:busy||r.used>0,onClick:()=>{if(window.confirm('Take this receipt out? History is retained.'))save('/receipt/void',{id:r.id});}},'Take out')]))),
+ const open=(lotRef,next)=>{choose(lotRef);setTab(next);};
+ const enableTrace=async()=>{if(await confirm({title:'Turn on the greige trace check?',yes:'Turn on',text:'Every new lot will need a greige receipt before it can be marked as made. Lots already made are not changed.'}))save('/settings',{enabled:true});};
+ const removeReceipt=async row=>{if(await confirm({title:'Take this receipt out?',yes:'Take out',danger:true,text:[row.fabric,row.kg+' KG',displayDate(row.date)].filter(Boolean).join(' · ')+'. Its history is kept.'}))save('/receipt/void',{id:row.id});};
+ return el('div',{className:'col gap12'},error&&el('p',{role:'alert',className:'clean-alert'},error),(note||busy)&&el('p',{role:'status',className:'small'},busy?'Saving…':note),
+ el('div',{className:'row wrap gap12',style:{alignItems:'end'}},
+   select('Issued day',String(day||data.day||''),v=>{if(saving.current)return;loadSequence.current++;setDay(v);choose('');},data.days.length?data.days.map(d=>[String(d),iso(d)]):[['','No issued days']]),
+   btn('Refresh',refresh,busy,'outline'),
+   !data.enabled&&plan&&el('details',{className:'grow'},el('summary',null,'Greige trace check is off'),
+     el('div',{className:'row wrap gap8 mt8'},el('span',{className:'small'},'Record the greige receipts and check the lots already made before you turn it on.'),btn('Turn on',enableTrace,busy,'outline')))),
+ el('div',{className:'tabs-row',role:'group','aria-label':'MES records'},...tabs.map(x=>el('button',{type:'button',key:x,'aria-pressed':x===tab,className:'tab-btn'+(x===tab?' on':''),onClick:()=>setTab(x)},x==='WIP'?'Work in progress':x))),
+ tab==='WIP'&&card('Work in progress',input('Search lot, fabric, colour, machine or manual lot',search,editSearch),search.trim()?el(ProductionResults,{query:search,scope:'mes',onSelect:showMatch,renderLot:hit=>hit.day===data.day&&ref===hit.ref?actions(store&&btn('Lot making',()=>setTab('Lot making'),false,'outline'),dye&&btn('Batch times',()=>setTab('Batch times'),false,'outline')):null}):
+   table(['Lot','Machine','Fabric and colour','KG','Greige in-house','Stage',...(store||dye?['']:[])],lots.map(l=>[l.ref,l.ref,l.mc,l.fabric+' · '+l.colour,l.kg,l.trace?.date||'Not recorded',el('span',null,l.stage,l.late&&el('span',{className:'badge warn',style:{marginLeft:6}},'Late')),
+     ...(store||dye?[el('div',{className:'row gap4'},store&&el('button',{type:'button',className:'btn outline sm','aria-label':'Lot making '+l.ref,onClick:()=>open(l.ref,'Lot making')},'Lot making'),dye&&el('button',{type:'button',className:'btn outline sm','aria-label':'Batch times '+l.ref,onClick:()=>open(l.ref,'Batch times')},'Times'))]:[])]),'No lot is issued for this day.')),
+ tab==='Greige receipts'&&card('Greige in-house',fields(select('Type',receipt.type,v=>rf('type',v),TYPES),...Object.entries(receiptFields).map(([k,title])=>input(title,receipt[k],v=>rf(k,v),k==='date'?'date':['kg','rolls','widthMm','gsm'].includes(k)?'number':'text',k==='date'&&receipt.type==='RECEIVED'?todayISO():undefined)),select('Source',receipt.source,v=>rf('source',v),SOURCES)),actions(btn(busy?'Saving receipt…':'Save receipt',saveReceipt,busy)),table(['Date','Type','Fabric','KG','Allocated KG',''],data.receipts.map(r=>[r.id,r.date,nameOf(TYPES,r.type),r.fabric,r.kg,r.used,r.void?'Taken out':r.used>0?'In use':el('button',{type:'button',className:'btn outline sm',disabled:busy,onClick:()=>removeReceipt(r)},'Take out')]))),
  tab==='Lot making'&&card('Lot making',fields(select('Issued lot',ref,choose,options)),lotEditor),
- tab==='Batch times'&&card('Batch start / end',fields(select('Issued lot',ref,choose,options),input('Batch start',start,setStart,'datetime-local'),input('Batch end',end,setEnd,'datetime-local'),input('Exception / correction reason',reason,setReason)),btn('Save batch times',()=>save('/batch',{day:data.day,ref,start,end,reason}),busy||!ref)),
+ tab==='Batch times'&&card('Batch start / end',fields(select('Issued lot',ref,choose,options),input('Batch start',start,setStart,'datetime-local'),input('Batch end',end,setEnd,'datetime-local'),input('Exception / correction reason',reason,setReason)),actions(btn(busy?'Saving batch times…':'Save batch times',()=>save('/batch',{day:data.day,ref,start,end,reason}),busy||!ref))),
  tab==='Batch times'&&selected?.batch?.end&&card('Machine cleaning',
    selected.batch.cleaned_at ? el('p',null,`Completed ${formatDate(selected.batch.cleaned_at,true)} · ${selected.batch.cleaning_evidence}`) :
-     fields(input('Cleaning completed at',cleanTime,setCleanTime,'datetime-local'),input('Cleaning record reference',cleanEvidence,setCleanEvidence),
-       btn('Record cleaning',()=>save('/cleaning',{day:data.day,ref,time:cleanTime,evidence:cleanEvidence}),busy||!cleanTime||!cleanEvidence.trim()))),
+     fields(input('Cleaning completed at',cleanTime,setCleanTime,'datetime-local'),input('Cleaning record reference',cleanEvidence,setCleanEvidence)),
+   !selected.batch.cleaned_at&&actions(btn('Record cleaning',()=>save('/cleaning',{day:data.day,ref,time:cleanTime,evidence:cleanEvidence}),busy||!cleanTime||!cleanEvidence.trim()))),
  tab==='Jets'&&card('Machine status',
    data.machineStatus?.counts?.Unknown>0 && el('details',null,
      el('summary',null,'Record available machines'),
@@ -150,20 +171,20 @@ export function MesPage({user,route}){
      fields(...data.machineStatus.machines.filter(m=>m.state==='Unknown').map(m=>
        el('label',{key:m.name,className:'row gap8'},el('input',{type:'checkbox',checked:available.includes(m.name),disabled:busy,
          onChange:e=>setAvailable(e.target.checked?[...available,m.name]:available.filter(x=>x!==m.name))}),m.name))),
-     btn('Record selected as available',()=>save('/jet',{action:'initialize',machines:available},()=>setAvailable([])),busy||!available.length)),
+     actions(btn('Record selected as available',()=>save('/jet',{action:'initialize',machines:available},()=>setAvailable([])),busy||!available.length))),
 
    fields(select('Machine',mc,setMc,[['','Select machine'],...data.machines.map(m=>[m,m])]),
      input('Time (blank = now)',jetTime,setJetTime,'datetime-local'),input('Reason',jetReason,setJetReason)),
-   el('div',{className:'row gap8'},
+   actions(
      btn('Jet down',()=>save('/jet',{mc,time:jetTime,reason:jetReason,action:'down'}),busy||!mc),
-     btn('Jet up',()=>save('/jet',{mc,time:jetTime,action:'up'}),busy||!mc),
-     btn('Confirm available',()=>save('/jet',{mc,action:'available'}),busy||!mc)),
+     btn('Jet up',()=>save('/jet',{mc,time:jetTime,action:'up'}),busy||!mc,'outline'),
+     btn('Confirm available',()=>save('/jet',{mc,action:'available'}),busy||!mc,'outline')),
    table(['Machine','Current status','Evidence'],(data.machineStatus?.machines||[]).map(machine=>
      [machine.name,machine.name,machine.state==='Unknown'?'Not recorded':machine.state,machine.reason||machine.availabilityEvidence||'—'])),
-   table(['Machine','Down from','Up at','Reason'],data.jets.map(j=>[j.id,j.mc,j.start,j.end||'DOWN',j.reason]))),
+   table(['Machine','Down from','Up at','Reason'],data.jets.map(j=>[j.id,j.mc,j.start,j.end||'Still down',j.reason]))),
  tab==='MES events'&&card('MES events',
-   data.eventPages>1&&fields(btn('Previous',()=>setEventsPage(data.eventPage-1),data.eventPage<=1),
-     data.eventPage+' / '+data.eventPages,btn('Next',()=>setEventsPage(data.eventPage+1),data.eventPage>=data.eventPages)),
+   data.eventPages>1&&actions(btn('Previous',()=>setEventsPage(data.eventPage-1),data.eventPage<=1,'outline'),
+     data.eventPage+' / '+data.eventPages,btn('Next',()=>setEventsPage(data.eventPage+1),data.eventPage>=data.eventPages,'outline')),
    table(['When','Person','Event','Lot','Detail'],data.events.map(e=>[e.id,e.at,e.actor,e.kind,e.ref,e.detail])))
  );
 }

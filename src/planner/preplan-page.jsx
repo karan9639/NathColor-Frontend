@@ -1,3 +1,4 @@
+import { useEntrySelection } from '../hooks/use-entry-state.js';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -5,6 +6,7 @@ import { Field, Input, Select, Textarea } from '@/components/ui/field';
 import { useUrlSearch } from '../hooks/use-workspace-query.js';
 import { exportRowsToXlsx } from '../utils/spreadsheet.js';
 import { todayISO } from '../utils/plant-date.js';
+import { OrderHold } from '@/components/planning/hold-dialog';
 
 const tones = { planned: 'good', moved: 'crit', production: 'info', booked: 'good', partial: 'warn', saved: 'info', failed: 'crit', jobcard: 'info', issued: 'info', closed: 'good', held: 'warn', missing: 'warn', unallocated: 'warn' };
 const checks = { new: ['New', 'good'], update: ['Change', 'info'], unchanged: ['Already saved', ''], duplicate: ['Duplicate', ''], conflict: ['Conflict', 'crit'], invalid: ['Invalid', 'crit'],
@@ -221,21 +223,20 @@ function EditDialog({ row, request, onClose, onSaved, formatDate }) {
 const openMove = row => !!row?.moved && !row.moved.approved && !row.moved.reviewed;
 const unmapped = row => row.lots?.find(lot => lot.stock === 'Not mapped')?.fabric;
 const picked = row => ({ name: row.oid || (row.so ? 'SO ' + row.so : ''), state: row.state, moved: row.moved, reason: row.reason });
-const bulkTitles = { day: 'Set DYE ON date', clearDay: 'Clear DYE ON date', first: 'Mark FIRST', notFirst: 'Remove FIRST', details: 'Update note', hold: 'Put on hold', release: 'Release from hold', approve: 'Approve new dates', review: 'Clear reviewed date changes', remove: 'Remove from Pre-plan' };
+const bulkTitles = { day: 'Set DYE ON date', clearDay: 'Clear DYE ON date', first: 'Mark FIRST', notFirst: 'Remove FIRST', details: 'Update note', approve: 'Approve new dates', review: 'Clear reviewed date changes', remove: 'Remove from Pre-plan' };
 function BulkDialog({ action, selected, request, onClose, onSaved, formatDate, initialReason = '' }) {
   const [day, setDay] = useState(''), [reason, setReason] = useState(initialReason), [note, setNote] = useState('');
   const dated = action === 'approve' || action === 'review', open = [...selected].filter(([, row]) => openMove(row)), chosen = dated ? open : [...selected];
-  const ids = chosen.map(([id]) => id), orders = chosen.map(([, row]) => row.name).filter(Boolean), holding = action === 'hold' || action === 'release';
+  const ids = chosen.map(([id]) => id);
   const run = async () => {
     if (action === 'remove') return request('/api/preplan/delete', { ids, orders:Object.fromEntries(chosen.map(([id, row]) => [id, row.name])), note: reason });
-    if (holding) return request('/api/holds/' + action, { ids: orders, why: reason });
     if (action === 'approve') { const result = await request('/api/preplan/amend/bulk', { note: reason, items: open.map(([id, { moved }]) => ({ id, fixed: moved.fixed, day: moved.proposed })) }); return result.ok ? { ...result, message: `${plural(result.approved || 0, 'new date')} approved.` } : result; }
     if (action === 'review') { const result = await request('/api/preplan/review', { ids }); return result.ok ? { ...result, message: `${plural(result.n || 0, 'date change')} cleared.` } : result; }
     const set = action === 'day' ? { day } : action === 'clearDay' ? { clearDay: true } : action === 'first' ? { first: true } : action === 'notFirst' ? { first: false } : { ...(note ? { note } : {}) };
     return request('/api/preplan/bulk', { ids, set, reason });
   };
   const saving = useSave(() => run(), onSaved);
-  const needsReason = ['clearDay', 'hold', 'remove', 'day', 'approve'].includes(action), ready = action === 'day' ? day && reason.trim() : needsReason ? reason.trim() : action === 'details' ? note.trim() : action === 'release' ? orders.length : true;
+  const needsReason = ['clearDay', 'remove', 'day', 'approve'].includes(action), ready = action === 'day' ? day && reason.trim() : needsReason ? reason.trim() : action === 'details' ? note.trim() : true;
   return <Dialog open title={bulkTitles[action]} description={plural(ids.length, 'order') + ' selected'} closeDisabled={saving.busy} onOpenChange={open => !open && onClose()}
     footer={<><Button variant="outline" disabled={saving.busy} onClick={onClose}>Cancel</Button><Button variant={action === 'remove' ? 'danger' : 'primary'} loading={saving.busy} disabled={!ready} onClick={() => saving.save()}>{saving.busy ? 'Saving and updating the plan…' : bulkTitles[action]}</Button></>}>
     <div className="flex flex-col gap-3">
@@ -244,7 +245,6 @@ function BulkDialog({ action, selected, request, onClose, onSaved, formatDate, i
       {action === 'review' && <p className="text-sm">No new date is agreed. A cleared change returns only when the date gets later or the cause changes.</p>}
       {action === 'first' && <p className="text-sm">These orders get the earliest suitable slot. Fixed dates stay.</p>}
       {action === 'remove' && <p className="text-sm">Only the selected Pre-plan priorities will be removed. ERP orders, holds and production records stay in place.</p>}
-      {holding && <p className="text-sm">{plural(orders.length, 'order')} with an Order ID. {action === 'hold' ? 'Held orders leave the plan. Their priority is kept and applies after release.' : 'Released orders return to the plan with their priority.'}</p>}
       {action === 'details' && <><Field label="Note"><Input maxLength={500} value={note} onChange={event => setNote(event.target.value)}/></Field></>}
       {needsReason && <Field label={action === 'approve' ? 'Who agreed the new date' : 'Reason'} required><Input maxLength={300} value={reason} onChange={event => setReason(event.target.value)}/></Field>}
       <Problem>{saving.error}</Problem>
@@ -265,9 +265,10 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
   const search = useUrlSearch(), { params, update } = search, state = params.get('state') || '', kind = params.get('kind') || '', size = [50, 100, 250].includes(Number(params.get('size'))) ? Number(params.get('size')) : 50;
   const query = new URLSearchParams({ owners:user.owners, ...(search.search ? { q: search.search } : {}), ...(state ? { state } : {}), ...(kind ? { kind } : {}), page: String(search.page), size: String(size) }).toString();
   const { data, error, loading, refreshing, reload } = useRead('/api/preplan/list?' + query);
-  const [selected, setSelected] = useState(new Map()), [dialog, setDialog] = useState(null), [planning, setPlanning] = useState(false);
-  const filters = [user.owners, search.search, state, kind].join('|');
-  useEffect(() => setSelected(new Map()), [filters]);
+  const [dialog, setDialog] = useState(null), [planning, setPlanning] = useState(false);
+  const [ticked, setSelected] = useEntrySelection('preplan:picked', () => new Map(), [user.owners, search.search, state, kind].join('|'));
+  // A row on the page may have changed since it was ticked.
+  const selected = useMemo(() => new Map([...ticked].map(([id, row]) => { const now = data?.rows?.find(item => item.id === id); return [id, now ? picked(now) : row]; })), [ticked, data]);
   const canEdit = user.role === 'planner' && data?.canEdit;
   const done = result => {
     setDialog(null); setSelected(new Map());
@@ -296,7 +297,7 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
   const act = (row, action) => { setSelected(new Map([[row.id, picked(row)]])); setDialog({ type: 'bulk', action }); };
   const rows = data?.rows || [], onPage = rows.length > 0 && rows.every(row => selected.has(row.id));
   const toggle = list => setSelected(old => { const next = new Map(old), on = list.every(row => next.has(row.id)); for (const row of list) if (on) next.delete(row.id); else next.set(row.id, picked(row)); return next; });
-  const moving = [...selected.values()].filter(openMove).length;
+  const moving = [...selected.values()].filter(openMove).length, orders = [...new Set([...selected.values()].map(row => row.name).filter(Boolean))];
   const empty = !search.search && !state && !kind;
   return <div className="col gap12 preplan-page">
     <div className="toolbar">
@@ -333,7 +334,7 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
           <td className="small preplan-details" data-label="Status"><span className={'badge ' + (tones[row.state] || '')}>{data.states[row.state] || row.state}</span>{row.reason && <div className="muted">{row.reason}</div>}
             {row.moved?.approved && <div className="tiny muted">New date approved{row.moved.amendment?.by && ' by ' + row.moved.amendment.by}{row.moved.amendment?.note && ': ' + row.moved.amendment.note}</div>}
             {canEdit && openMove(row) && <div className="row wrap gap4 preplan-actions"><button type="button" className="btn primary sm" onClick={() => act(row, 'approve')}>Approve {formatDate(row.moved.proposed, 'dd-mmm')}</button><button type="button" className="btn outline sm" onClick={() => act(row, 'review')}>Clear</button>{unmapped(row) && <a className="btn outline sm" href={'/tools/fabric-mapping?scope=issue&fabric=' + encodeURIComponent(unmapped(row))}>Map fabric</a>}</div>}
-            {canEdit && row.state === 'held' && <div className="preplan-actions"><button type="button" className="btn outline sm" onClick={() => act(row, 'release')}>Release</button></div>}</td>
+            {canEdit && row.state === 'held' && <div className="preplan-actions"><button type="button" className="btn outline sm" aria-haspopup="dialog" onClick={() => setDialog({ type: 'hold', action: 'release', ids: [orderName(row)] })}>Release</button></div>}</td>
           <td className="nowrap" data-label="Planned">{row.from ? <>{formatDate(row.from, 'ddd dd-mmm')}{row.to > row.from && <div className="tiny muted">to {formatDate(row.to, 'ddd dd-mmm')}</div>}{row.slipDay > 0 && <div className="tiny muted">Chemical slip</div>}</> : '—'}</td>
           <td className="small" data-label="Lots"><div><Lots row={row} formatDate={formatDate}/></div></td>
           <td className="small preplan-details" data-label="Note">{[row.merch, row.note].filter(Boolean).join(' · ')}<div className="tiny muted">{formatDate(row.entered, 'dd-mmm')}{row.by && ' · ' + row.by}</div></td>
@@ -346,13 +347,14 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
       {!empty && <div><button type="button" className="btn outline" onClick={() => { search.setDraft(''); update({ q: null, state: null, kind: null, page: null }); }}>Clear filters</button></div>}</section>)}
     {selected.size > 0 && <div className="selbar" role="region" aria-label="Selected orders"><span>{selected.size} selected</span>
       {selected.size < data?.total && <button type="button" className="btn sm ghost" onClick={selectAll}>Select all {data.total}</button>}
-{[['approve', 'Approve dates', moving], ['review', 'Clear date changes', moving], ['hold', 'Hold'], ['release', 'Release'], ['details', 'Note'], ['remove', 'Remove']].map(([action, label, n]) => n === 0 ? null :
-        <button type="button" key={action} className={'btn sm ' + (action === 'remove' ? 'danger' : action === 'approve' ? 'primary' : '')} onClick={() => setDialog({ type: 'bulk', action })}>{label}{n ? ` (${n})` : ''}</button>)}
+{[['approve', 'Approve dates', moving], ['review', 'Clear date changes', moving], ['hold', 'Hold', orders.length], ['release', 'Release', orders.length], ['details', 'Note'], ['remove', 'Remove']].map(([action, label, n]) => n === 0 ? null :
+        <button type="button" key={action} className={'btn sm ' + (action === 'remove' ? 'danger' : action === 'approve' ? 'primary' : '')} onClick={() => setDialog(action === 'hold' || action === 'release' ? { type: 'hold', action, ids: orders } : { type: 'bulk', action })}>{label}{n && n !== selected.size ? ` (${n})` : ''}</button>)}
       <select className="input" aria-label="Change priority" value="" onChange={event => setDialog({ type: 'bulk', action: event.target.value })}><option value="" disabled>Change priority…</option><option value="day">Set DYE ON date</option><option value="clearDay">Clear DYE ON date</option><option value="first">FIRST on</option><option value="notFirst">FIRST off</option></select>
       <button type="button" className="btn sm ghost" onClick={() => setSelected(new Map())}>Clear selection</button></div>}
     {dialog?.type === 'import' && <ImportDialog request={request} upload={upload} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
     {dialog?.type === 'add' && <AddDialog request={request} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
     {dialog?.type === 'edit' && <EditDialog key={dialog.row.id} row={dialog.row} request={request} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
+    {dialog?.type === 'hold' && <OrderHold ids={dialog.ids} action={dialog.action} onClose={() => setDialog(null)} onSaved={() => { setSelected(new Map()); refresh(); }}/>}
     {dialog?.type === 'bulk' && <BulkDialog action={dialog.action} initialReason={dialog.reason} formatDate={formatDate} selected={selected} request={request} onClose={() => setDialog(null)} onSaved={done}/>}
   </div>;
 }
