@@ -14468,6 +14468,23 @@ function Jr(props) {
   }
   return i(MachineSettingsPage,props);
 }
+// Shows the saved share as a percentage. What is being typed stays as typed, so 12.5 can be entered; "" = nothing valid yet.
+function MinLoadInput({ value, disabled, onChange }) {
+  const [text, setText] = Z(null);
+  return i("input", {
+    class: "input",
+    inputMode: "decimal",
+    disabled,
+    "aria-label": "Min machine load %",
+    value: text ?? (value === "" || value == null ? "" : String(Math.round(value * 1e4) / 100)),
+    onInput: (e) => {
+      const typed = e.currentTarget.value, pct = Number(typed);
+      setText(typed);
+      onChange(typed.trim() === "" || !Number.isFinite(pct) ? "" : Math.round(pct * 100) / 1e4);
+    },
+    onBlur: () => setText(null),
+  });
+}
 function MachineSettingsPage({ user: p }) {
   let a = u(),
     { data: o, reload: r, error: readError } = zp(),
@@ -14488,7 +14505,7 @@ function MachineSettingsPage({ user: p }) {
     f = async () => {
       const settings = Object.fromEntries(Object.entries(n).map(([key, value]) =>
         [key, typeof value === "string" && typeof o.settings[key] === "number" && value !== "" ? Number(value) : value]));
-      if (!(settings.minLoad >= 0.45 && settings.minLoad <= 1)) return a("Set minimum machine load between 45% and 100%.", "err", 8000);
+      if (typeof settings.minLoad !== "number" || !(settings.minLoad >= 0 && settings.minLoad <= 1)) return a("Set minimum machine load between 0% and 100%.", "err", 8000);
       let w = await L("/api/masters/settings", { settings });
       if (!w.ok) return a(w.error, "err", 8000);
       a("Settings saved - plan refreshed", "ok");
@@ -14738,34 +14755,12 @@ function MachineSettingsPage({ user: p }) {
                       N,
                       {
                         label: "Min machine load %",
-                        hint: "Target for every batch. A small lot with no matching club runs alone on J-1 to J-6",
-                        children: i(
-                          "input",
-                          {
-                            class: "input",
-                            inputMode: "decimal",
-                            disabled: h,
-                            type: "number",
-                            min: 45,
-                            max: 100,
-                            step: 1,
-                            value:
-                              n.minLoad === ""
-                                ? ""
-                                : Math.round((n.minLoad ?? 0.6) * 100),
-                            onInput: (w) =>
-                              l(
-                                "minLoad",
-                                w.target.value === ""
-                                  ? ""
-                                  : Math.round(Number(w.target.value)) / 100,
-                              ),
-                          },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
+                        hint: "Any value from 0 to 100. Every batch must reach it; 0 = no minimum. Fuller compatible batches are still preferred. A small lot with no matching club runs alone on J-1 to J-6",
+                        children: i(MinLoadInput, {
+                          value: n.minLoad,
+                          disabled: h,
+                          onChange: (w) => l("minLoad", w),
+                        }),
                       },
                       void 0,
                       !1,
@@ -18258,7 +18253,7 @@ function Rpv({ pv: p, stale: a, onClose: o }) {
                         row("- held by a rule conflict", "conflicts", "", !1),
                         row("Last day of the plan", "lastDay", "", !1),
                         row("Average machine load", "load", " %", !0),
-                        row("Batches under 60% load", "below60", "", !1),
+                        row("Batches under the minimum load in Settings", "belowMin", "", !1),
                         row("Batches on J-1 to J-6", "small", "", !1),
                         row("Orders finishing after delivery", "late", "", !1),
                         row("Days late, all orders together", "lateDays", "", !1),
