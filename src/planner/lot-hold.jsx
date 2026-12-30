@@ -46,6 +46,7 @@ export function HeldLots({ plan, date, ...actions }) {
     <h3>Lots on hold ({plan.machineHolds.length})</h3>
     {plan.machineHolds.map(lot => { const held = { ...lot, releaseDate: lot.release ? date(lot.release, 'iso') : '' }; return <div key={lot.key} className="row wrap gap8">
       <div className="grow"><strong>{lot.ref || 'Lot'}</strong> · {lot.orders?.join(', ')} {lot.kg && '· ' + Math.round(lot.kg * 10) / 10 + ' KG'}
+        {lot.cust && <div className="small">{[lot.cust, lot.fabric, lot.colour].filter(Boolean).join(' · ')}</div>}
         <div className="small muted">{[lot.note, lot.release ? 'Release Date ' + date(lot.release) : 'Until released'].filter(Boolean).join(' · ')}</div></div>
       <LotHold {...actions} lot={held} plan={plan} action="change"/><LotHold {...actions} lot={held} plan={plan} action="release"/>
     </div>; })}

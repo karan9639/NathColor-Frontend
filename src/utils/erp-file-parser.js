@@ -4,8 +4,6 @@ import { parseU3StockTable } from './u3-ledger.js';
 import { normalizePlanningSheet } from './knitting.js';
 import { printedOpeningFromDate, printedReportStamp } from './report-as-of.js';
 
-export const FILE_EXTENSIONS = '.html,.htm,.xls,.xlsx';
-
 export function reportHeaders(def) {
   if (def.backend === 'orderbook') return ['ORDER ID', 'CUSTOMER NAME'];
   if (def.backend === 'dyeing') return ['Dyeing Schedule No.', 'Order ID'];

@@ -10,9 +10,6 @@ const totalName = name => /^(?:ZZ\.?\s*)?(?:GRAND\s+)?(?:SUB\s*)?TOTAL(?:\s+STOC
 const numeric = parseStockNumber;
 const kgStockFields = ['currentstockkg','currentstockkgs','currentstockkilograms','stockkg','stockkgs'];
 const stockField = headings => [...kgStockFields,'currentstock'].find(k=>headings.includes(k));
-export function confirmMissingStockKg(rows, confirmed) {
-  return rows.map(row => confirmed === true && !clean(row.uom) ? {...row,uom:'KGS'} : row);
-}
 export function normalizeU2Rows(records) {
   const rows = [], errors = [];
   records.forEach((row, index) => {

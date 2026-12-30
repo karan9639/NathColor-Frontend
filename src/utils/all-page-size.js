@@ -13,8 +13,3 @@ export function normalizePageSize(value) {
 export function localPageSize(value, rowCount) {
   return isAllPageSize(value) ? Math.max(1, rowCount) : normalizePageSize(value);
 }
-
-export function resetAppliedSearchWhenEmpty(value, reset) {
-  if (!String(value ?? '').trim()) reset();
-  return value;
-}

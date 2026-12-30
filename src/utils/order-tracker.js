@@ -50,14 +50,3 @@ export function getOrderLotEvents(lot) {
   }] : [];
   return [...opened, ...activities, ...closing].sort((a, b) => a.sortTime - b.sortTime);
 }
-
-export function orderTrackingState(info) {
-  if (!info) return 'Not loaded';
-  if (!info.lots?.length) {
-    return info.schedules?.length ? 'Scheduled — no job card imported' : 'Order imported — schedule not imported';
-  }
-  if (info.lots.every(lot => orderLotStatus(lot) === 'Closed')) return 'All imported lots closed';
-  if (info.lots.some(lot => orderLotStatus(lot) === 'In production')) return 'In production';
-  if (info.lots.every(lot => ['Finished', 'Closed'].includes(orderLotStatus(lot)))) return 'Finished';
-  return 'Job cards open';
-}

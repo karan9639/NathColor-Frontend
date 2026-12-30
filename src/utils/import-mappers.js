@@ -13,9 +13,6 @@ function readFields(row) {
         return '';
     };
 }
-export function recordAt(row, ...names) {
-    return !row || typeof row !== 'object' || Array.isArray(row) ? '' : readFields(row)(...names);
-}
 export function asText(value) { return String(value ?? '').trim(); }
 export function asNumber(value) {
     if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;

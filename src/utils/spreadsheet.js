@@ -119,12 +119,6 @@ export async function readHtmlTables(file, signal) {
     }
     return tables;
 }
-export async function zipFile(file) {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const { zipSync } = await import('fflate');
-    const zipped = zipSync({ [file.name]: bytes }, { level: 6 });
-    return new Blob([zipped], { type: 'application/zip' });
-}
 export { toIsoDate } from './erp-date.js';
 export function chunk(items, size) {
     const out = [];

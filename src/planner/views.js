@@ -3,6 +3,7 @@ import { LotHold, LotHoldDialog, HeldLots } from './lot-hold.jsx';
 import LotSlotActions, { ManualSlots } from './lot-slots.jsx';
 import { OrderHold, holdResult } from '@/components/planning/hold-dialog';
 import HoldRow from './hold-row.jsx';
+import { HoldsFilter, NoHoldFound, filterHolds, useHoldsFilter } from './holds-filter.jsx';
 import { ExpandableDetails } from '../components/ui/expandable-details.jsx';
 import { todayISO, nowLocalDateTime } from '../utils/plant-date.js';
 import { pendencyUploadBody } from '../utils/pendency-upload-body.js';
@@ -3517,7 +3518,7 @@ function Bi({ lotRef: p, user: a, onClose: o, physicalLot, issued }) {
                   {
                     class: "col gap16",
                     children: [
-                      r.openingHold && i(V, { kind: "warn", children: ["Held: ", r.openingHold, ". Not issuable until the existing Job Card is reconciled (sync the latest Open Job Cards)."] }),
+                      r.openingHold && i(V, { kind: "warn", children: ["Data check, not a hold: ", r.openingHold, " The lot can be issued after the record is corrected and the reports are uploaded again."] }),
                       r.ref && !physicalLot && i(LotStock, { lotRef:r.ref, useRead:B, canEdit:a.role==="planner", request:L, confirm:stockConfirm, notify:C, toast:stockToast, Drawer:wi }),
                       i(
                         "div",
@@ -3799,7 +3800,7 @@ function ep({ line: p, user: a, onClose: o }) {
                 this,
               ),
             a.role === "planner" &&
-              (p.hold || p.status === "On hold") &&
+              p.hold &&
               i(
                 U,
                 { kind: "primary", onClick: m, disabled:!!p.holdEligibility?.release, title:p.holdEligibility?.release, children: "Release" },
@@ -3809,7 +3810,7 @@ function ep({ line: p, user: a, onClose: o }) {
                 this,
               ),
             a.role === "planner" &&
-              !p.hold && p.status !== "On hold" &&
+              !p.hold &&
               p.scope &&
               i(
                 U,
@@ -4910,7 +4911,7 @@ function ro({ c: p, compact: a, onOpen: o }) {
             ),
           p.rules && p.rules.length > 0 &&
             i("div", { class: "tagline rule-tag", title: "Rules: " + p.ruleTxt, children: "RULE " + p.rules.join(", ") }),
-          p.opHold && i("div", { class: "tagline held-tag", title: "Held: existing Job Card reconciliation - not issuable until resolved", children: "HELD" }),
+          p.opHold && i("div", { class: "tagline held-tag", title: "Data check: not issuable until the record is corrected", children: "DATA CHECK" }),
           (p.prePlan || (!p.lk && p.tag?.startsWith("PRE-PLAN"))) &&
             i(
               "div",
@@ -8290,12 +8291,16 @@ function dr({ user: p }) {
     [v, c] = useEntryState("holds:tab", p.role === "merch" ? "req" : "hold"),
     [d, h] = Z(null),
     [picked, f] = useEntryState("holds:picked", new Set()),
+    find = useHoldsFilter(),
     t = p.role === "planner";
   if (!r) return i(T, { read: { error: readError, reload: n } }, void 0, !1, void 0, this);
-  const l = new Set(r.rows.filter((z) => picked.has(z.id)).map((z) => z.id));
-  let g = r.rows.filter((z) => z.hold === "Y"),
+  const onHold = r.rows.filter((z) => z.hold === "Y"), heldLots = r.batches?.machineHolds || [];
+  const shownLots = filterHolds(heldLots, find.filter);
+  let g = filterHolds(onHold, find.filter),
     m = r.rows.filter((z) => z.hold !== "Y"),
     b = r.requests.filter((z) => z.status === "open"),
+    // A row that the filters hide is never released with the ones on show.
+    l = new Set(g.filter((z) => picked.has(z.id)).map((z) => z.id)),
     J = async (z, y) => {
       if (deciding) return;
       setDeciding(z.id + (y ? "hold" : "reject"));
@@ -8350,6 +8355,7 @@ function dr({ user: p }) {
       { h: "Colour", r: (z) => (z.info ? z.info.colour : "") },
       { h: "Qty to dye", r: (z) => (z.info ? z.info.qty : "") },
       { h: "Reason", cls: "wrap", r: (z) => z.why },
+      { h: "Kind", cls: "wrap", r: (z) => i("span", { class: "small", children: r.types?.[z.type] || "" }) },
       {
         h: "Held on",
         r: (z) =>
@@ -8382,7 +8388,7 @@ function dr({ user: p }) {
           z.info
             ? i(
                 "span",
-                { class: "small", children: z.info.status },
+                { class: "small", children: [z.info.status, z.idle && i("div", { class: "muted", children: "Nothing left to plan" })] },
                 void 0,
                 !1,
                 void 0,
@@ -8470,7 +8476,7 @@ function dr({ user: p }) {
                     value: v,
                     onChange: c,
                     options: [
-                      ["hold", `On hold (${g.length + (r.batches?.machineHolds.length || 0)})`],
+                      ["hold", `On hold (${onHold.length + heldLots.length})`],
                       ["other", `Priority / own swatch (${m.length})`],
                       [
                         "req",
@@ -8514,7 +8520,8 @@ function dr({ user: p }) {
           void 0,
           this,
         ),
-        v === "hold" && t && i(HeldLots, { plan: r.batches, date: I, request: L, refresh: C }),
+        v === "hold" && i(HoldsFilter, { find, rows: onHold, lots: heldLots, types: r.types, shown: g.length + shownLots.length }),
+        v === "hold" && t && i(HeldLots, { plan: { ...r.batches, machineHolds: shownLots }, date: I, request: L, refresh: C }),
         v === "hold" &&
           i(
             "div",
@@ -8533,8 +8540,8 @@ function dr({ user: p }) {
                     S,
                     {
                       icon: "hold",
-                      title: "Nothing on hold",
-                      children:
+                      title: find.active ? shownLots.length ? "No order hold matches" : "No hold matches" : "Nothing on hold",
+                      children: find.active ? !shownLots.length && i(NoHoldFound, { q: find.filter.q, canCheck: t }) :
                         "Select order lines on Orders or Lots and click Hold.",
                     },
                     void 0,
@@ -18961,9 +18968,9 @@ function OwnerExceptions({ex,busy,onSync}) {
   const cards=x=>(Array.isArray(x.jobCards)?x.jobCards:String(x.jobCards||"").split(",")).map(v=>String(v).trim()).filter(Boolean).join(", ");
   return i("div",{class:"col gap8 owner-exceptions",role:"region","aria-label":"Planning exceptions",children:[
     held.length>0&&i("div",{class:"simple-review exception-held",children:[
-      i("strong",{children:`${ex.heldOrders||held.length} order${(ex.heldOrders||held.length)===1?"":"s"} held - existing Job Card reconciliation`}),
+      i("strong",{children:`${ex.heldOrders||held.length} order${(ex.heldOrders||held.length)===1?" needs a data check":"s need a data check"}`}),
       i("div",{class:"small",children:"Eligible lots can proceed. Correct the listed records in ERP and re-plan to include them."}),
-      i("details",{class:"clean-details",children:[i("summary",{children:"Show held orders and reasons"}),
+      i("details",{class:"clean-details",children:[i("summary",{children:"Show the orders and reasons"}),
         i("ul",{class:"exception-list",children:held.slice(0,150).map(h=>i("li",{children:[i("b",{children:h.orderId}),i("span",{children:" - "+(h.reasons||[]).join("; ")})]},h.orderId))}),
         held.length>150&&i("div",{class:"tiny muted",children:`+${held.length-150} more (search the order on Plan)`})]}),
       i("div",{class:"row wrap gap8",children:[i(U,{kind:"outline",disabled:!!busy,onClick:onSync,children:busy==="sync"?"Syncing...":"Sync latest Open Job Cards"}),i("span",{class:"tiny muted",children:"Import the latest complete Open Job Cards in ERP Imports first, then sync."})]})

@@ -27,10 +27,6 @@ function printedTime(value) {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
-// Consume only the report heading. A transaction date, monthly SUMMARY calendar
-// or file modification timestamp cannot establish when balances were measured.
-export const printedReportAsOf = preamble => printedReportStamp(preamble).reportAsOf;
-
 export function printedOpeningFromDate(preamble) {
   const cells = preamble.flat().map(value=>String(value??'').trim()).filter(Boolean);
   for (const [i,cell] of cells.entries()) {

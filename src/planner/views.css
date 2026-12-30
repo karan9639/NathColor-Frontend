@@ -846,3 +846,5 @@ table.gs-t tr.gs-tot td{background:var(--surface-2);border-top:2px solid var(--h
 .planner-root .file-choice{position:relative;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .planner-root .file-choice input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .planner-root .file-choice:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.planner-root input.holds-search{flex:1 1 100%}
+.planner-root select.holds-select{flex:1 1 150px;width:150px;min-width:0;max-width:none}
