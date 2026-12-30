@@ -14488,6 +14488,7 @@ function MachineSettingsPage({ user: p }) {
     f = async () => {
       const settings = Object.fromEntries(Object.entries(n).map(([key, value]) =>
         [key, typeof value === "string" && typeof o.settings[key] === "number" && value !== "" ? Number(value) : value]));
+      if (!(settings.minLoad >= 0.45 && settings.minLoad <= 1)) return a("Set minimum machine load between 45% and 100%.", "err", 8000);
       let w = await L("/api/masters/settings", { settings });
       if (!w.ok) return a(w.error, "err", 8000);
       a("Settings saved - plan refreshed", "ok");
@@ -14535,7 +14536,7 @@ function MachineSettingsPage({ user: p }) {
                     size: "sm",
                     kind: "ghost",
                     onClick: () => {
-                      v(JSON.parse(JSON.stringify(o.settings))), d(!1);
+                      (v(JSON.parse(JSON.stringify(o.settings))), d(!1));
                     },
                     children: "Undo",
                   },
@@ -14744,9 +14745,21 @@ function MachineSettingsPage({ user: p }) {
                             class: "input",
                             inputMode: "decimal",
                             disabled: h,
-                            type:"number",min:60,max:100,value: Math.round(Math.max(n.minLoad||0,0.6) * 100),
+                            type: "number",
+                            min: 45,
+                            max: 100,
+                            step: 1,
+                            value:
+                              n.minLoad === ""
+                                ? ""
+                                : Math.round((n.minLoad ?? 0.6) * 100),
                             onInput: (w) =>
-                              l("minLoad", b(w.target.value) / 100),
+                              l(
+                                "minLoad",
+                                w.target.value === ""
+                                  ? ""
+                                  : Math.round(Number(w.target.value)) / 100,
+                              ),
                           },
                           void 0,
                           !1,
@@ -14759,14 +14772,128 @@ function MachineSettingsPage({ user: p }) {
                       void 0,
                       this,
                     ),
-                    i("label",{class:"row gap8",children:[i("input",{type:"checkbox",checked:n.verifiedAutoMax===true,disabled:h,onChange:w=>l("verifiedAutoMax",w.target.checked)}),"The automatic maximum below is verified for every machine without an entered Machine Master maximum (no per-machine approval)"]}),
-                    i("label",{class:"col gap4",children:["Max automatic machine load % (100 to 200). Used only when it saves a batch; a machine never goes past an entered Machine Master maximum load.",i("input",{type:"number",min:100,max:200,step:1,class:"input",style:{maxWidth:120},"aria-label":"Max automatic machine load %",value:Math.round((n.autoMaxLoad||1.1)*100),disabled:h,onInput:w=>l("autoMaxLoad",Math.min(200,Math.max(100,Number(w.target.value)||110))/100)})]}),
-                    i("label",{class:"row gap8",children:[i("input",{type:"checkbox",checked:n.wholeLotAnyLoad===true,disabled:h,onChange:w=>l("wholeLotAnyLoad",w.target.checked)}),"Existing lot that reaches the load nowhere: use the smallest machine that takes it"]}),
-                    i("label",{class:"row gap8",children:[i("input",{type:"checkbox",checked:n.mixedBath!==false,disabled:h,onChange:w=>l("mixedBath",w.target.checked)}),"Mixed bath: fill an existing physical lot's batch with whole fresh orders of the same club (fabric, colour, process and club rules). Each keeps its own lot, Job Cards and greige; Lot Making records the new lot."]}),
-                    i("label",{class:"row gap8",children:[i("input",{type:"checkbox",checked:n.autoSplitFresh===true,disabled:h,onChange:w=>l("autoSplitFresh",w.target.checked)}),"Fresh order larger than every compatible machine: divide it into balanced batches automatically (otherwise approve under Oversized fresh requirements). Existing physical lots are never divided."]}),
-                    i("label",{class:"col gap4",children:["Least load for a small lot that would miss its date, on an idle larger machine (%). 0 = always the normal load.",i("input",{type:"number",min:0,max:60,step:1,class:"input",style:{maxWidth:120},value:Math.round((n.lateLotLoad||0)*100),disabled:h,onInput:w=>l("lateLotLoad",Math.min(60,Math.max(0,Number(w.target.value)||0))/100)})]}),
-                    ...[["allowDarkNavy","BLACK · Dark navy"],["allowLightGrey","WHITE · Light grey"],["allowCream","WHITE · Cream"]].map(([key,label])=>
-                      i("label",{class:"row gap8",children:[i("input",{type:"checkbox",checked:n[key]!==false,disabled:h,onChange:w=>l(key,w.target.checked)}),label+" if free"]},key)),
+                    i("label", {
+                      class: "row gap8",
+                      children: [
+                        i("input", {
+                          type: "checkbox",
+                          checked: n.verifiedAutoMax === true,
+                          disabled: h,
+                          onChange: (w) =>
+                            l("verifiedAutoMax", w.target.checked),
+                        }),
+                        "The automatic maximum below is verified for every machine without an entered Machine Master maximum (no per-machine approval)",
+                      ],
+                    }),
+                    i("label", {
+                      class: "col gap4",
+                      children: [
+                        "Max automatic machine load % (100 to 200). Used only when it saves a batch; a machine never goes past an entered Machine Master maximum load.",
+                        i("input", {
+                          type: "number",
+                          min: 100,
+                          max: 200,
+                          step: 1,
+                          class: "input",
+                          style: { maxWidth: 120 },
+                          "aria-label": "Max automatic machine load %",
+                          value: Math.round((n.autoMaxLoad || 1.1) * 100),
+                          disabled: h,
+                          onInput: (w) =>
+                            l(
+                              "autoMaxLoad",
+                              Math.min(
+                                200,
+                                Math.max(100, Number(w.target.value) || 110),
+                              ) / 100,
+                            ),
+                        }),
+                      ],
+                    }),
+                    i("label", {
+                      class: "row gap8",
+                      children: [
+                        i("input", {
+                          type: "checkbox",
+                          checked: n.wholeLotAnyLoad === true,
+                          disabled: h,
+                          onChange: (w) =>
+                            l("wholeLotAnyLoad", w.target.checked),
+                        }),
+                        "Existing lot that reaches the load nowhere: use the smallest machine that takes it",
+                      ],
+                    }),
+                    i("label", {
+                      class: "row gap8",
+                      children: [
+                        i("input", {
+                          type: "checkbox",
+                          checked: n.mixedBath !== false,
+                          disabled: h,
+                          onChange: (w) => l("mixedBath", w.target.checked),
+                        }),
+                        "Mixed bath: fill an existing physical lot's batch with whole fresh orders of the same club (fabric, colour, process and club rules). Each keeps its own lot, Job Cards and greige; Lot Making records the new lot.",
+                      ],
+                    }),
+                    i("label", {
+                      class: "row gap8",
+                      children: [
+                        i("input", {
+                          type: "checkbox",
+                          checked: n.autoSplitFresh === true,
+                          disabled: h,
+                          onChange: (w) =>
+                            l("autoSplitFresh", w.target.checked),
+                        }),
+                        "Fresh order larger than every compatible machine: divide it into balanced batches automatically (otherwise approve under Oversized fresh requirements). Existing physical lots are never divided.",
+                      ],
+                    }),
+                    i("label", {
+                      class: "col gap4",
+                      children: [
+                        "Least load for a small lot that would miss its date, on an idle larger machine (%). 0 = always the normal load.",
+                        i("input", {
+                          type: "number",
+                          min: 0,
+                          max: 60,
+                          step: 1,
+                          class: "input",
+                          style: { maxWidth: 120 },
+                          value: Math.round((n.lateLotLoad || 0) * 100),
+                          disabled: h,
+                          onInput: (w) =>
+                            l(
+                              "lateLotLoad",
+                              Math.min(
+                                60,
+                                Math.max(0, Number(w.target.value) || 0),
+                              ) / 100,
+                            ),
+                        }),
+                      ],
+                    }),
+                    ...[
+                      ["allowDarkNavy", "BLACK · Dark navy"],
+                      ["allowLightGrey", "WHITE · Light grey"],
+                      ["allowCream", "WHITE · Cream"],
+                    ].map(([key, label]) =>
+                      i(
+                        "label",
+                        {
+                          class: "row gap8",
+                          children: [
+                            i("input", {
+                              type: "checkbox",
+                              checked: n[key] !== false,
+                              disabled: h,
+                              onChange: (w) => l(key, w.target.checked),
+                            }),
+                            label + " if free",
+                          ],
+                        },
+                        key,
+                      ),
+                    ),
                     i(
                       N,
                       {
@@ -14841,11 +14968,29 @@ function MachineSettingsPage({ user: p }) {
                 void 0,
                 this,
               ),
-              i(SchedulingPolicyControls,{settings:n,disabled:h,update:l}),
-              i(PlanningPolicyControls,{settings:n,disabled:h,update:l}),
-              i(EvidencePolicyControls,{settings:n,disabled:h,update:l,request:L}),
-              i(MachineProfiles,{profiles:n.machineOperations,disabled:h,update:value=>l("machineOperations",value),machines:o.machines}),
-              !h&&i(U2WeightEvidence,{request:L}),
+              i(SchedulingPolicyControls, {
+                settings: n,
+                disabled: h,
+                update: l,
+              }),
+              i(PlanningPolicyControls, {
+                settings: n,
+                disabled: h,
+                update: l,
+              }),
+              i(EvidencePolicyControls, {
+                settings: n,
+                disabled: h,
+                update: l,
+                request: L,
+              }),
+              i(MachineProfiles, {
+                profiles: n.machineOperations,
+                disabled: h,
+                update: (value) => l("machineOperations", value),
+                machines: o.machines,
+              }),
+              !h && i(U2WeightEvidence, { request: L }),
               i(
                 "label",
                 {
@@ -15086,7 +15231,10 @@ function MachineSettingsPage({ user: p }) {
                 void 0,
                 this,
               ),
-              i("a",{href:"#/rules",children:"Review brand clubbing policies"}),
+              i("a", {
+                href: "#/rules",
+                children: "Review brand clubbing policies",
+              }),
               i(
                 N,
                 {
@@ -15636,14 +15784,65 @@ function MachineSettingsPage({ user: p }) {
             t: "G. Dyeing scope",
             d: "MTR: kg = metres x width x GSM / 1000 - SQM: kg = SQM x GSM / 1000 - KGS as is - PRS: default pairs per KG, or an exact verified article rule below",
             children: [
-              i(N, { label: "Default pairs per KG for eligible PRS (owner policy: 10 pairs = 1 KG)", children: [
-                i("input", { class: "input", type: "number", min: 1, max: 1000, step: "any", inputMode: "decimal", style: { maxWidth: "140px" },
-                  value: n.prsDefaultPpk ?? 10, "aria-label": "Default pairs per KG for PRS",
-                  onInput: (e) => l("prsDefaultPpk", e.currentTarget.value === "" ? "" : Number(e.currentTarget.value)) }),
-                i("div", { class: "tiny muted", children: "A measured physical KG or a verified article rule below takes precedence. Saving a blank or invalid value is refused." }) ] }),
-              ...[["kgExtraLam", "Extra weight of laminated fabric, metres (%)"], ["kgExtraFab", "Extra weight of other fabric, metres (%)"], ["kgExtraSqm", "Extra weight, square metres (%)"]].map(([key, label]) =>
-                i(N, { label, children: i("input", { class: "input", type: "number", min: 0, max: 50, step: "any", disabled: h, style: { maxWidth: "140px" }, value: n[key] ?? 0,
-                  onInput: (e) => l(key, e.currentTarget.value === "" ? "" : Number(e.currentTarget.value)) }) }, key)),
+              i(N, {
+                label:
+                  "Default pairs per KG for eligible PRS (owner policy: 10 pairs = 1 KG)",
+                children: [
+                  i("input", {
+                    class: "input",
+                    type: "number",
+                    min: 1,
+                    max: 1000,
+                    step: "any",
+                    inputMode: "decimal",
+                    style: { maxWidth: "140px" },
+                    value: n.prsDefaultPpk ?? 10,
+                    "aria-label": "Default pairs per KG for PRS",
+                    onInput: (e) =>
+                      l(
+                        "prsDefaultPpk",
+                        e.currentTarget.value === ""
+                          ? ""
+                          : Number(e.currentTarget.value),
+                      ),
+                  }),
+                  i("div", {
+                    class: "tiny muted",
+                    children:
+                      "A measured physical KG or a verified article rule below takes precedence. Saving a blank or invalid value is refused.",
+                  }),
+                ],
+              }),
+              ...[
+                ["kgExtraLam", "Extra weight of laminated fabric, metres (%)"],
+                ["kgExtraFab", "Extra weight of other fabric, metres (%)"],
+                ["kgExtraSqm", "Extra weight, square metres (%)"],
+              ].map(([key, label]) =>
+                i(
+                  N,
+                  {
+                    label,
+                    children: i("input", {
+                      class: "input",
+                      type: "number",
+                      min: 0,
+                      max: 50,
+                      step: "any",
+                      disabled: h,
+                      style: { maxWidth: "140px" },
+                      value: n[key] ?? 0,
+                      onInput: (e) =>
+                        l(
+                          key,
+                          e.currentTarget.value === ""
+                            ? ""
+                            : Number(e.currentTarget.value),
+                        ),
+                    }),
+                  },
+                  key,
+                ),
+              ),
               i(
                 N,
                 {
@@ -15717,14 +15916,22 @@ function MachineSettingsPage({ user: p }) {
                               void 0,
                               this,
                             ),
-                            i("input",{
-                              class:"input",
-                              disabled:h,
-                              maxLength:300,
-                              value:w.evidence||"",
-                              placeholder:"Conversion master reference",
-                              "aria-label":"Conversion master reference",
-                              onInput:e=>{const evidence=e.currentTarget.value;l("prsItems",n.prsItems.map((item,index)=>index===J?{...item,evidence}:item));}
+                            i("input", {
+                              class: "input",
+                              disabled: h,
+                              maxLength: 300,
+                              value: w.evidence || "",
+                              placeholder: "Conversion master reference",
+                              "aria-label": "Conversion master reference",
+                              onInput: (e) => {
+                                const evidence = e.currentTarget.value;
+                                l(
+                                  "prsItems",
+                                  n.prsItems.map((item, index) =>
+                                    index === J ? { ...item, evidence } : item,
+                                  ),
+                                );
+                              },
                             }),
                             !h &&
                               i(
@@ -16276,26 +16483,58 @@ function MachineSettingsPage({ user: p }) {
                     void 0,
                     this,
                   ),
-                  i(N,{label:"Jobwork lead time (working days)",hint:"Dyeing finishes at least one working day before Required by.",
-                    children:i("input",{class:"input",type:"number",min:1,step:1,disabled:h,value:n.jobworkDays||1,
-                      onInput:w=>l("jobworkDays",b(w.target.value))})}),
-                  i(N,{label:"Check open Job Cards older than (days)",hint:"An older card nobody issued or closed is asked about before it is dyed. 0 = off.",
-                    children:i("input",{class:"input",type:"number",min:0,step:1,disabled:h,value:n.openCardDays??30,
-                      onInput:w=>l("openCardDays",Math.trunc(b(w.target.value)))})}),
-                  !nathSession && i(N, {
-                    label: "Greige check at ISSUE",
-                    hint: "TICK = you tick GREIGE OK per lot on Issue plan; lots NOT READY put their order lines on hold and the day is planned again. ALL GO = every lot goes to the greige store (it marks Greige short at lot making).",
-                    children: i("select", {
+                  i(N, {
+                    label: "Jobwork lead time (working days)",
+                    hint: "Dyeing finishes at least one working day before Required by.",
+                    children: i("input", {
                       class: "input",
+                      type: "number",
+                      min: 1,
+                      step: 1,
                       disabled: h,
-                      value: String(n.greigeTick || "TICK").toUpperCase().startsWith("ALL") ? "ALL GO" : "TICK",
-                      onChange: (w) => l("greigeTick", w.target.value),
-                      children: [
-                        i("option", { value: "TICK", children: "TICK - I tick greige OK" }),
-                        i("option", { value: "ALL GO", children: "ALL GO - every lot goes" }),
-                      ],
+                      value: n.jobworkDays || 1,
+                      onInput: (w) => l("jobworkDays", b(w.target.value)),
                     }),
                   }),
+                  i(N, {
+                    label: "Check open Job Cards older than (days)",
+                    hint: "An older card nobody issued or closed is asked about before it is dyed. 0 = off.",
+                    children: i("input", {
+                      class: "input",
+                      type: "number",
+                      min: 0,
+                      step: 1,
+                      disabled: h,
+                      value: n.openCardDays ?? 30,
+                      onInput: (w) =>
+                        l("openCardDays", Math.trunc(b(w.target.value))),
+                    }),
+                  }),
+                  !nathSession &&
+                    i(N, {
+                      label: "Greige check at ISSUE",
+                      hint: "TICK = you tick GREIGE OK per lot on Issue plan; lots NOT READY put their order lines on hold and the day is planned again. ALL GO = every lot goes to the greige store (it marks Greige short at lot making).",
+                      children: i("select", {
+                        class: "input",
+                        disabled: h,
+                        value: String(n.greigeTick || "TICK")
+                          .toUpperCase()
+                          .startsWith("ALL")
+                          ? "ALL GO"
+                          : "TICK",
+                        onChange: (w) => l("greigeTick", w.target.value),
+                        children: [
+                          i("option", {
+                            value: "TICK",
+                            children: "TICK - I tick greige OK",
+                          }),
+                          i("option", {
+                            value: "ALL GO",
+                            children: "ALL GO - every lot goes",
+                          }),
+                        ],
+                      }),
+                    }),
                 ],
               },
               void 0,
