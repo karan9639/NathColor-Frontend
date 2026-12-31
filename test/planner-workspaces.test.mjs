@@ -4,28 +4,64 @@ import test, { after, before } from 'node:test';
 import { createServer } from 'vite';
 
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
-let vite, nav, menu, plan, approval, fabrics, fill;
+let vite, nav, menu, plan, approval, fabrics, fill, machine, lists, dash;
 before(async () => {
   vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true } });
-  [nav, menu, plan, approval, fabrics, fill] = await Promise.all(['/src/planner/navigation.js', '/src/constants/navigation.js', '/src/planner/issue-plan.jsx', '/src/planner/approval-drawer.jsx', '/src/planner/fabric-issues.jsx', '/src/planner/fill-result.jsx'].map(path => vite.ssrLoadModule(path)));
+  [nav, menu, plan, approval, fabrics, fill, machine, lists, dash] = await Promise.all(['/src/planner/navigation.js', '/src/constants/navigation.js', '/src/planner/issue-plan.jsx', '/src/planner/approval-drawer.jsx', '/src/planner/fabric-issues.jsx', '/src/planner/fill-result.jsx', '/src/planner/machine-plan.jsx', '/src/planner/production-lists.jsx', '/src/components/dashboard/factory-dashboard.jsx'].map(path => vite.ssrLoadModule(path)));
 });
 after(() => vite.close());
 
-test('every planner screen has its own tab in the order of the work, and no second level', () => {
-  assert.deepEqual(menu.workspaceSections(nav.PLANNER_BASE).map(([title]) => title), ['Overview', 'Requirements', 'Pre-plan', 'Machine Plan', 'Calendar', 'Lots', 'Issue Plan', 'Holds']);
-  for (const [page] of nav.PLANNER_TABS) assert.equal(menu.activeSection(nav.plannerHref(page)), nav.plannerHref(page), page || 'overview');
+test('Machine Plan is the workspace, and its views stay inside it', () => {
+  assert.deepEqual(menu.workspaceSections(nav.PLANNER_BASE).map(([title]) => title), ['Machine Plan', 'Requirements', 'Pre-plan']);
+  for (const page of ['orders', 'preplan']) assert.equal(menu.activeSection(nav.plannerHref(page)), nav.plannerHref(page));
+  for (const [page] of nav.MACHINE_VIEWS) {
+    assert.equal(menu.activeSection(nav.plannerHref(page)), nav.plannerHref('machine'), page);
+    assert.equal(menu.findNavItem(nav.plannerHref(page)).path, nav.PLANNER_BASE, page);
+  }
   assert.equal(menu.activeSection(nav.plannerHref('machine/2')), nav.plannerHref('machine'));
   assert.equal(nav.isPlannerTab('colours'), false);
+});
+
+test('every production screen belongs to one department', () => {
+  const at = path => [menu.findNavItem(path).path, menu.activeSection(path)];
+  assert.deepEqual(menu.workspaceSections('/production').map(([title]) => title), ['Work to do', 'Preparation', 'Dyeing', 'Finishing', 'Quality & Re-dye', 'History']);
+  for (const path of ['greige', 'greige/make/46386', 'labdip', 'receipts'].map(nav.plannerHref)) assert.deepEqual(at(path), ['/production', nav.plannerHref('greige')], path);
+  for (const path of ['closings', 'closings/all', 'mes'].map(nav.plannerHref)) assert.deepEqual(at(path), ['/production', nav.plannerHref('closings')], path);
+  assert.deepEqual(at(nav.plannerHref('finishing')), ['/production', nav.plannerHref('finishing')]);
+  for (const path of [nav.plannerHref('live'), '/production/work', ...['dyes-issue', 'jet-loading', 'rope-opener', 'heat-setting', 'stenter-loading'].map(slug => '/production/' + slug)]) assert.deepEqual(at(path), ['/production', '/production/work'], path);
+  for (const path of ['quality', 'redye'].map(nav.plannerHref)) assert.deepEqual(at(path), ['/production', nav.plannerHref('quality')], path);
 });
 
 test('saved links to moved screens open their new place and keep their filters', () => {
   const to = nav.plannerDestination;
   assert.equal(to('/today'), nav.plannerHref('live'));
-  assert.equal(to('/nath?panel=inputs&owners=all'), nav.plannerHref() + '?owners=all');
-  assert.equal(to('/status'), nav.plannerHref());
+  assert.equal(to('/nath?panel=inputs&owners=all'), nav.plannerHref('status') + '?owners=all');
+  assert.equal(to('/status'), nav.plannerHref('status'));
   assert.equal(to('/lots?q=191004'), nav.plannerHref('lots') + '?q=191004');
   assert.equal(to('/stages/46386'), nav.plannerHref('greige/make/46386'));
   assert.equal(to('/jobwork'), nav.JOBWORK_PATH);
+});
+
+test('a batch is found by its state and by any part of its identity', () => {
+  const lot = { kind: 'lot', state: 'action', ref: '0101-J-1-B1', oids: ['196342'], jobCards: ['144206'], cust: 'MOCHIKO', fabric: 'MICRO LYCRA', colour: 'WHITE' };
+  const found = (q, show = '', cell = lot) => machine.batchMatches(cell, 'J-1', { q, show });
+  assert.ok(found('63')); assert.ok(found('442')); assert.ok(found('moch white')); assert.ok(found('', 'action'));
+  assert.ok(!found('', 'ready')); assert.ok(!found('ZZ'));
+  assert.ok(found('', 'empty', { kind: 'free', state: 'empty' })); assert.ok(!found('1', '', { kind: 'free', state: 'empty' }));
+  assert.ok(found('', 'blank', { ...lot, state: 'issued', closing: 'blank' })); assert.ok(!found('', 'notdone', { ...lot, state: 'issued', closing: 'blank' }));
+});
+
+test('a closing that nobody recorded is blank, never Not Done', () => {
+  const state = (entry, more) => lists.closingStatus({ entry, ...more });
+  assert.equal(state(null), 'blank'); assert.equal(state({ status: 'Done' }), 'done'); assert.equal(state({ status: 'Part done' }), 'part');
+  assert.equal(state({ status: 'Not done', reason: 'Greige not ready' }), 'notdone'); assert.equal(state({ status: 'Not done', reason: 'Hold' }), 'hold'); assert.equal(state(null, { planningHold: 'x' }), 'hold');
+});
+
+test('the dashboard periods are whole calendar days', () => {
+  const dates = (period, from = '', to = '') => dash.periodDates(period, from, to, '2027-01-02');
+  assert.deepEqual(dates('today'), ['2027-01-02', '2027-01-02']); assert.deepEqual(dates('yesterday'), ['2027-01-01', '2027-01-01']);
+  assert.deepEqual(dates('7'), ['2026-12-27', '2027-01-02']); assert.deepEqual(dates('month'), ['2027-01-01', '2027-01-02']);
+  assert.deepEqual(dates('last-month'), ['2026-12-01', '2026-12-31']); assert.deepEqual(dates('all'), ['', '']); assert.deepEqual(dates('custom', '2026-11-05', '2026-11-09'), ['2026-11-05', '2026-11-09']);
 });
 
 test('a lot of the issue day is in exactly one tab', () => {

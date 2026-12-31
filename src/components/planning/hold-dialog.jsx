@@ -49,9 +49,11 @@ export function holdResult(result, action, kind = 'order', until = '') {
   return { text: [done, kept, left, plan].filter(Boolean).join(' '), warn: !!(left || kept || result.planError) };
 }
 
-export const holdValue = ({ why = '', release = '', note = '' } = {}) => {
+// What usually holds an order at planning. A merchandiser asks for a buyer's reason first.
+const USUAL_REASON = 'Greige not ready';
+export const holdValue = ({ why = '', release = '', note = '' } = {}, usual = USUAL_REASON) => {
   const known = !why || HOLD_REASONS.includes(why);
-  return { reason: why ? known ? why : 'Other' : HOLD_REASONS[0], other: known ? '' : why, release, note };
+  return { reason: why ? known ? why : 'Other' : usual, other: known ? '' : why, release, note };
 };
 export const holdWhy = value => value.reason === 'Other' ? value.other.trim() : value.reason;
 
@@ -69,7 +71,7 @@ export function HoldFields({ value, onChange, releaseDate = true, locked }) {
 // `save(ids, {why, release, note})` keeps the rules of its own endpoint; it throws, or returns {ok:false,error}, when nothing was saved.
 // `scope`: {value, onChange, choices: [[value, label]]} when more than one part of the record can be held. `notes`: what else this hold means.
 export function HoldDialog({ kind = 'order', action, records, loading, problem, retry, name = '', scope, notes = [], initial, save, onSaved, onClose }) {
-  const [value, setValue] = useState(() => holdValue(initial));
+  const [value, setValue] = useState(() => holdValue(initial, action === 'request' ? HOLD_REASONS[0] : undefined));
   const [left, setLeft] = useState(() => new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

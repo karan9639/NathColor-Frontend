@@ -20,7 +20,7 @@ const historyLimit=Math.min(50,Math.max(1,Math.trunc(Number(import.meta.env.VITE
 const searchKey=term=>term.trim().replace(/\s+/g,' ').toLocaleLowerCase();
 function stored(key) {
   try {
-    const entries=JSON.parse(sessionStorage.getItem(key)||'[]').filter(item=>typeof item==='string' && item.trim().length>=2);
+    const entries=JSON.parse(sessionStorage.getItem(key)||'[]').filter(item=>typeof item==='string' && item.trim());
     return [...new Map(entries.reverse().map(term=>[searchKey(term),term])).values()].reverse().slice(0,historyLimit);
   }
   catch {return [];}
@@ -54,7 +54,7 @@ export default function GlobalSearch() {
   const visibleReports=group==='all'?reports.filter(report=>!pages.slice(0,maxSuggestions).some(page=>page.path===report.path)):reports;
   const query=useQuery({
     queryKey:['global-search',recentKey,search,group,page],
-    enabled:search.length>=2 && !waiting && !['features','reports'].includes(group),
+    enabled:!!search && !waiting && !['features','reports'].includes(group),
     queryFn:async ({signal})=>(await http.get('/workspaces/search',{signal,params:{q:search,group,page},timeout:8000})).data.data,
     staleTime:15_000,retry:false,refetchOnWindowFocus:false,
   });
@@ -75,7 +75,7 @@ export default function GlobalSearch() {
     } catch {}
   }
   function remember(term) {
-    if (term.length>=2) saveRecent([term,...recent.filter(value=>searchKey(value)!==searchKey(term))].slice(0,historyLimit));
+    if (term) saveRecent([term,...recent.filter(value=>searchKey(value)!==searchKey(term))].slice(0,historyLimit));
   }
   function onKey(event) {
     if(event.key==='Escape') {event.preventDefault();back();return;}
@@ -94,7 +94,7 @@ export default function GlobalSearch() {
     }
   }
   const anyPage=pages.length||reports.length;
-  const recordMode=!['features','reports'].includes(group)&&pageTerm.length>=2;
+  const recordMode=!['features','reports'].includes(group)&&!!pageTerm;
   const partial=query.data?.unavailable?.length;
   return <>
     <PageHeader title="Search NathColor"/>

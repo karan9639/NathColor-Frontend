@@ -1,6 +1,11 @@
 import { ProductionResults } from "./production-results.jsx";
 import { LotHold, LotHoldDialog, HeldLots } from './lot-hold.jsx';
-import LotSlotActions, { ManualSlots } from './lot-slots.jsx';
+import LotSlotActions, { ManualSlots, SuggestLots } from './lot-slots.jsx';
+import { batchMatches, FindLot, MachineToolbar } from './machine-plan.jsx';
+import { IssuedLot, LotDialog } from './lot-detail.jsx';
+import { sortRows } from './sort-by.jsx';
+import { WorkExcel } from './work-excel.jsx';
+import { CLOSING_STATUSES, ClosingList, closingStatus, FinishedList } from './production-lists.jsx';
 import { OrderHold, holdResult } from '@/components/planning/hold-dialog';
 import HoldRow from './hold-row.jsx';
 import { HoldsFilter, NoHoldFound, filterHolds, useHoldsFilter } from './holds-filter.jsx';
@@ -24,7 +29,7 @@ import { toast as appToast } from 'sonner';
 import { lazy, isLoadError } from "../utils/lazy-page.js";
 import { Component, Suspense, createElement, cloneElement, isValidElement, Fragment, createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from 'react';
 import { orderHref } from '../constants/navigation.js';
-import { isPlannerTab, plannerDestination, plannerHref, PLANNER_BASE } from './navigation.js';
+import { isPlannerTab, MACHINE_PANELS, plannerDestination, plannerHref, PLANNER_BASE } from './navigation.js';
 import { compactStockMessage, issueStatus, uniqueMessages } from '../utils/planner-ui-status.js';
 import { liveStatus, watchLive, watchChanges } from '../services/live-connection.js';
 // Load specialized forms only when their screen needs them.
@@ -66,7 +71,7 @@ import {useOwners} from '@/components/merch/scope';
 import ShadeRecords from './shade-records.jsx';
 import {RequestDialog,exportRequests,downloadRequestTemplate} from '@/components/merch/request-dialog';
 function scopedPath(path,owners){
-  if(!path||path.includes('owners=')||!/^\/api\/(plan\/|preplan|tracker|requests|issue|holds|dashboard|production\/search|live|stages|redye|finishing|export\/)/.test(path))return path;
+  if(!path||path.includes('owners=')||!/^\/api\/(plan\/|preplan|tracker|requests|issue|holds|dashboard|production\/search|live|stages|redye|finishing|export\/|closing\/list)/.test(path))return path;
   return path+(path.includes('?')?'&':'?')+'owners='+encodeURIComponent(owners);
 }
 const PlannerRoute=createContext({page:'',args:[],q:new URLSearchParams()});
@@ -2025,7 +2030,7 @@ function Ca({ children: p }) {
 var u = () => Lp(Ta);
 function j({
   cols: p,
-  rows: a,
+  rows: given,
   keyOf: o,
   selected: r,
   onSelect: n,
@@ -2034,6 +2039,10 @@ function j({
   empty: d,
 }) {
   // A long list is shown in pages. Select all still covers the whole list, as its label says.
+  // A click on a heading sorts the whole list by what the column shows: up, down, and back to the usual order.
+  const [sorting, setSorting] = Z(null), a = si(() => sorting ? sortRows(given, p[sorting.n], sorting.down) : given, [given, sorting]);
+  const canSort = l => typeof l.h === "string" && !!l.h && l.sort !== !1 && given.length > 1;
+  const turn = n => { setPage(0); setSorting(old => old?.n !== n ? { n, down: !1 } : old.down ? null : { n, down: !0 }); };
   const [wanted, setPage] = Z(0), wrap = Ki(null), size = 100, pages = Math.ceil(a.length / size), page = Math.max(0, Math.min(wanted, pages - 1));
   const open = (next) => { setPage(next); wrap.current?.scrollTo?.({ top: 0 }); };
   let h = r && a.length > 0 && a.every((l) => r.has(o(l)));
@@ -2087,14 +2096,15 @@ function j({
                             void 0,
                             this,
                           ),
-                        p.map((l) =>
+                        p.map((l, at) =>
                           i(
                             "th",
                             {
+                              "aria-sort": sorting?.n === at ? (sorting.down ? "descending" : "ascending") : void 0,
                               class: l.n ? "n" : "",
                               style: l.w ? { minWidth: l.w } : null,
                               title: l.title,
-                              children: l.h,
+                              children: canSort(l) ? i("button", { type: "button", class: "th-sort", onClick: () => turn(at), children: [l.h, sorting?.n === at ? (sorting.down ? " ↓" : " ↑") : ""] }) : l.h,
                             },
                             void 0,
                             !1,
@@ -2656,8 +2666,8 @@ It comes out of the plan.`,
               ),
               i("div", { class: "grow" }, void 0, !1, void 0, this),
               i(
-                x,
-                { href: "/api/export/redye.xlsx", children: "Excel" },
+                WorkExcel,
+                { kind:"redye", filters:r==="all"||r==="done"?"all=1":"", report: "/api/export/redye.xlsx", upload:zi, onSaved:C, canEdit:!!l },
                 void 0,
                 !1,
                 void 0,
@@ -4231,32 +4241,51 @@ function PlannerMachineStatus({physical,capacity}) {
 function useMachineActions(refresh) {
   return {request:L,refresh:()=>{ C(); return refresh(); }};
 }
+// Issue review, calendar, lots and holds open over the machine grid. The grid stays where it is, on the date that was open.
+let machineDay=1; // the number of a plan day, or "d46388" for an issued date outside the plan
+const isoDay=serial=>new Date((serial-25569)*864e5).toISOString().slice(0,10);
+function MachinePanel({panel,user,route}) {
+  const box=Ki(null), title=MACHINE_PANELS.find(([key])=>key===panel)?.[1]||"", Page=Op[panel].c;
+  s(()=>{box.current?.scrollIntoView({block:"nearest"});},[panel]);
+  return i("section",{ref:box,class:"card plan-panel noprint","aria-label":title,children:[
+    i("div",{class:"plan-panel-head",children:[i("h2",{class:"grow",children:title}),i("button",{type:"button",class:"btn ghost small",onClick:()=>ci("/machine/"+machineDay),children:"Close"})]}),
+    i("div",{class:"plan-panel-body",children:i(PartBoundary,{name:title,children:i(Suspense,{fallback:i(T,{}),children:i(Page,{user,route:{...route,args:[],page:panel}})})})})]},panel);
+}
 function SavedMachinePage({ user: p, route: a }) {
-  let o = Math.max(1, Math.trunc(Number(a.args[0])) || 1),
-    { data: r, loading: n, error: v, reload: retry, refreshing: turning } = B("/api/plan/machine?day=" + o, [], {keep:true}),
+  const panel=a.page==="machine"?"":a.page;
+  if(!panel)machineDay=/^d\d{5}$/.test(a.args[0]||"")?a.args[0]:Math.max(1, Math.trunc(Number(a.args[0])) || 1);
+  const openPanel=nathSession&&["planner","director"].includes(p.role)?key=>ci(key?"/"+key:"/machine/"+machineDay):null;
+  const panelView=panel&&i(MachinePanel,{panel,user:p,route:a});
+  let o = machineDay,
+    { data: r, loading: n, error: v, reload: retry, refreshing: turning } = B("/api/plan/machine?"+(typeof o==="string"?"date="+o.slice(1):"day="+o), [], {keep:true}),
     [c, d] = Z(null),
     [h, l] = Z(!1);
   const actions=useMachineActions(retry);
+  const [query,setQuery]=useWorkspaceQuery(), filter=panel?{show:"",q:""}:{show:query.get("show")||"",q:query.get("q")||""}, [slot,setSlot]=Z(null);
+  // The filters stay when the planner turns to another date.
+  const goDay=day=>ci("/machine/"+day+(query.size&&!panel?"?"+query:""));
   Fi(o + "|" + (r ? 1 : 0));
   if(n)return i(T,{});
-  if(!r)return i("section",{class:"card bd machine-workspace col gap12",children:[i("h3",{children:"Unable to load machine plan"}),i("div",{class:"small muted",children:v||"Try again."}),i("div",{class:"row wrap gap8",children:[i(U,{kind:"outline",onClick:retry,children:"Retry"}),i("a",{class:"btn outline",href:"#/nath",children:"Planner overview"})]})]});
-  if (r.noSavedPlan && r.hasPendency===false) return i("section",{class:"card bd col gap12",children:[i("h3",{children:"No machine plan yet"}),i(PlannerMachineStatus,{physical:r.physical}),i("a",{class:"btn primary",href:"#/nath",children:"Open the planner Overview"})]}); if (r.noSavedPlan && nathSession && p.role === "planner") return i(DraftMachinePage,{});
+  if(!r)return i("section",{class:"card bd machine-workspace col gap12",children:[i("h3",{children:"Unable to load machine plan"}),i("div",{class:"small muted",children:v||"Try again."}),i("div",{class:"row wrap gap8",children:[i(U,{kind:"outline",onClick:retry,children:"Retry"}),typeof o==="string"&&i(U,{kind:"outline",onClick:()=>goDay(1),children:"Next date to issue"}),i("a",{class:"btn outline",href:"#/nath",children:"Plan status"})]})]});
+  if (r.noSavedPlan && panel) return panelView;
+  if (r.noSavedPlan && r.hasPendency===false) return i("section",{class:"card bd col gap12",children:[i("h3",{children:"No machine plan yet"}),i(PlannerMachineStatus,{physical:r.physical}),i("a",{class:"btn primary",href:"#/nath",children:"Open Plan status"})]}); if (r.noSavedPlan && nathSession && p.role === "planner") return i(DraftMachinePage,{});
   let f = r.day;
   const held=p.role==="planner" && i(HeldLots,{plan:r,date:I,...actions});
   if (!f) return i("div",{class:"col gap12",children:[
-    held,i(PartBoundary,{name:"Planning exceptions",children:i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})})}),i(OpeningWorkloadReview,{data:r}),i(PlannerMachineStatus,{physical:r.physical}),
+    panelView,held,i(PartBoundary,{name:"Planning exceptions",children:i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})})}),i(OpeningWorkloadReview,{data:r}),i(PlannerMachineStatus,{physical:r.physical}),
     i(S,{icon:"grid",title:"No lots planned"})
   ]});
   let t = r.maxDay;
-  const canIssueDay = !r.issued && f.date === r.issueDay && r.productionReady !== false;
+  // Issued dates stand before the draft plan: the arrows go through both.
+  const issuedDates=r.issuedDates||[], earlier=f.day>1?0:issuedDates.find(day=>day<f.date), later=f.day?0:issuedDates.filter(day=>day>f.date).pop();
   const action = r.productionAction;
   return i(
     "div",
     {
       class: "saved-machine-workspace",
-      "aria-busy": !!turning && f.day !== o,
+      "aria-busy": !!turning && (typeof o==="string" ? "d"+f.date : f.day) !== o,
       children: [
-        r.productionReady===false&&action&&i("div",{class:"clean-alert noprint",role:"status",children:[
+        r.productionReady===false&&action&&!r.needsUpdate&&action.kind!=="generate"&&i("div",{class:"clean-alert noprint",role:"status",children:[
           i("span",{children:action.message}),
           i("a",{class:"btn outline small",href:action.kind==="opening"?"/imports/job-cards-opening":action.kind==="stock"?"/imports/greige-stock-u2":action.kind==="issue"?"#/issue":"#/nath",children:action.kind==="opening"?"Update Job Cards":action.kind==="stock"?"Update Stock":action.kind==="issue"?"Review Lots":"Plan status"})
         ]}),
@@ -4277,312 +4306,39 @@ function SavedMachinePage({ user: p, route: a }) {
             ],
           }),
         }),
-        i(
-          "div",
-          {
-            class: "card mb12",
-            children: [
-              i(
-                "div",
-                {
-                  class: "machine-head",
-                  children: [
-                    i("div",{class:"machine-day noprint",children:[i("div",{class:"machine-date-controls",children:[i(U,{kind:"outline",disabled:f.day<=1,onClick:()=>ci("/machine/"+(f.day-1)),children:"Previous"}),i("select",{class:"input","aria-label":"Saved machine plan date",value:String(f.day),onChange:e=>ci("/machine/"+e.target.value),children:Array.from({length:t},(_,j)=>i("option",{value:String(j+1),children:I(r.dates[j],"ddd dd-mmm-yyyy")},j))}),i(U,{kind:"outline",disabled:f.day>=t,onClick:()=>ci("/machine/"+(f.day+1)),children:"Next"})]}),
-                      i("div",{class:"small muted",children:r.draftOnly?"Draft plan":r.issued?"Issued. The schedule is locked":canIssueDay?"Next issue date":"Planned"})]}),
-                    i(
-                      "div",
-                      {
-                        children: [
-                          i(
-                            "div",
-                            { class: "small muted", children: "Lots" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            {
-                              class: "bold",
-                              style: { fontSize: "20px" },
-                              children: [
-                                f.lots,
-                                " ",
-                                i(
-                                  "span",
-                                  {
-                                    class: "muted small",
-                                    children: ["/ ", f.lotCap],
-                                  },
-                                  void 0,
-                                  !0,
-                                  void 0,
-                                  this,
-                                ),
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                          f.slots > f.lotCap &&
-                            i(
-                              "div",
-                              {
-                                class: "tiny muted",
-                                children: [
-                                  "lots/day limit - machines ",
-                                  f.slots,
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        children: [
-                          i(
-                            "div",
-                            { class: "small muted", children: "Kg" },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            {
-                              class: "bold",
-                              style: { fontSize: "20px" },
-                              children: [
-                                R(f.kg),
-                                " ",
-                                i(
-                                  "span",
-                                  {
-                                    class: "muted small",
-                                    children: f.kgCap
-                                      ? fi(f.kg / f.kgCap) + " of machine kg"
-                                      : "",
-                                  },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        children: [
-                          i(
-                            "div",
-                            {
-                              class: "small muted",
-                              children: "Shade mix on general machines",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            {
-                              class: "row wrap gap4 mt8",
-                              children: f.mix.map((g, m) =>
-                                i(
-                                  "span",
-                                  {
-                                    class: `shade s${m + 1}`,
-                                    title: [
-                                      "White",
-                                      "Light",
-                                      "Medium",
-                                      "Dark",
-                                      "Black",
-                                    ][m],
-                                    children: [ao[m], " ", g],
-                                  },
-                                  void 0,
-                                  !0,
-                                  void 0,
-                                  this,
-                                ),
-                              ),
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                    f.ded.length > 0 &&
-                      i(
-                        "div",
-                        {
-                          children: [
-                            i(
-                              "div",
-                              {
-                                class: "small muted",
-                                children: "Dedicated machines",
-                              },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                            i(
-                              "div",
-                              {
-                                class: "row wrap gap4 mt8",
-                                children: f.ded.map((g) =>
-                                  i(
-                                    M,
-                                    {
-                                      kind: "info",
-                                      children: [g.pool, ": ", g.lots],
-                                    },
-                                    void 0,
-                                    !0,
-                                    void 0,
-                                    this,
-                                  ),
-                                ),
-                              },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                          ],
-                        },
-                        void 0,
-                        !0,
-                        void 0,
-                        this,
-                      ),
-                    i("div", { class: "grow" }, void 0, !1, void 0, this),
-                    i(
-                      "div",
-                      {
-                        class: "row wrap noprint",
-                        children: [
-                          nathSession&&p.role==="planner"&&canIssueDay&&i("a",{class:"btn primary sm",href:"#/issue",children:"Open Issue Plan"}),
-                          i(
-                            U,
-                            {
-                              size: "sm",
-                              kind: "ghost",
-                              onClick: () => l(!h),
-                              children: h ? "Full cards" : "Compact",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            U,
-                            {
-                              size: "sm",
-                              icon: "print",
-                              onClick: () => window.print(),
-                              children: "Print",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          (p.role === "planner" || p.role === "director") &&
-                            i(
-                              x,
-                              {
-                                href: "/api/export/plan.xlsx",
-                                children: "Excel (all days)",
-                              },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(PartBoundary,{name:"Planning exceptions",children:i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})})}),
+        i(MachineToolbar,{upload:zi,day:f.date,summary:r.summary,issueDay:r.issueDay,draftOnly:r.draftOnly,canEdit:p.role==="planner",canRelease:nathSession&&p.role==="planner"&&!r.issued&&f.date===r.issueDay,canAdd:r.canAdd,
+          request:L,date:I,refresh:async()=>{C();await retry();},filter,setFilter:q=>panel?ci("/machine/"+machineDay+"?"+new URLSearchParams(Object.entries(q).filter(([,value])=>value))):setQuery(q),openLot:d,panel,openPanel,
+          reports:r.reportDays&&[["Pendency",r.reportDays.pendency],["Job Cards",r.reportDays.opening]].filter(([,day])=>day>0).map(([name,day])=>[name,I(day,"dd-mmm")]),
+          controls:i("div",{class:"machine-date-controls",children:[i(U,{kind:"outline","aria-label":"Previous date",disabled:!earlier&&f.day<=1,onClick:()=>earlier?goDay("d"+earlier):goDay(f.day-1),children:"\u2039"}),
+            i("input",{type:"date",class:"input machine-date-pick","aria-label":"Machine plan date",value:isoDay(f.date),onChange:e=>{
+              // An issued date opens as it was issued; an older one without a machine grid opens its closing. A day without work opens the next working day.
+              const wanted=e.target.value; if(!wanted||wanted<"2000-01-01")return;
+              const day=r.dates.slice(0,t).findIndex(value=>isoDay(value)>=wanted);
+              const serial=Math.round(Date.parse(wanted)/864e5+25569);
+              if(issuedDates.includes(serial))goDay("d"+serial); else if(wanted<isoDay(r.dates[0]))ci("/closings/"+serial); else goDay(day<0?t:day+1);}}),
+            i(U,{kind:"outline","aria-label":"Next date",disabled:!!f.day&&f.day>=t,onClick:()=>later?goDay("d"+later):goDay(f.day+1),children:"\u203a"}),
+            i("strong",{class:"small",children:[I(f.date,"ddd"),f.day>0&&i("span",{class:"muted",children:` \u00b7 day ${f.day} of ${t}`})]})]}),
+          more:[[h?"Show full cards":"Show compact cards",()=>l(!h)],["Print",()=>window.print()],
+            ],planReport:p.role==="planner"||p.role==="director",
+          notes:[i("div",{children:[i("dt",{children:"Shades W \u00b7 L \u00b7 M \u00b7 D \u00b7 B"}),i("dd",{children:f.mix.join(" \u00b7 ")})]},"mix"),
+            f.ded.length>0&&i("div",{children:[i("dt",{children:"Dedicated machines"}),i("dd",{children:f.ded.map(g=>g.pool+" "+g.lots).join(" \u00b7 ")})]},"ded")]}),
+        filter.q.trim().length>1&&i(FindLot,{term:filter.q.trim(),open:!f.rows.some(row=>row.cells.some(cell=>cell.kind==="lot"&&batchMatches(cell,row.mc,{q:filter.q}))),request:L,date:I,refresh:async()=>{C();await retry();},canEdit:p.role==="planner"&&!r.draftOnly,openLot:lot=>d(lot.ref)}),
+        panelView,
+        panel!=="issue"&&i(PartBoundary,{name:"Planning exceptions",children:i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})})}),
         held,p.role==="planner"&&!r.issued&&!r.draftOnly&&i(ManualSlots,{useRead:B,request:L,date:I,refresh:C}),
         i(
           sp,
-          { md: f, physical: r.physical, compact: h, onOpen: (g) => d(g) },
+          { md: f, physical: r.physical, compact: h, onOpen: (g) => d(g), filter,
+            onEmpty: r.draftOnly || r.issued && !r.canAdd ? null : (mc,batch) => setSlot({date:f.date,mc,batch,issued:!!r.issued}) },
           void 0,
           !1,
           void 0,
           this,
         ),
         i(PlannerMachineStatus,{physical:r.physical,capacity:r.capacity}),
-        c &&
-          i(
-            Bi,
-            { lotRef: c, user: p, onClose: () => d(null), issued: !!r.issued,
-              // Issued day: the physical lot is held or released here, once per lot, never under every card.
-              physicalLot: p.role==="planner" && r.issued ? (()=>{const cell=f.rows?.flatMap(m=>m.cells||[]).find(x=>x.kind==="lot"&&x.ref===c);
-                return cell?.canHold ? {cell,day:f.date,actions} : null;})() : null },
-            void 0,
-            !1,
-            void 0,
-            this,
-          ),
+        slot && i(SuggestLots,{slot,request:L,date:I,refresh:async()=>{C();await retry();},canEdit:p.role==="planner",onClose:()=>setSlot(null)}),
+        c && ((cell=>r.issued&&cell ? i(IssuedLot,{day:f.date,cell,canHold:p.role==="planner",canUndo:p.role==="planner",date:I,actions,onClose:()=>d(null)})
+          : i(Bi,{lotRef:c,user:p,onClose:()=>d(null)}))(f.rows?.flatMap(m=>m.cells||[]).find(x=>x.kind==="lot"&&x.ref===c))),
       ],
     },
     void 0,
@@ -4591,7 +4347,10 @@ function SavedMachinePage({ user: p, route: a }) {
     this,
   );
 }
-function sp({ md: p, physical, compact: a, onOpen: o, controls }) {
+function sp({ md: p, physical, compact: a, onOpen: o, onEmpty, filter, controls }) {
+  const filtering=!!filter&&!!(filter.show||filter.q.trim()), hit=(cell,mc)=>["lot","free"].includes(cell.kind)&&batchMatches(cell,mc,filter);
+  const machines=filtering?p.rows.filter(row=>row.cells.some(cell=>hit(cell,row.mc))):p.rows;
+  if(filtering&&!machines.length)return i("p",{class:"card pad",role:"status",children:"No batch of this date matches."});
   const status = new Map(physical?.machines.map(machine=>[machine.name.trim().toUpperCase(),machine.state]));
   return i(
     "div",
@@ -4700,7 +4459,7 @@ function sp({ md: p, physical, compact: a, onOpen: o, controls }) {
                 i(
                   "tbody",
                   {
-                    children: p.rows.map((r) =>
+                    children: machines.map((r) =>
                       i(
                         "tr",
                         {
@@ -4754,13 +4513,14 @@ function sp({ md: p, physical, compact: a, onOpen: o, controls }) {
                               i(
                                 "td",
                                 {
-                                  "data-label": "Batch "+(j+1), class: n.kind==="none"?"machine-none":"machine-batch",
+                                  "data-label": "Batch "+(j+1), class: (n.kind==="none"?"machine-none":"machine-batch")+(filtering&&!hit(n,r.mc)?" machine-dim":""),
                                   children: [i(
                                     ro,
                                     {
                                       c: n,
                                       compact: a,
                                       onOpen: () => o && o(n.ref),
+                                      onEmpty: onEmpty && n.kind==="free" ? () => onEmpty(r.mc,j+1) : null,
                                     },
                                     void 0,
                                     !1,
@@ -4870,7 +4630,8 @@ function sp({ md: p, physical, compact: a, onOpen: o, controls }) {
     this,
   );
 }
-function ro({ c: p, compact: a, onOpen: o }) {
+const CELL_STATE={ready:"Ready",approved:"Approved",action:"Action required",held:"Held"}, CLOSED_STATE={done:"Done",part:"Part Done",notdone:"Not Done",hold:"Hold",blank:"Issued"};
+function ro({ c: p, compact: a, onOpen: o, onEmpty }) {
   if (p.kind === "lot") {
     let n = p.isBk
       ? p.ids
@@ -4888,6 +4649,8 @@ function ro({ c: p, compact: a, onOpen: o }) {
         onKeyDown: (v) => v.key === "Enter" && o(),
         title: p.text,
         children: [
+          p.state && i("div",{class:"cell-state","data-state":p.state==="issued"?p.closing:p.state,title:p.why,children:p.state==="issued"?CLOSED_STATE[p.closing]:
+            p.state!=="action"?CELL_STATE[p.state]:p.stock==="short"?"U-2 short "+R(p.shortKg)+" KG":p.labels?.includes("unmapped")?"Unmapped":p.stock==="unlisted"?"Not in U-2":p.stock==="waiting"?"Waiting":CELL_STATE.action}),
           p.lk &&
             i(
               "div",
@@ -4909,13 +4672,14 @@ function ro({ c: p, compact: a, onOpen: o }) {
               void 0,
               this,
             ),
+          p.labels?.includes("u3") && i("div",{class:"tagline",title:"U-3 reports this fabric. Arrange a transfer.",children:"U-3 ARRANGEMENT"}),
           p.rules && p.rules.length > 0 &&
             i("div", { class: "tagline rule-tag", title: "Rules: " + p.ruleTxt, children: "RULE " + p.rules.join(", ") }),
           p.opHold && i("div", { class: "tagline held-tag", title: "Data check: not issuable until the record is corrected", children: "DATA CHECK" }),
           (p.prePlan || (!p.lk && p.tag?.startsWith("PRE-PLAN"))) &&
             i(
               "div",
-              { class: "tagline", children: p.prePlan || "Fixed Plan" },
+              { class: "tagline", children: p.prePlan && p.prePlan !== "Fixed Plan" ? "FIRST" : "FIXED DYE ON" },
               void 0,
               !1,
               void 0,
@@ -4980,7 +4744,7 @@ function ro({ c: p, compact: a, onOpen: o }) {
               this,
             ),
           !a && p.util!=null && i("div",{class:"lotno ellipsis",title:p.materialInfo,children:[
-            Math.round(p.util*100)+"% load",p.material&&" · "+({"jobwork-review":"Check receipt",jobwork:"Party stock",made:"Prepared",ok:"In stock",none:"Check U-2",short:"U-2 short"}[p.material]||p.material),
+            Math.round(p.util*100)+"% load",!p.state&&p.material&&" · "+({"jobwork-review":"Check receipt",jobwork:"Party stock",made:"Prepared",ok:"In stock",none:"Check U-2",short:"U-2 short"}[p.material]||p.material),
             p.execution && " · "+[p.execution.startMinute,p.execution.endMinute].map(m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0")).join("–")]}),
           p.requiredBy && i("div",{class:"lotno ellipsis",title:p.delay,children:["Required by ",I(p.requiredBy,"dd-mmm"),p.delay&&" · Late"]}),
           !a && p.jobCards?.length>0 && i("div",{class:"lotno ellipsis",title:p.jobCards.join(", "),children:"JC "+p.jobCards.join(", ")}),
@@ -5049,6 +4813,7 @@ function ro({ c: p, compact: a, onOpen: o }) {
   let r =
     { down: "downcell", free: "freecell", reserved: "rescell" }[p.kind] ||
     "nocell";
+  if (onEmpty) return i("button",{type:"button",class:"freecell","aria-haspopup":"dialog",style:a?{minHeight:"56px"}:null,onClick:onEmpty,children:[p.text||"Empty",i("span",{children:"Suggest lots"})]});
   return i(
     "div",
     { class: r, style: a ? { minHeight: "56px" } : null, children: p.text },
@@ -5961,7 +5726,7 @@ function lo({ user: p }) {
                       x,
                       {
                         href: "/api/export/greige-short.xlsx",
-                        children: "Excel",
+                        children: "Download Report",
                       },
                       void 0,
                       !1,
@@ -7272,11 +7037,12 @@ function bo({ l: p, day: a, canEdit: o, canExempt, onSaved: r }) {
   );
 }
 function Ea({ user: p, route }) {
-  const focus=route.q.get("q")||"", first=route.q.get("status")==="done"?"done":"ready";
+  const focus=route.q.get("q")||"", first=["done","finished"].includes(route.q.get("status")||route.q.get("view"))?"done":"ready";
   const toast=u(), ask=vi(), {data:r,reload,error}=B("/api/finishing");
-  const [tab,setTab]=Z(first),[find,setFind]=Z(focus),[open,setOpen]=Z(null);
+  const tab=first,[,setQuery]=useWorkspaceQuery(),[find,setFind]=Z(focus),[open,setOpen]=Z(null);
+  const setTab=value=>setQuery({status:value==="done"?"finished":"",view:"",q:"",page:"",from:"",to:"",mc:"",cust:""});
   const canEdit=p.role==="planner"||p.role==="finishing";
-  s(()=>{setFind(focus);setTab(first);},[focus,first]);
+  s(()=>{setFind(focus);},[focus]);
   if(!r)return error?i(PlanRequestError,{message:error,retry:reload}):i(T,{});
   const takeBack=async lot=>{
     if(!(await ask({title:`Take back finishing of ${lot.ref}?`,yes:"Take back",text:"The lot goes back to the waiting list. A metres-short re-dye made from it is removed if it is not issued yet."})))return;
@@ -7286,11 +7052,8 @@ function Ea({ user: p, route }) {
   };
   return i("div",{children:[
     canEdit&&i(DepartmentFileBack,{kind:"finishing",reload}),
-    r.settled?.length?i("details",{class:"card pad mb12",children:[i("summary",{children:`${r.settled.length} historical lots have ERP closure or delivery evidence`}),i("p",{class:"small",children:"The original finishing date remains unknown."}),
-      i("div",{class:"tablewrap",style:{maxHeight:"360px"},children:i("table",{class:"t small",children:[i("thead",{children:i("tr",{children:["Lot","Fabric","Colour","Order IDs","KG","Dyed on","ERP evidence"].map(x=>i("th",{class:x==="KG"?"n":"",children:x},x))})}),
-        i("tbody",{children:r.settled.map(x=>i("tr",{children:[i("td",{children:x.manualLot||x.ref}),i("td",{children:x.fabric}),i("td",{children:x.colour}),i("td",{children:x.ids}),i("td",{class:"n",children:P(x.kg,1)}),i("td",{class:"nowrap",children:x.dyedOn?I(x.dyedOn,"dd-mmm"):""}),i("td",{children:x.how+(x.on?" "+I(x.on,"dd-mmm"):"")})]},x.day+":"+x.ref))})]})})]}):null,
     r.review?.length?i(ClosingReview,{rows:r.review,canEdit,request:L,notify:toast,reload}):null,
-    i(FinishingReport,{data:r,today:ii(),Modal:Xi,Shade:ri,Button:U,Tabs:pi,Table:j,Excel:x,canEdit,find,onFind:setFind,tab,onTab:setTab,onByOrder:setOpen,onTakeBack:takeBack,formatDate:I,request:L,notify:toast,reload:async()=>{await reload();C();}}),
+    i(FinishingReport,{data:r,finished:actionOf=>i(FinishedList,{useRead:B,date:I,actionOf,Download:x}),today:ii(),Modal:Xi,Shade:ri,Button:U,Tabs:pi,Table:j,Excel:x,canEdit,find,onFind:setFind,tab,onTab:setTab,onByOrder:setOpen,onTakeBack:takeBack,formatDate:I,request:L,notify:toast,reload:async()=>{await reload();C();}}),
     open&&i(FinishLotDialog,{x:open,tol:r.shortTol,onClose:()=>setOpen(null),onSaved:()=>{setOpen(null);reload();}})
   ]});
 }
@@ -7515,7 +7278,7 @@ function StockReportDetails({report,sources=[],unit}) {
   return i("details",{class:"clean-details",children:[i("summary",{children:"Stock report details"}),i("div",{class:"col gap8",children:[unit&&i("div",{class:"small muted",children:"Configured stock: "+unit}),...sources.map(x=>i("div",{class:"small",children:[i("strong",{children:x.unit+": "}),x.included?"Verified source":compactStockMessage(x.error)||"Not ready"]},x.unit)),i($p,{rep:report,user:{role:"viewer"},compact:true})]})]});
 }
 function ir({ user: p }) {
-  const { data: r, error, reload } = B("/api/issue?scope=day"), toast = u(), confirm = vi(), [busy, setBusy] = Z(false);
+  const { data: r, error, reload } = B("/api/issue?scope=day"), confirm = vi();
   const planner = p.role === "planner", m = r?.issue;
   if (!r) return error ? i(PlanRequestError,{message:error,retry:reload}) : i(T, {});
   if (!m) {
@@ -7526,21 +7289,11 @@ function ir({ user: p }) {
       r.draft&&i(FixedDateTable,{list:r.draft.fixedDateConflicts,canEdit:planner,onChanged:reload})
     ]});
   }
-  const undo = async () => {
-    if (!(await confirm({title:"Take back the last issue?",danger:true,yes:"Take it back",
-      text:`${m.lastIssued ? I(m.lastIssued.day, "dddd dd-mmm") : "The last day"} goes back into the plan and its tracker rows are removed. Tell the dye house not to use that plan.\n\nThis is only possible while the dye house has not closed anything of it.`}))) return;
-    setBusy(true);
-    const result = await L("/api/issue/undo", { day: m.lastIssued?.day, issuedAt: m.lastIssued?.at });
-    setBusy(false);
-    if (result.ok) toast(`Issue of ${I(result.day, "ddd dd-mmm")} taken back (${result.rows} tracker rows removed).`, "ok");
-    else toast(result.error, "err", 8000);
-    C();
-  };
   return i(IssuePlan, {
+    upload:zi,
     issue:m, canEdit:planner&&!m.filtered, request:L, useRead:B, reload, notify:C, confirm,
     Swatch:po, Drawer:wi,
     date:day=>I(day,"dddd dd-mmm-yyyy"), shortDate:day=>I(day,"dd-mmm-yyyy"),
-    undo:m.canUndoLast ? undo : undefined, undoBusy:busy,
     fixedDates:m.fixedDateConflicts?.length>0&&i(FixedDateTable,{list:m.fixedDateConflicts,canEdit:planner&&!m.issued,onChanged:reload}),
   });
 }
@@ -7548,6 +7301,8 @@ function pr({ user: p, route: a }) {
   let { data: o, error:loadError, reload } = B("/api/issued"),
     r = o ? o.days : null,
     n = Number(a.args[0]) || 0;
+  const notify=u();
+  const everyDate=a.args[0]==="all"||a.q.get("view")==="list", [,setQuery]=useWorkspaceQuery(), status=a.q.get("status")||"";
   if (!n && r && r.length) {
     let v = ii(),
       c = r.filter((h) => h.day <= v);
@@ -7582,11 +7337,12 @@ function pr({ user: p, route: a }) {
     {
       children: [
         loadError&&i(PlanRequestError,{message:loadError,retry:reload}),
-        i("label",{class:"row wrap mb12",children:["Issued date",i("select",{class:"input",value:String(n),onChange:event=>ci("/closings/"+event.target.value),
-          children:[...(r.some(day=>day.day===n)?[]:[i("option",{value:String(n),children:I(n,"dddd dd-mmm-yyyy")},n)]),
+        i("div",{class:"row wrap gap12 mb12",children:[i("label",{class:"row gap8",children:["Issued date",i("select",{class:"input",value:everyDate?"all":String(n),onChange:event=>ci("/closings/"+event.target.value+(status?"?status="+status:"")),
+          children:[i("option",{value:"all",children:"All dates"},"all"),...(r.some(day=>day.day===n)?[]:[i("option",{value:String(n),children:I(n,"dddd dd-mmm-yyyy")},n)]),
             ...r.map(day=>i("option",{value:String(day.day),children:I(day.day,"dddd dd-mmm-yyyy")+(day.openLots>0?" · "+day.openLots+" lots open":"")},day.day))]})]}),
-        n
-          ? i(mo, { day: n, user: p, reasons: o.reasons, focus:a.q?.get("q")||"" }, n+":"+(a.q?.get("q")||""), !1, void 0, this)
+          !everyDate&&i("label",{class:"row gap8",children:["Status",i("select",{class:"input",value:status,onChange:event=>setQuery({status:event.target.value}),children:[...CLOSING_STATUSES,["lab","Lab dip needed"]].map(([key,label])=>i("option",{value:key,children:label},key||"all"))})]})]}),
+        everyDate ? i(ClosingList,{useRead:B,date:I,upload:zi,request:L,notify,refresh:C,canEdit:p.role==="planner"||p.role==="dyehouse"}) : n
+          ? i(mo, { day: n, user: p, reasons: o.reasons, status, focus:a.q?.get("q")||"" }, n+":"+(a.q?.get("q")||""), !1, void 0, this)
           : null,
       ],
     },
@@ -7596,13 +7352,13 @@ function pr({ user: p, route: a }) {
     this,
   );
 }
-function mo({ day: p, user: a, reasons: o, focus="" }) {
+function mo({ day: p, user: a, reasons: o, status="", focus="" }) {
   let r = u(),
     n = vi(),
     { data: v, reload: c, error:loadError } = B("/api/issued/" + p, [p]),
     [d, h] = Z(focus?"ALL":$i.get("closing.mc", "ALL")),
-    [l, f] = useEntryState("closing:show", "all"),
     [t, g] = useEntryState("closing:tab", "lots"),
+    [opened, setOpened] = Z(null),
     [m, b] = useEntryState("closing:search", focus),
     [w, J] = Z(!1),
     [brand, setBrand] = useEntryState("closing:brand", ""),
@@ -7623,9 +7379,7 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
     Y = k.filter(
       (O) =>
         (d === "ALL" || !$.includes(d) || O.mc === d) &&
-        (l === "all" ||
-          (l === "open" && !(O.entry && O.entry.status)) ||
-          (l === "lab" && O.labdip === "NEEDED")) &&
+        (!status || (status === "lab" ? O.labdip === "NEEDED" : closingStatus(O) === status)) &&
         (!brand || brandsOf(O).includes(brand)) &&
         (!A ||
           [O.ref, O.ids, O.colour, O.cust, O.fabric, O.openLots,O.entry?.lots,...(O.jobCards||[]),
@@ -7651,6 +7405,7 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
     {
       children: [
         loadError&&i(PlanRequestError,{message:loadError,retry:c}),
+        opened&&i(LotDialog,{day:p,lotRef:opened,onClose:()=>setOpened(null)}),
         (a.role==="planner"||a.role==="dyehouse")&&i(DepartmentFileBack,{kind:"closing",day:p,reload:c}),
         i(
           "div",
@@ -7941,23 +7696,6 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
               ),
               t === "lots" &&
                 i(
-                  pi,
-                  {
-                    value: l,
-                    onChange: f,
-                    options: [
-                      ["all", "All"],
-                      ["open", "Not entered"],
-                      ["lab", "Lab dip"],
-                    ],
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              t === "lots" &&
-                i(
                   "input",
                   {
                     class: "input",
@@ -7995,7 +7733,7 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
                     i(
                       x,
                       {
-                        href: `/api/export/day/${p}/closing.xlsx`,
+                        href: `/api/export/day/${p}/closing.xlsx`+(status&&status!=="lab"||A||brand||$.includes(d)?"?"+new URLSearchParams({status:status==="lab"?"":status,q:m.trim(),brand,mc:$.includes(d)?d:""}):""),
                         children: "Closing sheet",
                       },
                       void 0,
@@ -8067,7 +7805,7 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
           ),
         t === "machine"
           ? v.machine
-            ? i(sp, { md: v.machine }, void 0, !1, void 0, this)
+            ? i(sp, { md: v.machine, onOpen: ref => setOpened(ref) }, void 0, !1, void 0, this)
             : i(
                 S,
                 {
@@ -8080,7 +7818,7 @@ function mo({ day: p, user: a, reasons: o, focus="" }) {
                 void 0,
                 this,
               )
-          : A ? i(ProductionResults,{scope:"closing",query:m,status:l,mc:$.includes(d)?d:"ALL",brand,
+          : A && !Y.length ? i(ProductionResults,{scope:"closing",query:m,status:"all",mc:$.includes(d)?d:"ALL",brand,
               renderLot:(hit,refresh)=>i(MatchedLot,{hit,scope:"closing",user:a,refresh})})
           : i(
               X,
@@ -8236,7 +7974,7 @@ function nr({user:p,route:a}) {
   const K=request.data, Q=facets.data||{}, planner=p.role==='planner', merch=p.role==='merch', editable=planner||merch;
   const waiting=request.loading||search!==serialized||request.requestKey!==requestKey;
   const currentSelectionContext=Ki(''); currentSelectionContext.current=p.owners+'|'+serialized+'|'+(K?.revision||'');
-  const ready=!!(K&&!waiting&&!request.error&&(merch||!K.draftOnly)&&!K.stale);
+  const ready=!!(K&&!waiting&&!request.error&&(merch||!K.draftOnly));
   const activeSelection=ready&&K.revision===selectedRevision?selection:new Set();
   const rows=Array.isArray(K?.rows)?K.rows:[], selectable=rows.filter(x=>x.selectable), total=K?.total||0;
   const [detail,setDetail]=useEntryRecord('lines:open',rows,x=>String(x.oid));
@@ -8255,7 +7993,7 @@ function nr({user:p,route:a}) {
   s(()=>{if(!waiting&&page>=pages)setPage(pages-1);},[waiting,page,pages]);
   const summary=K?.summary||{};
   return i('div',{class:'orders-workbench col gap12',children:[
-    i('section',{class:'card order-search-card',children:[i('div',{class:'row wrap gap8 order-search-actions',children:[i(U,{onClick:clear,children:'Clear filters'}),waiting?i(U,{disabled:true,children:'Export Excel'}):i(x,{href:'/api/export/lines.xlsx?'+search,children:'Export Excel'})]}),i('div',{class:'order-filters',children:[
+    i('section',{class:'card order-search-card',children:[i('div',{class:'row wrap gap8 order-search-actions',children:[i(U,{onClick:clear,children:'Clear filters'}),waiting?i(U,{disabled:true,children:'Download Report'}):i(WorkExcel,{kind:"requirements",filters:search,report:"/api/export/lines.xlsx?"+search,upload:zi,onSaved:C,canEdit:p.role==="planner"})]}),i('div',{class:'order-filters',children:[
       i(N,{label:'Search',children:i('input',{class:'input',value:filters.q,placeholder:'Order, fabric or colour',onInput:e=>change('q',e.target.value)})}),
       i(N,{label:'Order IDs',children:i('input',{class:'input',value:filters.oid,placeholder:'One or more Order IDs',onInput:e=>change('oid',e.target.value)})}),
       datalist('customer','Customer',Q.custs),dropdown('status','Planning status',Q.statuses)
@@ -8271,10 +8009,10 @@ function nr({user:p,route:a}) {
     ]}),filters.pending==='1'&&i('div',{class:'small muted',children:'Pending to dye · includes held, carried and issued lines'}),filters.all==='1'&&i('div',{class:'small muted',children:'All ERP lines — bulk actions apply only to eligible dyeing orders.'}),facets.error&&i(V,{kind:'warn',children:facets.error})]}),
     K&&!waiting&&i('div',{class:'order-summary',children:[['Order lines',total],['Planned',summary.planned||0],['Pending KG',R(K.kg||0)],['Dye deadline passed',summary.overdue||0],['Dyed late (recorded)',summary.dyedLate||0],['With open lots',summary.openLots||0]].map(([label,value])=>i('div',{class:'card order-stat',children:[i('span',{class:'muted small',title:label==='Dyed late (recorded)'?'Orders with an actual recorded dyeing date after the required date. Unknown actual dates are not counted.':undefined,children:label}),i('strong',{children:value})]},label))}),
     K?.draftOnly&&i(V,{kind:'info',children:merch?'Draft plan. Requests are checked against current ERP demand before approval.':'Draft from saved planning data. Bulk changes require a current machine plan.'}),
-    K?.stale&&i(V,{kind:'warn',children:'Saved plan is stale. Search is read-only until Generate / Re-plan succeeds.'}),
+    K?.stale&&i('p',{class:'small muted',role:'status',children:'The plan is being updated with newer data. You can work on; the last valid plan is shown.'}),
     K?.missing?.length>0&&i(V,{kind:'warn',children:'IDs not found in these filters: '+K.missing.join(', ')}),
     editable&&i('div',{class:'card order-actions row wrap gap8',children:[i('b',{children:activeSelection.size+' selected'}),i(U,{size:'sm',disabled:!ready||selecting||!K?.selectable||K.selectable>bulkLimit,onClick:allMatches,title:K?.selectable>bulkLimit?'Narrow filters to '+bulkLimit+' or fewer, or select pages manually.':'Select all eligible matching Order IDs',children:selecting?'Selecting…':'Select matching ('+(K?.selectable||0)+')'}),i(U,{size:'sm',disabled:!activeSelection.size||selecting,onClick:resetSelection,children:'Clear selection'}),i('div',{class:'grow'}),...(planner?[['hold','Hold'],['release','Release'],['preplan','Pre-plan'],['swatch','Swatch'],['redye','Re-dye / Rejection']]:[['priorityRequest','Pre-plan'],['shadeRequest','Swatch'],...(K?.draftOnly?[]:[['request','Request hold']])]).map(([k,label])=>i(U,{size:'sm',disabled:!activeSelection.size||selecting,onClick:()=>setAction({kind:k,ids:[...activeSelection],revision:selectedRevision}),children:label},k))]}),
-    i('div',{class:'card',children:request.error?i(PlanRequestError,{message:request.error,retry:request.reload}):waiting?i(T,{}):!rows.length?i(S,{title:'No order lines match',children:'Clear filters or generate a saved machine plan in the planner Overview.'}):i(X,{children:[i('div',{class:'tablewrap max order-results',children:i('table',{class:'t',children:[i('thead',{children:i('tr',{children:[editable&&i('th',{class:'cb',children:i('input',{type:'checkbox','aria-label':'Select this page',disabled:!ready||!selectable.length,checked,onChange:()=>{const next=new Set(activeSelection);selectable.forEach(x=>checked?next.delete(String(x.oid)):next.add(String(x.oid)));choose(next);}})}),...cols.map(([label])=>i('th',{class:NUMERIC.has(label)?'n':undefined,children:label},label))]})}),i('tbody',{children:rows.map((row,index)=>i('tr',{class:'click '+(activeSelection.has(String(row.oid))?'sel':''),onClick:e=>{if(!e.target.closest('input,button'))setDetail({...row,searchRevision:K.revision});},children:[editable&&i('td',{children:i('input',{type:'checkbox','aria-label':'Select '+row.oid,disabled:!ready||!row.selectable,checked:activeSelection.has(String(row.oid)),onChange:e=>{const next=new Set(activeSelection);e.target.checked?next.add(String(row.oid)):next.delete(String(row.oid));choose(next);}})}),...cols.map(([label,fn])=>i('td',{class:NUMERIC.has(label)?'n':undefined,children:fn(row)},label))]},String(row.i??row.row??index)))})]})}),i('div',{class:'table-foot row wrap gap8',children:[i('span',{class:'small muted',children:`${page*size+1}–${Math.min((page+1)*size,total)} of ${total}`}),i('div',{class:'grow'}),i('select',{class:'input','aria-label':'Rows per page',value:size,onChange:e=>setSize(Number(e.target.value)),children:[50,100,250].map(n=>i('option',{value:n,children:n+' / page'},n))}),i(U,{size:'sm',disabled:page===0,onClick:()=>setPage(page-1),children:'Previous'}),i('span',{children:`${page+1} / ${pages}`}),i(U,{size:'sm',disabled:page+1>=pages,onClick:()=>setPage(page+1),children:'Next'})]})]})}),
+    i('div',{class:'card',children:request.error?i(PlanRequestError,{message:request.error,retry:request.reload}):waiting?i(T,{}):!rows.length?i(S,{title:'No order lines match',children:'Clear filters or generate a saved machine plan in Plan status.'}):i(X,{children:[i('div',{class:'tablewrap max order-results',children:i('table',{class:'t',children:[i('thead',{children:i('tr',{children:[editable&&i('th',{class:'cb',children:i('input',{type:'checkbox','aria-label':'Select this page',disabled:!ready||!selectable.length,checked,onChange:()=>{const next=new Set(activeSelection);selectable.forEach(x=>checked?next.delete(String(x.oid)):next.add(String(x.oid)));choose(next);}})}),...cols.map(([label])=>i('th',{class:NUMERIC.has(label)?'n':undefined,children:label},label))]})}),i('tbody',{children:rows.map((row,index)=>i('tr',{class:'click '+(activeSelection.has(String(row.oid))?'sel':''),onClick:e=>{if(!e.target.closest('input,button'))setDetail({...row,searchRevision:K.revision});},children:[editable&&i('td',{children:i('input',{type:'checkbox','aria-label':'Select '+row.oid,disabled:!ready||!row.selectable,checked:activeSelection.has(String(row.oid)),onChange:e=>{const next=new Set(activeSelection);e.target.checked?next.add(String(row.oid)):next.delete(String(row.oid));choose(next);}})}),...cols.map(([label,fn])=>i('td',{class:NUMERIC.has(label)?'n':undefined,children:fn(row)},label))]},String(row.i??row.row??index)))})]})}),i('div',{class:'table-foot row wrap gap8',children:[i('span',{class:'small muted',children:`${page*size+1}–${Math.min((page+1)*size,total)} of ${total}`}),i('div',{class:'grow'}),i('select',{class:'input','aria-label':'Rows per page',value:size,onChange:e=>setSize(Number(e.target.value)),children:[50,100,250].map(n=>i('option',{value:n,children:n+' / page'},n))}),i(U,{size:'sm',disabled:page===0,onClick:()=>setPage(page-1),children:'Previous'}),i('span',{children:`${page+1} / ${pages}`}),i(U,{size:'sm',disabled:page+1>=pages,onClick:()=>setPage(page+1),children:'Next'})]})]})}),
     detail&&i(ep,{line:detail,user:ready&&detail.selectable&&detail.searchRevision===K.revision?p:{...p,role:'director'},onClose:()=>setDetail(null)}),['request','hold','release'].includes(action?.kind)&&i(Hi,{ids:action.ids,action:action.kind,request:action.kind==='request',onClose:()=>setAction(''),onDone:()=>{resetSelection();request.reload();}}),merch&&action&&action.kind!=='request'&&i(RequestDialog,{ids:action.ids,initial:action.kind==='shadeRequest'?'SWATCH':'FIRST',close:()=>setAction(''),done:()=>{resetSelection();request.reload();}}),planner&&action&&!['request','hold','release'].includes(action.kind)&&i(BulkOrderDialog,{action:action.kind,ids:action.ids,revision:action.revision,close:()=>setAction(''),done:()=>{resetSelection();request.reload();}})
   ]});
 }
@@ -8506,8 +8244,8 @@ function dr({ user: p }) {
                 ),
               p.role !== "merch" &&
                 i(
-                  x,
-                  { href: "/api/export/holds.xlsx", children: "Excel" },
+                  WorkExcel,
+                  { kind:"requirements", filters:"held=1&all=1", report: "/api/export/holds.xlsx", upload:zi, onSaved:C, canEdit:p.role==="planner" },
                   void 0,
                   !1,
                   void 0,
@@ -10552,7 +10290,7 @@ function gr({ user: p, route: a }) {
                 ),
               i(
                 x,
-                { href: "/api/export/tracker.xlsx", children: "Excel" },
+                { href: "/api/export/tracker.xlsx", children: "Download Report" },
                 void 0,
                 !1,
                 void 0,
@@ -13132,6 +12870,7 @@ function kr({ user: p, route }) {
                                 void 0,
                                 this,
                               ),
+                            i(WorkExcel,{kind:"machines",report:true,upload:zi,onSaved:()=>{h(!1);n();C();},canEdit:t}),
                             t && r.settings?.verifiedAutoMax!==true && (()=>{
                               const share=Number(r.settings?.autoMaxLoad)||1.1, empty=v.filter(z=>z.act==="Y"&&Number(z.cap)>0&&!(Number(z.maxcap)>0));
                               return empty.length>0 && i(U,{title:`Fills the empty Maximum kg of ${empty.length} active machine(s) with capacity x ${Math.round(share*100)}% (Settings). Check the values, then press Save machines.`,
@@ -14843,6 +14582,11 @@ function MachineSettingsPage({ user: p }) {
                         "Fresh order larger than every compatible machine: divide it into balanced batches automatically (otherwise approve under Oversized fresh requirements). Existing physical lots are never divided.",
                       ],
                     }),
+                    ...[["overrideShade",n.overrideShade!==false,"A planner may plan a lot outside the light-to-dark order of a machine (cleaning), with a reason"],
+                      ["overrideLoad",n.overrideLoad!==false,"A planner may plan one lot below the minimum load, with a reason"],
+                      ["overrideDedicated",n.overrideDedicated===true,"A planner may use a dedicated machine for another colour, with a reason"],
+                      ["loadWithoutLotMaking",n.loadWithoutLotMaking!==false,"A lot may be loaded before its Lot Making is recorded (a note is kept). A lot that is marked short, and rolls reserved in the store, still stop it"]].map(([key,on,text])=>
+                      i("label",{class:"row gap8",children:[i("input",{type:"checkbox",checked:on,disabled:h,onChange:w=>l(key,w.target.checked)}),text]},key)),
                     i("label", {
                       class: "col gap4",
                       children: [
@@ -17631,8 +17375,8 @@ function Or({ user: p, route }) {
                             {
                               class: "row wrap gap8",
                               children: [
-                                i(x,{href:"/api/export/jobwork.xlsx",kind:"primary",children:"Download Jobwork Excel"}),
-                                h && i("a",{class:"btn outline",href:"/imports/jobwork",children:"Upload Excel / Fileback"}),
+                                i(x,{href:"/api/export/jobwork.xlsx",kind:"primary",children:"Download Editable Workbook"}),
+                                h && i("a",{class:"btn outline",href:"/imports/jobwork",children:"File Back"}),
                               ],
                             },
                             void 0,
@@ -18930,25 +18674,15 @@ function PlanningSetupPanel({data,reload}) {
     ]});
 }
 function DepartmentFileBack({kind,day=0,reload}) {
-  const [busy,setBusy]=Z(false),[message,setMessage]=Z(""),[problems,setProblems]=Z([]),[error,setError]=Z("");
+  const [busy,setBusy]=Z(false),[message,setMessage]=Z(""),[error,setError]=Z("");
   const saving=Ki(false),url="/api/file-back/"+kind+(day?"/"+day:"");
   const work=async (files,operation)=>{
     if(saving.current||files?.length!==1)return;
-    saving.current=true;setBusy(true);setMessage("");setError("");setProblems([]);
+    saving.current=true;setBusy(true);setMessage("");setError("");
     try{await operation(files[0]);}
     catch(e){setError(plainMessage(e.message,"Could not process the workbook. Check the file and try again."));}
     finally{saving.current=false;setBusy(false);}
   };
-  const upload=files=>work(files,async file=>{
-    const result=await zi(url,file);
-    if(result.entries>0||result.committedGroups>0)await reload();
-    if(!result.ok){
-      setProblems(Array.isArray(result.errors)?result.errors:[]);
-      throw new Error(result.error||"Could not save the workbook.");
-    }
-    setMessage(`${result.entries} rows updated.`);
-    if(result.planError)setError("Planning needs review. "+result.planError);
-  });
   const prepare=files=>work(files,async file=>{
     const response=await fetch(url+"/prepare",{method:"POST",credentials:"same-origin",body:file,headers:{"x-jki":"1","content-type":"application/octet-stream"}});
     if(!response.ok){
@@ -18960,12 +18694,16 @@ function DepartmentFileBack({kind,day=0,reload}) {
     setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
     setMessage("Review workbook downloaded. Check the copied actuals before uploading it.");
   });
-  return i("details",{class:"card pad mb12",children:[i("summary",{children:"Excel work offline / file back"}),i("div",{class:"col gap8 mt8",children:[i("p",{class:"small muted",children:"Download Excel, fill actual values and upload it here. Changed actuals are detected automatically. Original factory files are accepted when actual rows match safely. Unchanged rows and blank optional inputs leave existing data unchanged. Conflicts are rejected."}),(kind==="closing"||kind==="finishing")&&i(x,{href:url+"/format.xlsx",children:kind==="closing"?"Download DYEING HOUSE CLOSING FORMAT":"Download FINISHING REPORT"}),!["closing","finishing"].includes(kind)&&i(x,{href:url+".xlsx",children:"Download editable Excel"}),(kind==="closing"||kind==="finishing")&&i(x,{href:url+"/lines.xlsx",children:kind==="closing"?"Download Dyehouse Closing Excel (order lines: Done / Part done / Not done / Hold / Closed)":"Download order-line Excel (FINISHING: order-wise metres)"}),i(Ii,{label:"Upload completed Excel",accept:".xlsx",multiple:false,busy:busy?"Updating…":"",onFiles:upload}),i(Ii,{label:"Prepare existing factory Excel (review only)",accept:".xlsx",multiple:false,busy:busy?"Preparing…":"",onFiles:prepare}),error&&i(V,{kind:"warn",children:error}),message&&i("div",{role:"status",class:"small",children:message}),
-    problems.length>0&&i("div",{class:"tablewrap fileback-errors",role:"region","aria-label":"Rows not saved",tabIndex:0,children:i("table",{class:"t small",children:[
-      i("caption",{class:"small",children:`${problems.length} row${problems.length===1?"":"s"} not saved. Correct them and upload the same file again - rows already saved are not saved twice.`}),
-      i("thead",{children:i("tr",{children:["Sheet","Row","Column","Value","Reason","Correction"].map(h=>i("th",{scope:"col",children:h},h))})}),
-      i("tbody",{children:problems.slice(0,200).map((e,n)=>i("tr",{children:[e.sheet,e.row,e.column||"-",e.value===""||e.value==null?"(blank)":e.value,e.reason,e.correction].map((v,k)=>i("td",{children:String(v??"")},k))},n))})]})}),
-    (kind==="closing"||kind==="finishing")&&i("p",{class:"small muted",children:kind==="closing"?"Enter STATUS on Closing. Use Lot actuals for measured KG, dyeing date and optional release date. Use the order-line file for partial dyeing.":"Enter cumulative receipts. For a shared shortage or partial shade rejection, enter each order’s metres on Order receipts. Use the order-line file for non-metre actuals."})]})]});
+  return i("div",{class:"row wrap gap8 mb12",children:[
+    i(WorkExcel,{kind,dates:true,report:true,from:day?isoDay(day):"",upload:zi,onSaved:reload,children:i("div",{children:[
+      day||kind==="finishing"?i("small",{children:day?"Sheets of "+I(day,"dd-mmm-yyyy")+". Save them with File Back.":"Save them with File Back."}):null,
+      kind==="finishing"&&i("a",{href:"/api/export/finishing.xlsx?view=ready",download:true,children:"Finishing sheet, lots ready"}),
+      kind==="finishing"&&i("a",{href:"/api/export/finishing.xlsx",download:true,children:"Finishing sheet to fill in"}),
+      (kind==="closing"||kind==="finishing")&&i("a",{href:url+"/format.xlsx",download:true,children:kind==="closing"?"DYEING HOUSE CLOSING FORMAT":"FINISHING REPORT"}),
+      !["closing","finishing"].includes(kind)&&i("a",{href:url+".xlsx",download:true,children:kind==="labdip"?"Lab dip sheet":"Lot making sheet"}),
+      (kind==="closing"||kind==="finishing")&&i("a",{href:url+"/lines.xlsx",download:true,children:kind==="closing"?"Closing by order line":"Finishing by order line"}),
+      i(Ii,{label:"Copy an old factory Excel for review",accept:".xlsx",multiple:false,busy:busy?"Preparing…":"",onFiles:prepare})]})}),
+    error&&i(V,{kind:"warn",children:error}),message&&i("span",{role:"status",class:"small",children:message})]});
 }
 
 function FinishLotDialog(props) {
@@ -19160,9 +18898,9 @@ function RequestsPanel({user}) {
     dialog&&i(RequestDialog,{excelImport:dialog==='excel',old:dialog.id?dialog:null,close:()=>setDialog(null),done:()=>{pick([]);reload()}}),
     data.canSubmit&&i('div',{class:'row wrap gap8',children:[
       i(U,{kind:'primary',icon:'plus',onClick:()=>setDialog({}),children:'New Request'}),
-      i(U,{icon:'upload',onClick:()=>setDialog('excel'),children:'Import Excel'}),
-      i(U,{icon:'file',onClick:()=>downloadRequestTemplate().catch(()=>toast('Template download failed. Please try again.','err')),children:'Download Template'}),
-      i(U,{icon:'download',onClick:()=>exportRequests(rows).catch(()=>toast('Export failed. Reload and retry.','err')),children:'Export Excel'}),
+      i(U,{icon:'upload',onClick:()=>setDialog('excel'),children:'File Back'}),
+      i(U,{icon:'file',onClick:()=>downloadRequestTemplate().catch(()=>toast('Template download failed. Please try again.','err')),children:'Download Editable Workbook'}),
+      i(U,{icon:'download',onClick:()=>exportRequests(rows).catch(()=>toast('Export failed. Reload and retry.','err')),children:'Download Report'}),
       i(U,{disabled:!!busy||!selected.length,onClick:remove,children:'Withdraw selected ('+selected.length+')'})
     ]}),
     photo&&i('div',{class:'card pad',children:[i(U,{onClick:()=>setPhoto(''),children:'Close photo'}),i('img',{src:photo,alt:'Swatch reference',style:{maxWidth:'100%',maxHeight:'40vh'}})]}),
@@ -19599,7 +19337,8 @@ function NathRestore({ user: p }) {
 }
 var Op = {
     quality: { t: "Quality acceptance", i: "tracker", c: QualityPage },
-    mes: { t: "MES execution", i: "tracker", c: MesRoute },
+    mes: { t: "Batch times & machines", i: "tracker", c: MesRoute },
+    receipts: { t: "Greige receipts", i: "roll", c: MesRoute },
     machine: { t: "Machine Plan", i: "grid", c: Sa },
     issue: { t: "Issue Plan", i: "issue", c: ir },
     closings: { t: "Dye-house closing", i: "closing", c: pr },
@@ -19616,14 +19355,14 @@ var Op = {
     colours: { t: "Colours", i: "colour", c: $r },
     settings: { t: "Settings", i: "settings", c: Jr },
 
-    nath: { t: "Overview", i: "data", c: NathPage },
+    nath: { t: "Plan status", i: "data", c: NathPage },
     system: { t: "Data & backup", i: "data", c: Yr },
     greige: { t: "Lot making & greige", i: "roll", c: Da },
     labdip: { t: "Lab dip", i: "flask", c: ja },
     finishing: { t: "Finishing", i: "ruler", c: Ea },
     redye: { t: "Re-dye list", i: "repeat", c: ua },
     jobwork: { t: "Jobwork", i: "truck", c: Or },
-    live: { t: "Live board", i: "tv", c: Ep },
+    live: { t: "Live Production", i: "tv", c: Ep },
     rules: { t: "Rules", i: "rules", c: RulesPage },
     compare: { t: "Compare with Excel", i: "data", c: Cmpx },
   },
@@ -19686,7 +19425,7 @@ var Op = {
     finishing: ["finishing", "redye", "live"],
   },
   yr = {
-    planner: "nath",
+    planner: "machine",
     director: "dashboard",
     dyehouse: "closings",
     merch: "orders",
@@ -19762,7 +19501,7 @@ function PlannerShell({user,app,route,root}) {
   const groups = base.map(([name,pages])=>[name==='My customers'?'Planning':name,pages.filter(id=>id!=='users' && (id!=='system'||user.admin))]).filter(([,pages])=>pages.length);
   if (user.globalView) {
     const readPages=['machine','issue','orders','lots','preplan','rules','holds','calendar','dashboard','tracker','nath',
-      'greige','labdip','finishing','redye','jobwork','live','quality','mes','closings','machines','colours','settings','compare'];
+      'greige','labdip','finishing','redye','jobwork','live','quality','mes','receipts','closings','machines','colours','settings','compare'];
     const current=new Set(groups.flatMap(([,pages])=>pages));
     const additional=readPages.filter(id=>!current.has(id));
     if (additional.length) groups.push(['Operational views',additional]);
@@ -19781,10 +19520,13 @@ function PlannerShell({user,app,route,root}) {
   if(!allowed.has(page))return i(S,{title:'Planner access restricted',children:'Contact your administrator.'});
   const tv=page==='live'&&route.q.get('tv')==='1';
   if(tv)return i(up,{children:i(TvWorkspace,{root})});
+  // One screen: the panels of Machine Plan are the same page as the grid, so opening or closing one never reloads it.
+  const machinePanel=!route.embedded&&MACHINE_PANELS.some(([key])=>key===page)&&allowed.has('machine')&&['planner','director'].includes(viewUser.role);
+  const View=machinePanel?SavedMachinePage:page==='machine'&&route.args[0]!=='draft'?SavedMachinePage:Op[page].c, viewKey=View===SavedMachinePage?'machine':page;
   return i(up,{children:i('div',{class:'planner-scroll'+(route.embedded?' planner-inline':'')+(user.canExport?'':user.nathRoles?.includes('merch')?' planner-merch-export':' planner-view-only-export'),children:[
     // The open tab above already names a planner tab: its heading is there for screen readers only.
     !route.embedded&&(isPlannerTab(page)?i('h1',{class:'sr-only',children:title(page)}):i('header',{class:'planner-heading noprint',children:i('div',{class:'planner-title',children:i('h1',{children:title(page)})})})),
-    i(route.embedded?'section':'main',{class:'content planner-content',children:i(Op[page].c,{user:viewUser,route:{...route,page},app},page+owners)})
+    i(route.embedded?'section':'main',{class:'content planner-content',children:i(View,{user:viewUser,route:{...route,page},app},viewKey+owners)})
   ]})});
 }
 export function PlannerRuntime({route,onNavigate,onNavigateHost,root}) {

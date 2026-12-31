@@ -93,16 +93,29 @@ export async function decodeQrImageFile(file) {
   }
 }
 
+let detector;
+/** The reader of the phone itself where the browser has one (dense or small codes); else, and when it finds nothing, jsQR. */
+export async function readQrFrame(video, canvas) {
+  if (!video || video.readyState < 2) return null;
+  detector ??= typeof window.BarcodeDetector === 'function' ? new window.BarcodeDetector({ formats: ['qr_code'] }) : false;
+  if (detector) {
+    try { const raw = (await detector.detect(video))[0]?.rawValue; if (raw) return raw; } catch { detector = false; }
+  }
+  return decodeQrVideoFrame(video, canvas) || decodeQrVideoFrame(video, canvas, 0.55);
+}
+
 /** Scan a webcam frame (call at an interval, not on every animation frame). */
-export function decodeQrVideoFrame(video, canvas) {
+export function decodeQrVideoFrame(video, canvas, middle = 1) {
   if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
-  const ratio = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
-  const width = Math.max(1, Math.round(video.videoWidth * ratio));
-  const height = Math.max(1, Math.round(video.videoHeight * ratio));
+  // middle < 1 reads only the middle of the picture, at a higher resolution, for a small code
+  const cropWidth = video.videoWidth * middle, cropHeight = video.videoHeight * middle;
+  const ratio = Math.min(1, 720 / Math.max(cropWidth, cropHeight));
+  const width = Math.max(1, Math.round(cropWidth * ratio));
+  const height = Math.max(1, Math.round(cropHeight * ratio));
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) return null;
-  drawOnWhite(context, video, width, height);
+  context.drawImage(video, (video.videoWidth - cropWidth) / 2, (video.videoHeight - cropHeight) / 2, cropWidth, cropHeight, 0, 0, width, height);
   return decodeQrCanvas(canvas, context);
 }

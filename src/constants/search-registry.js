@@ -32,11 +32,14 @@ const metadata = {
   [plannerHref('preplan')]: ['Fixed DYE ON dates and FIRST orders','pre plan preplan first dye on fixed date priority'],
   [plannerHref('holds')]: ['Orders on hold and hold requests','holds and exceptions release hold request'],
   [plannerHref('issue')]: ['Release the lots of the next issue day','issue ready approve material stock short'],
-  [PLANNER_BASE]: ['Report dates, reconciliation and the last plan','planning data readiness overview today re-plan generate'],
+  [plannerHref('status')]: ['Report dates, reconciliation and the last plan','planning data readiness overview today re-plan generate'],
   [JOBWORK_PATH]: ['Jobwork requirements and customer material','job work jobwork outside party'],
   [plannerHref('redye')]: ['Re-dye, reprocess, rejection and confirmed shortages','redye re dye rejection rejected reprocess'],
   [plannerHref('quality')]: ['Quality acceptance and disposition','rejection rejected quality qc disposition'],
-  [plannerHref('mes')]: ['MES batches, process times and shop-floor events','mes production execution batch trace'],
+  [plannerHref('mes')]: ['Batch start and end, cleaning, machine downtime and the event record','mes execution production batch times trace jet down cleaning'],
+  [plannerHref('receipts')]: ['Greige receipts and expected greige','mes greige receipt in-house knitting supplier'],
+  '/production/work': ['What every department has to do now','work to do queue pending next step task lot making lab dip jet closing finishing'],
+  '/production/scan': ['Scan a lot and record its stage','scan qr lot making lab dip chemical issue dyes jet loading batch closing rope opening heat setting stenter loading finishing station'],
   [plannerHref('live')]: ['Issued work and machine status','production tv live board screen'],
   [plannerHref('labdip')]: ['Lab dip approvals and issued work','labdip lab dip recipe shade'],
   [plannerHref('rules?tab=clubbing')]: ['Which customers and brands may share a lot','clubbing combine customers brands share lot policy adidas'],
@@ -46,8 +49,8 @@ const metadata = {
   '/reports/lud': ['Last successful ERP imports','lud last updated date report import history'],
 };
 const canonical = path => {
-  if (path===PLANNER_BASE) return dyeingRequirementHref;
-  if (path==='/production') return plannerHref('live');
+  if (path===PLANNER_BASE) return plannerHref('machine');
+  if (path==='/production') return '/production/work';
   if (path==='/inventory') return '/stock/greige';
   if (path==='/tools') return '/tools/gsm';
   if (path.startsWith(PLANNER_BASE+'/')) return plannerDestination(path.slice(PLANNER_BASE.length+1));
@@ -64,8 +67,8 @@ for (const workspace of ALL_NAV_ITEMS) {
   for (const [title,path] of workspaceSections(workspace.path)) feature(title,path,workspace.title);
   feature(workspace.title,workspace.path,workspace.title);
 }
-for (const path of [plannerHref('mes'),plannerHref('finishing'),'/production/tracker']) {
-  for (const [title,href] of workContext(path)) feature(title,href,'Production');
+for (const path of [plannerHref('machine'),plannerHref('greige'),plannerHref('closings'),plannerHref('finishing'),plannerHref('quality'),'/production/tracker']) {
+  for (const [title,href] of workContext(path)) feature(title,href,href.startsWith(PLANNER_BASE)&&path===plannerHref('machine')?'Dyeing Planner':'Production');
 }
 for (const [title,path,workspace] of [
   ['Planner overview and reconciliation',plannerDestination('nath'),'Dyeing Planner'],

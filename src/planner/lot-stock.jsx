@@ -3,6 +3,7 @@ import { ContextLink as Link } from '../components/ui/workspace-navigation.jsx';
 import ApprovalDrawer from './approval-drawer.jsx';
 import { fabricIssues, StockActions, stockLink, transferLots } from './fabric-issues.jsx';
 import MapFabric from './map-fabric.jsx';
+import LotTags from './lot-tags.jsx';
 
 const kg = value => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 }).format(value || 0) + ' KG';
 // A lot of the Lots list in the form the stock decisions use on the Issue Plan.
@@ -32,10 +33,10 @@ export default function LotStock({ lotRef, useRead, canEdit, ...tools }) {
   if (!lot?.stock) return null;
   const group = lot.shortApproval ? null : fabricIssues([lot])[0], facts = [lot.greigeRequiredKg > 0 && kg(lot.greigeRequiredKg) + ' needed', lot.greigeShortageKg > 0 && kg(lot.greigeShortageKg) + ' short', lot.u3AvailableKg > 0 && kg(lot.u3AvailableKg) + ' free in U\u20113'].filter(Boolean);
   const waiting = lot.stock.state !== 'ready' && lot.stock.state !== 'approved';
-  return <section className="lot-stock" aria-label="Stock"><div className="row wrap gap8"><span className={'badge ' + (waiting ? 'warn' : 'good')}>{lot.mappingRequired ? 'Not in the U\u20112 report' : lot.stock.status || 'Ready'}</span>
+  return <section className="lot-stock" aria-label="Stock"><div className="row wrap gap8"><LotTags planner labels={lot.labels}/>
     <span className="small">{facts.join(' · ')}</span>{forms.busy && <span role="status" className="small muted">Checking stock…</span>}</div>
     {waiting && lot.issueReason && <p className="small muted">{lot.issueReason}</p>}
-    {waiting && group && group.kind !== 'other' && <div className="row wrap gap8"><StockActions group={group} canEdit={canEdit && !data.stale && !!data.reviewToken} {...forms}/>
+    {waiting && group && group.kind !== 'other' && <div className="row wrap gap8"><StockActions group={group} canEdit={canEdit && !!data.reviewToken} {...forms}/>
       {group.kind === 'short' && <Link className="btn ghost small" to={stockLink(group.fabric)}>Stock position</Link>}</div>}
     {forms.forms}</section>;
 }

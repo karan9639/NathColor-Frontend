@@ -59,7 +59,7 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
     const query = new URLSearchParams({all:'1',limit:'500'});
     for (const id of selected) query.append('oid',id);
     const {data} = await plannerHttp.get('/plan/lines?'+query,options);
-    if (!data.revision || data.stale) throw new Error('Generate a current plan before changing selected orders.');
+    if (!data.revision) throw new Error('Generate a current plan before changing selected orders.');
     const valid = new Set(data.rows.filter(row => row.selectable).map(row => String(row.oid).toUpperCase()));
     const blocked = selected.filter(id => !valid.has(id));
     if (blocked.length) throw new Error('Review these orders in the Machine Plan before changing them. '+blocked.join(', '));
@@ -110,7 +110,7 @@ export default function UnifiedOrders({pendency=false,toolbar}) {
       {pendency && upload}
       {pendency && <WorkspaceLink to={sourceHref('pendency')}>Report and history</WorkspaceLink>}
       {pendency && can({permission:'export.reports'}) && <Button variant="outline" size="sm"
-        disabled={!query.data?.rows.length || query.isFetching} loading={download.isPending} onClick={()=>download.mutate()}>Export Excel</Button>}
+        disabled={!query.data?.rows.length || query.isFetching} loading={download.isPending} onClick={()=>download.mutate()}>Download Report</Button>}
       {pendency && canPlan && query.data?.hasPendency && <Button loading={write.isPending && write.variables==='generate'} disabled={write.isPending} onClick={() => submit('generate')}>{query.data.savedPlanStale?'Re-plan':'Generate Plan'}</Button>}
     </div>}/>
     {toolbar}

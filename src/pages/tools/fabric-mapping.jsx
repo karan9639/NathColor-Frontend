@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight } from 'lucide-react';
 import { requirementKey, requiredPlanFabrics, requiredFabricRows, mappingCandidates, matchesFabricMappingSearch, matchesFabricMappingStatus, erpFabricRecords, searchErpFabricRecords, reviewKey, stockMatchKey } from '@/utils/planner-fabric-review';
 import { inventoryService } from '@/services/inventory.service';
-import { errorMessage, plannerHttp } from '@/services/http/client';
+import { errorMessage, legacyHttp, plannerHttp } from '@/services/http/client';
 import { useAuth } from '@/hooks/useAuth';
 import { WorkspaceBack } from '@/components/ui/workspace-navigation';
 import { useWorkspaceQuery } from '@/hooks/use-workspace-query';
@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/field';
 import { DataTable } from '@/components/ui/data-table';
 import { Dialog } from '@/components/ui/dialog';
+import { WorkExcel, sendWorkbook } from '@/planner/work-excel';
 import { Badge, PageHeader, LoadingState, ErrorState, EmptyState, Panel } from '@/components/ui/panel';
 
 const missingStockHelp = 'If the fabric is missing, add it to the U-2 stock Excel file, import the updated file, then search again.';
@@ -175,9 +176,10 @@ function AllFabricMappings() {
         { key:'action', label:'', sortable:false, render:row => canMap(can,row) && <Button variant="outline" size="sm" onClick={() => setSelected(row)}>Edit</Button> },
     ];
     return <>
-        <PageHeader title="Fabric Mapping" description="Select a stock fabric to add or edit its ERP names." actions={<><Link className={linkButton} to="?scope=plan">Required fabrics</Link>
+        <PageHeader title="Fabric Mapping" description="Select a stock fabric to add or edit its ERP names." actions={<><WorkExcel kind="mapping" url={legacyHttp.defaults.baseURL + '/greigestock/workbook'} button={linkButton} filters={new URLSearchParams({q,unit,status:filter})} report canEdit={can({allowedRoles:[...u2Mappers,'unit3']})} upload={sendWorkbook} onSaved={() => mappings.refetch()}/>
+          <Link className={linkButton} to="?scope=plan">Required fabrics</Link>
           <WorkspaceBack fallback="/stock/greige"/></>}/>
-        <DataTable title="Stock aliases" rows={rows} columns={columns} exportName="fabric-mappings" searchable={false}
+        <DataTable title="Stock aliases" rows={rows} columns={columns} searchable={false}
             emptyDescription={unit !== 'U-3' ? missingStockHelp : undefined}
             isLoading={mappings.isPending} error={mappings.error ? errorMessage(mappings.error) : null} onRetry={() => mappings.refetch()}
             toolbar={<><Input className="sm:w-64" aria-label="Search fabric IDs, names, and aliases" value={q} onChange={e=>update({q:e.target.value||null})} placeholder="Search IDs, names, aliases…"/>{q&&<Button variant="ghost" size="sm" onClick={()=>update({q:null})}>Show all fabrics</Button>}<Select className="sm:w-36" aria-label="Stock unit" value={unit} onChange={e => update({unit:e.target.value})}><option value="all">Both units</option><option>U-2</option><option>U-3</option></Select><Select className="sm:w-36" aria-label="Mapping status" value={filter} onChange={e => update({status:e.target.value})}><option value="all">Any status</option><option value="mapped">Mapped</option><option value="unmapped">Unmapped</option><option value="review">Conflicts</option></Select></>}
@@ -255,7 +257,7 @@ function PlannerFabricReview({ scope, requestedFabric, requestedId }) {
         <PageHeader title="Fabric Mapping" description={issueScope ? 'Unresolved fabrics on the selected issue day.' : 'Unresolved fabrics in the displayed shortage horizon.'}
             actions={<WorkspaceBack fallback={back}/>}/>
         {review.isPending ? <LoadingState label="Loading required fabrics…"/> : review.isError ? <ErrorState message={errorMessage(review.error)} onRetry={() => review.refetch()}/> :
-            !report?.ok ? <Panel><EmptyState title="Verify greige stock" description={report?.error || 'Open the planner Overview to review the stock reports.'} action={<Link className={linkButton} to="/planning/jki-dyeing/nath">Planner overview</Link>}/></Panel> : <>
+            !report?.ok ? <Panel><EmptyState title="Verify greige stock" description={report?.error || 'Open Plan status to review the stock reports.'} action={<Link className={linkButton} to="/planning/jki-dyeing/nath">Planner overview</Link>}/></Panel> : <>
                 {(saved.size > 0 || stale) && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
                     <p>{saved.size > 0 ? 'Mapping saved. Stock availability is checked separately.' : 'Saved stock review. Generate a current plan before issuing.'}</p>
                     <Link className={linkButton} to="/planning/jki-dyeing/nath">Re-plan<ArrowRight aria-hidden="true" size={16}/></Link>

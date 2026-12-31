@@ -58,7 +58,7 @@ export default function JobCards({state=''}) {
         <option value="allocations">Allocation / Lot view</option>
       </Select>
       {orderId && <p className="self-center text-sm">Order {orderId}</p>}
-      {query.data?.canExport && <Button variant="outline" disabled={!query.data.rows.length || query.isFetching} loading={download.isPending} onClick={()=>download.mutate()}>Export Excel</Button>}
+      {query.data?.canExport && <Button variant="outline" disabled={!query.data.rows.length || query.isFetching} loading={download.isPending} onClick={()=>download.mutate()}>Download Report</Button>}
     </div>
     {download.isError && <ErrorState message={errorMessage(download.error)} onRetry={download.mutate}/>}
     <DataTable columns={view==='allocations'?allocationColumns:cardColumns} rows={query.data?.rows||[]} searchable={false}

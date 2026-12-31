@@ -157,7 +157,7 @@ export function RequestDialog({ ids = [], initial = 'FIRST', old, close, done, e
       );
       setProgress(100);
       if (!data.columns?.some((c) => c === 'day' || c === 'first'))
-        throw Error('Add a FIRST or DYE ON column. Download Template has the required headings.');
+        throw Error('Add a FIRST or DYE ON column. Download Editable Workbook has the required headings.');
       await validate(
         data.rows.map(({ row, oid, so, first, day, note }) => ({ row, oid, so, first, day, note })),
       );
@@ -229,7 +229,7 @@ export function RequestDialog({ ids = [], initial = 'FIRST', old, close, done, e
         excelImport
           ? preview
             ? 'Import preview'
-            : 'Import Excel'
+            : 'File Back'
           : old
             ? 'Edit pending request #' + old.id
             : 'Request planning approval'

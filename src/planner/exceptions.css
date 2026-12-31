@@ -15,7 +15,7 @@ button.pex-tab,button.pex-group,button.pex-control { cursor:pointer; }
 .pex-control:disabled { opacity:.5; cursor:default; }
 .pex :focus-visible { outline:2px solid var(--pex-red); outline-offset:1px; }
 .pex-count { margin-right:3px; font-variant-numeric:tabular-nums; }
-.pex-count.approval { color:#1d5fa8; } .pex-count.error { color:#b42318; } .pex-count.warning { color:#a35200; } .pex-count.info { color:#5b6472; }
+.pex-count.action { color:#b42318; } .pex-count.warning { color:#a35200; } .pex-count.info { color:#5b6472; }
 .pex-short { width:9.5rem; } .pex-grow { flex:1 1 15rem; min-width:0; } .pex-search { width:15rem; max-width:100%; margin-left:auto; }
 .pex-note { color:#5b6472; font-size:12.5px; }
 .pex-table { overflow-x:auto; max-width:100%; border:1px solid var(--pex-line); border-radius:8px; }

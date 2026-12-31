@@ -8,15 +8,18 @@ import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-reac
 import { BrandLogo, BrandMark } from '@/components/brand/brand-logo';
 import {OwnerProvider} from '@/components/merch/scope';
 import { useAuth } from '@/hooks/useAuth';
-import { NAV_GROUPS, activeSection, findNavItem, workContext, workspaceSections, routeAccess } from '@/constants/navigation';
+import { NAV_GROUPS, activeSection, contextActive, findNavItem, workContext, workspaceSections, routeAccess } from '@/constants/navigation';
 import { cn } from '@/utils/format';
+import { SCAN_STATIONS, stationPath } from '@/constants/production-stages';
+// The stations are one scan screen: the open lot stays when the station is changed.
+const SCAN_PATHS = new Set(SCAN_STATIONS.map(stationPath));
 import { Sheet } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { ErrorBoundary } from '@/components/ui/error-boundary';
 import { config } from '@/config/env';
 import { ContextLink, captureReturnState, useWorkspaceScroll } from '@/components/ui/workspace-navigation';
 import { startLive, watchChanges } from '@/services/live-connection';
-import { JOBWORK_PATH } from '@/planner/navigation';
+import { JOBWORK_PATH, plannerHref } from '@/planner/navigation';
 const APP_NAME = config.appName;
 const operationalQueries = new Set(['unified-orders','source-report','import-catalog','planning-overview','workspace-order','order-hold-eligibility','job-cards','job-card-workspace','global-search','greige-stock','stock-commitments','dashboard-overview','dashboard-throughput','dashboard-job-card-counts','production-live','machine-status','report']);
 function Brand() {
@@ -59,6 +62,8 @@ function UserFooter() {
       </div>
     </div>);
 }
+// A second row with one view says nothing the page does not say.
+const several = views => views.length > 1 ? views : [];
 export function AppShell() {
     const { logout, isLoggingOut, user,can } = useAuth();
     const [collapsed, setCollapsed] = useState(false);
@@ -72,7 +77,9 @@ export function AppShell() {
     const plannerWorkspace = !/\/merch$/.test(location.pathname) && (location.pathname===JOBWORK_PATH || /^\/planning\/jki-dyeing\/.+/.test(location.pathname));
     const tvRoute=location.pathname==='/planning/jki-dyeing/live' && new URLSearchParams(location.search).get('tv')==='1';
     const tabs = workspaceSections(current?.path).filter(([,href])=>!routeAccess[href]||can(routeAccess[href]));
-    const context=workContext(location.pathname);
+    const planning=location.pathname.startsWith(plannerHref('')+'/');
+    // The views of Machine Plan are panels of one screen, opened from its own bar; they are no second row of pages.
+    const context=planning && workContext(location.pathname)[0]?.[1]===plannerHref('machine') ? [] : several(workContext(location.pathname));
     const cache = useQueryClient();
     const id=user?._id||user?.id||user?.email;
     useEffect(()=>id?startLive(id):undefined,[id]);
@@ -194,12 +201,12 @@ export function AppShell() {
               return <Link key={href} to={href} aria-current={active?'page':undefined} className={cn('shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm',active?'border-primary font-semibold text-primary':'border-transparent text-muted-foreground hover:text-foreground')}>{label}</Link>;
             })}
           </nav>}
-          {context.length>0 && <nav className="no-print flex shrink-0 gap-2 overflow-x-auto border-b border-border bg-surface px-3 py-1" aria-label="Department operations">
-            {context.map(([label,href])=><NavLink key={href} end to={href} className={({isActive})=>cn('shrink-0 rounded-md px-2.5 py-2 text-sm',isActive?'bg-muted font-medium text-foreground':'text-muted-foreground hover:text-foreground')}>{label}</NavLink>)}
+          {context.length>0 && <nav className="no-print flex shrink-0 gap-2 overflow-x-auto border-b border-border bg-surface px-3 py-1" aria-label="Views of this workspace">
+            {context.map(([label,href])=>{const active=contextActive(location.pathname,href);return <Link key={href} to={href} aria-current={active?'page':undefined} className={cn('shrink-0 rounded-md px-2.5 py-2 text-sm',active?'bg-muted font-medium text-foreground':'text-muted-foreground hover:text-foreground')}>{label}</Link>;})}
           </nav>}
           <OwnerProvider key={user?.id}>
           <main ref={mainScrollRef} id="main-content" tabIndex={-1} className={cn("app-content-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto overscroll-contain p-3 [&>*]:shrink-0 sm:p-5 xl:p-6", plannerWorkspace && "jki-host-content")}>
-            <ErrorBoundary key={plannerWorkspace && location.pathname!==JOBWORK_PATH ? 'planner' : location.pathname}><Outlet /></ErrorBoundary>
+            <ErrorBoundary key={plannerWorkspace && location.pathname!==JOBWORK_PATH ? 'planner' : SCAN_PATHS.has(location.pathname) ? 'scan' : location.pathname}><Outlet /></ErrorBoundary>
           </main></OwnerProvider>
         </div>
       </div>

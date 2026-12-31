@@ -5,7 +5,7 @@ import { ErrorState, LoadingState, PageHeader, Panel, PanelHeader } from '@/comp
 import { http, errorMessage } from '@/services/http/client';
 import { formatDate } from '@/utils/format';
 import { orderHref } from '@/constants/navigation';
-import { plannerHref } from '@/planner/navigation';
+import { lotHref, plannerHref } from '@/planner/navigation';
 import { WorkspaceLink } from './workspaces';
 import { WorkspaceBack } from '@/components/ui/workspace-navigation';
 
@@ -20,7 +20,7 @@ const closureColumns = [
   {key:'kgs',label:'Reported KG'},{key:'erpStatus',label:'ERP status'},
 ];
 const batchColumns=[
-  {key:'ref',label:'Issued lot reference',render:row=><WorkspaceLink to={plannerHref('mes')+'?'+new URLSearchParams({day:row.day,ref:row.ref})}>{row.ref}</WorkspaceLink>},
+  {key:'ref',label:'Issued lot reference',render:row=><WorkspaceLink to={lotHref(row.day,row.ref)}>{row.ref}</WorkspaceLink>},
   {key:'date',label:'Issue date'},{key:'orderIds',label:'ERP order IDs',render:row=>row.orderIds.join(', ')},
   {key:'actualMachine',label:'MES machine'},
   {key:'batchStart',label:'MES start',render:row=>row.batchStart?formatDate(row.batchStart,true):'—'},

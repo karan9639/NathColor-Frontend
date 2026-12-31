@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { ContextLink } from '@/components/ui/workspace-navigation';
@@ -10,11 +10,11 @@ import { formatDate, formatNumber } from '@/utils/format';
 
 export const stateNames={none:'No saved plan',draft:'Draft',stale:'Needs updating',current:'Current'};
 const savedPlanNote={
-  stale:'The last saved plan is still shown. It is out of date, so it cannot be issued until the plan is updated.',
+  stale:'The last valid plan is still shown and can be worked on. It is checked again before anything is issued.',
   current:'The saved plan was not changed.',
   draft:'The saved draft was not changed.',
 };
-const inputs=plannerHref()+'#reports';
+const inputs=plannerHref('status')+'#reports';
 export const issueHref=plannerHref('issue');
 export const openingWork=plannerHref('machine')+'?review=opening';
 
@@ -83,9 +83,17 @@ export function PlanProblem({status}) {
 
 const tone={current:'bg-success-soft text-success',stale:'bg-accent-soft text-accent',draft:'bg-accent-soft text-accent',none:'bg-muted text-muted-foreground'};
 const reports=[['pendency','Pendency'],['job-cards-opening','Job Cards'],['greige-stock-u2','U\u20112 stock']];
-// Above the planning tabs only while the plan needs attention. A current plan needs no extra line: its figures are on the Overview.
+let askedFor=''; // once for each saved plan, also after changing the page
+// Above the planning tabs only while the plan needs attention. A current plan needs no extra line: its figures are on Plan status.
 export function PlanStatusBar() {
-  const status=usePlanStatus(), {overview,view,generate,draft}=status;
+  const status=usePlanStatus(), {overview,view,generate,draft,submit,can}=status;
+  // The server follows new reports by itself. If the plan is still behind after a few seconds, the planner's screen asks once.
+  const behind=view?.planState==='stale' && can({permission:'plan.manage'}) && !generate.isPending ? 'plan '+view.planId : '';
+  useEffect(()=>{
+    if (!behind || askedFor===behind) return undefined;
+    const timer=setTimeout(()=>{ askedFor=behind; submit(); },6000);
+    return ()=>clearTimeout(timer);
+  },[behind]);
   if (!view) return overview.isError ? <div role="alert" className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border bg-surface px-5 py-2 text-sm"><span className="grow">{errorMessage(overview.error)}</span>
     <Button variant="outline" size="sm" onClick={()=>overview.refetch()}>Try again</Button></div> : null;
   if (view.planState==='current' && !generate.isPending && !generate.data && !generate.isError && !view.planError) return null;
@@ -97,7 +105,7 @@ export function PlanStatusBar() {
       const report=view.sources.find(row=>row.kind===kind);
       return <ContextLink key={kind} className="hover:text-primary hover:underline" to={sourceHref(kind)}>{label} <strong className="font-medium text-foreground">{view.sourcesUnavailable?'unavailable':report?.reportAsOf?formatDate(report.reportAsOf):'—'}</strong></ContextLink>;
     })}</span>
-    <span className="flex flex-wrap items-center gap-2"><ContextLink className="inline-flex min-h-10 items-center rounded-lg px-2 text-sm font-medium text-primary hover:underline" to={plannerHref()}>Overview</ContextLink><PlanAction status={status}/></span>
+    <span className="flex flex-wrap items-center gap-2"><ContextLink className="inline-flex min-h-10 items-center rounded-lg px-2 text-sm font-medium text-primary hover:underline" to={plannerHref('status')}>Plan status</ContextLink><PlanAction status={status}/></span>
     <PlanProblem status={status}/>
   </section>;
 }

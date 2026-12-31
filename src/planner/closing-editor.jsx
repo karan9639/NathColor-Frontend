@@ -73,7 +73,7 @@ function OrderDetails({orders}) {
 function BatchDetails({lot, formatDate, onClose}) {
   const entry = lot.entry;
   const values = [
-    ['Manual Lot No.',entry?.lots||lot.openLots],['Job Card No.',(lot.jobCards || []).join(', ')],['Order IDs',lot.ids],
+    ['Manual Lot No.',lot.unverifiedLot?lot.unverifiedLot+' (unverified)':entry?.lots||lot.openLots],['Job Card No.',(lot.jobCards || []).join(', ')],['Order IDs',lot.ids],
     ...FACTS.map(([label,key])=>[label,factText(lot.facts?.[key])]),
     ['Planned metres',lot.planMtr>0?value(lot.planMtr):''],
     ['Shade reference',lot.swatch],['Dyeing date',formatDate(entry?.dyed_on)],['Dyeing time',entry?.dyed_time],
@@ -125,7 +125,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
   const [error,setError] = useState('');
   const [draft,setDraft] = useState(()=>({
     kg:entry.kg_done ?? original.erpLot?.closedKg ?? '', reason:wordOf(entry)==='OTHER REASON' ? entry.reason || '' : '', remarks:entry.remarks || '', releaseOn:formatDate(entry.release_on)>=firstReleaseDate() ? formatDate(entry.release_on) : '',
-    lots:entry.lots || original.openLots || '', dyedOn:formatDate(entry.dyed_on) || String(original.batchEnd||'').slice(0,10) || formatDate(original.erpLot?.closedOn) || '',
+    lots:original.unverifiedLot || entry.lots || original.openLots || '', dyedOn:formatDate(entry.dyed_on) || String(original.batchEnd||'').slice(0,10) || formatDate(original.erpLot?.closedOn) || '',
     actualMachine:entry.actual_mc || original.loadedMachine || '', dyedTime:entry.dyed_time || (entry.dyed_on ? '' : String(original.batchEnd||'').slice(11,16)),
     bunchOn:formatDate(entry.bunch_on), bunchTo:entry.bunch_to || '',
     weights:numberObject(entry.allocation_kg), quantities:numberObject(entry.order_quantities),
@@ -138,9 +138,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
 
   const sharedPart = status==='Part done' && shares.length>1;
   const sharedKg = Number(shares.reduce((sum,share)=>sum+(Number(draft.weights[share.id])||0),0).toFixed(4));
-  const belowPlan = status==='Done' && Number(draft.kg)>0 &&
-    (Number(draft.kg)<original.kg-(original.kind==='combined'||original.kind==='carry' ? 0.00005 : 0.05)
-      || draft.measurementRef || Object.keys(draft.quantities).length);
+  const difference = hasOutput(status) && Number(sharedPart ? sharedKg || draft.kg : draft.kg)>0 ? Number((Number(sharedPart ? sharedKg || draft.kg : draft.kg)-original.kg).toFixed(2)) : 0;
   const positive = hasOutput(status) || byLine && lines.some(line=>Number(edits[line.id].kg)>0 && edits[line.id].status!=='Not done');
   const changed = Number(lot.entry?.at || 0)!==Number(entry.at || 0);
   const close = () => { if (!saving.current) onClose(); };
@@ -170,22 +168,21 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
       });
     } else if (!clear && status==='Not done') {
       if (word==='OTHER REASON' && !draft.reason) return setError('Select a reason.');
-      if (word==='HOLD' && !draft.remarks.trim()) return setError('Enter why the lot is on hold.');
       payload.reason=word==='OTHER REASON'?draft.reason:FACTORY.find(([key])=>key===word)[1].reason;
       if (HELD.has(word)) payload.releaseOn=draft.releaseOn;
     } else if (!clear) {
       if (preparation) return setError(preparation);
-      if (sharedPart && shares.some(share=>draft.weights[share.id] == null || String(draft.weights[share.id]).trim()===''))
-        return setError('Enter the actual dyed KG for every order. Enter 0 for orders that were not dyed.');
-      payload.kgDone=sharedPart?sharedKg:draft.kg;
+      const typed = shares.filter(share=>String(draft.weights[share.id] ?? '').trim()!=='').length, byOrder = sharedPart && typed>0;
+      if (byOrder && typed<shares.length) return setError('Enter the KG of every order (0 for an order that was not dyed), or leave all of them blank.');
+      payload.kgDone=byOrder?sharedKg:draft.kg;
       if (!(Number(payload.kgDone)>0)) return setError('Enter the actual dyed KG.');
-      if (sharedPart) payload.allocationKg=draft.weights;
-      if (belowPlan) {
+      if (byOrder) payload.allocationKg=draft.weights;
+      if (status==='Done') {
         payload.allocationOrderQty=draft.quantities;
         payload.measurementRef=draft.measurementRef;
       }
+      payload.clearReference=!!original.unverifiedLot && !draft.lots.trim();
     }
-    if (positive && !clear && original.excelLot && !draft.lots.trim()) return setError('Enter the manual lot number this lot was dyed with.');
     if (positive && !clear && !draft.dyedOn) return setError('Enter the actual dyeing date.');
     saving.current=true;
     setBusy(true);
@@ -197,7 +194,7 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
         if (result.status===409) await refresh();
         return;
       }
-      notify(result.planError?'Closing saved. The plan was not changed: '+result.planError:result.autoSent||result.applied?'Closing saved and sent to Planning.':result.message || (clear?'Unsent closing cleared.':result.unchanged?'Closing already saved.':'Closing saved.'),'ok');
+      notify(result.planError?'Closing saved. The plan was not changed: '+result.planError:result.autoSent||result.applied?'Closing saved and sent to Planning.':[result.message,...(result.warnings||[])].filter(Boolean).join(' ') || (clear?'Unsent closing cleared.':result.unchanged?'Closing already saved.':'Closing saved.'),'ok');
       await refresh();
       onClose();
     } catch {
@@ -231,28 +228,30 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
           </Field>}
           {word==='OTHER REASON' && <Reason reasons={reasons} current={draft.reason} onChange={next=>change('reason',next)}/>}
           {hasOutput(status) && <>
-            {sharedPart?<div className="grid gap-3 rounded-lg border border-border p-3">
-              {shares.map(share=><Field key={share.id} label={'Actual KG · Order '+(share.orderId || share.order || share.id)} hint={value(share.kg)+' KG planned'} required>
+            <Field label="Actual dyed KG" hint={value(original.kg)+' KG planned'+(difference?' · '+(difference>0?'+':'−')+value(Math.abs(difference))+' KG':'')+(original.erpLot?.closedKg>0?' · '+value(original.erpLot.closedKg)+' KG closed in the ERP':'')} required>
+              <Input type="number" min="0" step="any" value={sharedPart&&sharedKg>0?sharedKg:draft.kg} readOnly={sharedPart&&sharedKg>0} onChange={e=>change('kg',e.target.value)}/>
+            </Field>
+            {status==='Done' && difference<0 && <p className="text-xs text-muted-foreground">The batch is complete. If fabric is still undyed, select PART DONE.</p>}
+            {sharedPart&&<details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">KG of each order (optional)</summary><div className="mt-3 grid gap-3">
+              <p className="text-xs text-muted-foreground">Left blank, the dyed KG and the balance follow the planned share of each order.</p>
+              {shares.map(share=><Field key={share.id} label={'Actual KG · Order '+(share.orderId || share.order || share.id)} hint={value(share.kg)+' KG planned'}>
                 <Input type="number" step="any" min="0" max={share.kg} value={draft.weights[share.id] ?? ''}
                   onChange={e=>change('weights',{...draft.weights,[share.id]:e.target.value})}/>
               </Field>)}
-              <p className="text-sm font-medium">{value(sharedKg)} KG total</p>
-            </div>:<Field label="Actual dyed KG" hint={value(original.kg)+' KG planned'+(original.erpLot?.closedKg>0?' · '+value(original.erpLot.closedKg)+' KG closed in the ERP':'')} required>
-              <Input type="number" min="0" step="any" value={draft.kg} onChange={e=>change('kg',e.target.value)}/>
-            </Field>}
-            {belowPlan && <div className="grid gap-3 rounded-lg border border-border p-3">
-              <p className="text-sm">For a completed batch below planned weight, enter the measured quantity for each order.</p>
-              {shares.map(share=><Field key={share.id} label={'Order '+(share.orderId||share.order||share.id)+' · '+(share.uom||'quantity')} required>
+            </div></details>}
+            {status==='Done' && shares.length>0 && <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Measured quantity of each order (optional)</summary><div className="mt-3 grid gap-3">
+              <p className="text-xs text-muted-foreground">Leave blank what was not measured. Finishing records the metres.</p>
+              {shares.map(share=><Field key={share.id} label={'Order '+(share.orderId||share.order||share.id)+' · '+(share.uom||'quantity')}>
                 <Input type="number" min="0" step="any" value={draft.quantities[share.id] ?? ''}
                   onChange={e=>change('quantities',{...draft.quantities,[share.id]:e.target.value})}/>
               </Field>)}
-              <Field label="Measurement reference" required><Input maxLength={500} value={draft.measurementRef} onChange={e=>change('measurementRef',e.target.value)}/></Field>
-            </div>}
+              <Field label="Measurement reference"><Input maxLength={500} value={draft.measurementRef} onChange={e=>change('measurementRef',e.target.value)}/></Field>
+            </div></details>}
           </>}
         </>}
         {byLine && <div className="grid gap-3">{lines.map(line=>{
           const row=edits[line.id];
-          const measured=row.status==='Done' && (row.qty!=='' || Number(row.kg)>0 && Number(row.kg)<line.planKg-0.05);
+          const measured=row.status==='Done';
           return <section key={line.id} className="grid gap-3 rounded-lg border border-border p-3">
             <div>
               <h3 className="text-sm font-semibold break-words">Order {nameOf(line)}</h3>
@@ -270,8 +269,8 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
               {row.status==='Not done' && <Reason reasons={reasons} current={row.reason} onChange={next=>edit(line.id,'reason',next)}/>}
               {['Hold','Closed'].includes(row.status) && <Field label="Remarks (optional)"><Input value={row.reason} onChange={e=>edit(line.id,'reason',e.target.value)}/></Field>}
               {measured && <>
-                <Field label={'Measured quantity · '+(line.uom||'order unit')}><Input type="number" min="0" step="any" value={row.qty} onChange={e=>edit(line.id,'qty',e.target.value)}/></Field>
-                <Field label="Measurement reference"><Input maxLength={500} value={row.measurementRef} onChange={e=>edit(line.id,'measurementRef',e.target.value)}/></Field>
+                <Field label={'Measured quantity (optional) · '+(line.uom||'order unit')}><Input type="number" min="0" step="any" value={row.qty} onChange={e=>edit(line.id,'qty',e.target.value)}/></Field>
+                <Field label="Measurement reference (optional)"><Input maxLength={500} value={row.measurementRef} onChange={e=>edit(line.id,'measurementRef',e.target.value)}/></Field>
               </>}
             </div>:<p className="text-sm">{row.status ? [labelOf(row.status),row.kg!==''?value(row.kg)+' KG':'',row.reason].filter(Boolean).join(' · ') : entry.status?'Recorded at batch level':'Open'}</p>}
           </section>;
@@ -279,11 +278,11 @@ function ClosingForm({lot, day, mode, canEdit, reasons, machines, request, refre
         {canEdit && positive && !clear && <>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Actual dyeing date" required hint={entry.dyed_on?undefined:original.batchEnd?'From the recorded batch end':original.erpLot?.closedOn?'ERP closing date. Correct it if the lot was dyed on another day.':undefined}><Input type="date" max={today} value={draft.dyedOn} onChange={e=>change('dyedOn',e.target.value)}/></Field>
-            <Field label="Manual Lot No." required={original.excelLot}><Input value={draft.lots} onChange={e=>change('lots',e.target.value)}/></Field>
+            <Field label="Manual Lot No. (optional)" hint={!draft.lots.trim()?"Shown as N/A until it is known.":draft.lots===original.unverifiedLot?"Unverified: "+original.unverifiedWhy:undefined}><Input value={draft.lots} onChange={e=>change('lots',e.target.value)}/></Field>
           </div>
           <ActualDetails draft={draft} change={change} machines={machines} lot={original}/>
         </>}
-        {canEdit && !clear && (byLine||status) && <Field label={word==='HOLD'?'Reason for the hold':'Batch remarks (optional)'} required={word==='HOLD'}><Textarea rows={2} value={draft.remarks} onChange={e=>change('remarks',e.target.value)}/></Field>}
+        {canEdit && !clear && (byLine||status) && <Field label={word==='HOLD'?'Remarks of the hold (optional)':'Batch remarks (optional)'}><Textarea rows={2} value={draft.remarks} onChange={e=>change('remarks',e.target.value)}/></Field>}
       </fieldset>
       {(changed||error) && <p role="alert" className="mt-4 rounded-lg bg-danger-soft p-3 text-sm text-danger">
         {changed?'This batch changed. Close and reopen it to see the latest saved details.':error}
@@ -296,17 +295,15 @@ export default function ClosingBatch({ lot, day, canEdit, canHold, formatDate, .
   const [mode,setMode] = useState(null);
   const entry=lot.entry;
   const editable=canEdit && !lot.correctionLocked;
-  const manualLot=entry?.lots||lot.openLots;
+  const manualLot=lot.unverifiedLot?lot.unverifiedLot+' (unverified)':entry?.lots||lot.openLots;
   const preparation=lot.greige==='SHORT'?'Resolve the greige shortage in Lot Making.':
-    lot.excelLot?'':
-    (Number(lot.greigeKg)>0 || lot.requiresLotMaking) && lot.greige!=='MADE'?'Complete Lot Making first.':
-    lot.lab==='NOTOK' || lot.labdip==='NEEDED' && lot.lab!=='OK'?'Record Lab Dip approval first.':'';
+    !lot.excelLot && lot.lab==='NOTOK'?'The Lab Dip is NOT OK. Record the approved recheck first.':'';
   const lines=lot.lines || [];
   const clearable=editable && entry?.status && !lot.sent && !(entry.reason==='Greige not ready' && entry.remarks==='Greige short at lot making');
   return <article className="card pad closing-batch">
     <header className="row wrap closing-batch-head">
       <div className="closing-batch-title"><span className="closing-batch-label">Manual Lot No.</span>
-        <h3 title={manualLot||undefined}>{manualLot?compactIds(manualLot,4):'Not recorded'}</h3>
+        <h3 title={manualLot||undefined}>{manualLot?compactIds(manualLot,4):hasOutput(entry?.status)?'N/A':'Not recorded'}</h3>
         <span className="small">{lot.mc} · Batch {lot.batch}</span>{' '}
         <button type="button" className="closing-batch-ref" title="Batch details" aria-label={'Batch details '+lot.ref} onClick={()=>setMode('details')}>{lot.ref}</button>
       </div>

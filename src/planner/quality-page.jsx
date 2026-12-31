@@ -1,3 +1,4 @@
+import { WorkExcel, sendWorkbook } from './work-excel.jsx';
 import { ProductionResults } from "./production-results.jsx";
 import { newRequestId } from '../utils/request-id.js';
 import { Fragment, useRef, useState } from 'react';
@@ -63,7 +64,8 @@ export function QualityPage({ user }) {
   }
 
   return <section className="card pad col gap8">
-    <h2>Fabric quality and acceptance</h2>
+    <div className="row wrap gap8"><h2 className="grow">Fabric quality and acceptance</h2>
+      <WorkExcel kind="quality" dates report canEdit={user.role === 'quality' || !!user.plannerRoles?.includes('quality')} upload={sendWorkbook} onSaved={() => review && run(() => load(review.oid))}/></div>
     <form className="row wrap gap8" onSubmit={event => {
       event.preventDefault();
       run(async () => { setReview(null); await load(order.trim()); });

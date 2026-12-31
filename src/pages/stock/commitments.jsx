@@ -5,12 +5,12 @@ import { EmptyState, ErrorState, Panel } from '@/components/ui/panel';
 import { ContextLink } from '@/components/ui/workspace-navigation';
 import { useUrlSearch } from '@/hooks/use-workspace-query';
 import { errorMessage, http } from '@/services/http/client';
-import { plannerDestination, plannerHref } from '@/planner/navigation';
+import { lotHref, plannerDestination, plannerHref } from '@/planner/navigation';
 import { formatDate, formatNumber } from '@/utils/format';
 
 const number=(key,label)=>({key,label,align:'right',render:row=>formatNumber(row[key],3)});
 const day=value=>typeof value==='number'?formatDate(new Date(Date.UTC(1899,11,30)+value*86_400_000)):'—';
-const lot=({ref,day,date})=><ContextLink className="text-primary hover:underline" to={plannerHref('mes')+'?'+new URLSearchParams({day:day||date,ref})}>{ref}</ContextLink>;
+const lot=({ref,day})=><ContextLink className="text-primary hover:underline" to={day?lotHref(day,ref):plannerHref('lots')+'?q='+encodeURIComponent(ref)}>{ref}</ContextLink>;
 const columns=[{key:'fabric',label:'Fabric',render:row=>[row.fabric,row.fabricId].filter(Boolean).join(' · ')},
   number('reportedKg','Verified stock KG'),number('reservedKg','Reserved KG'),number('withheldKg','Check reservation KG'),number('availableKg','Available KG'),
   number('requiredKg','Plan requirement KG'),number('shortageKg','Shortage KG'),number('afterPlanKg','After planned work KG'),
@@ -33,7 +33,7 @@ export default function StockCommitments() {
     </div>
     {query.isError&&<ErrorState message={errorMessage(query.error)} onRetry={query.refetch}/>}
     {data&&!data.report?.available&&<EmptyState title="Verified planning stock is unavailable"
-      description={data.report?.error||'Open the planner Overview to review the current U-2 report.'}
+      description={data.report?.error||'Open Plan status to review the current U-2 report.'}
       action={<ContextLink className="text-primary hover:underline" to={plannerDestination('nath')}>Planner overview</ContextLink>}/>}
     {data?.report?.available&&<>
       <p className="text-sm text-muted-foreground">U-2 planning stock · {data.report.date}. Available KG accounts for outstanding issued reservations. Planned usage is shown separately.</p>

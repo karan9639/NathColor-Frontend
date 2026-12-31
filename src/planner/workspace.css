@@ -281,6 +281,9 @@
 .issue-reasons, .lots-filters { align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--hair); }
 .lots-filters .input { width: auto; min-width: 0; }
 .lots-filters .input.grow { flex: 1 1 220px; }
+.filter-more { display: contents; }
+.planner-root .filter-toggle { display: none; }
+@media (max-width: 700px) { .planner-root .filter-toggle { display: inline-flex; } .filter-more { display: none; } .filter-more.on { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; } .lots-filters .input.grow { flex-basis: 150px; } }
 .issue-lots > .clean-alert { margin: 8px 12px; }
 .issue-empty { padding: 26px 16px; color: var(--muted); }
 .issue-foot { padding: 10px 14px; border-top: 1px solid var(--hair); color: var(--ink-2); }
@@ -294,6 +297,11 @@
 .planner-root .issue-table table.t td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .planner-root .issue-table table.t td.nowrap { white-space: nowrap; }
 .issue-table small { display: block; color: var(--muted); font-weight: 400; }
+.issue-table .pick { width: 2.5rem; }
+.issue-table .pick input { width: 18px; height: 18px; }
+.issue-table tr.picked > td { background: var(--accent-soft, var(--surface-2)); }
+.issue-table small.due { color: var(--accent-text); }
+.pick-bar { background: var(--accent-soft, var(--surface-2)); }
 .issue-table .issue-lot { min-width: 9.5rem; }
 .issue-table .issue-fabric { min-width: 11rem; }
 .issue-table .issue-cust { min-width: 8rem; }
@@ -386,3 +394,84 @@ details > .fill-open { margin-top: 8px; }
 .planner-root .preplan-page .toolbar { margin: 0; padding: 0; }
 .fill-result { scroll-margin-top: 96px; }
 @container lots (min-width: 600px) and (max-width: 975px) { .planner-root .issue-table table.t tbody tr { grid-template-columns: repeat(6,minmax(0,1fr)); } }
+
+/* Machine Plan: the day's figures and filters above the grid, and the state of every batch. */
+.plan-head { display: grid; gap: 10px; padding: 12px 14px; margin-bottom: 12px; }
+.plan-head-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.plan-head .machine-date-controls { flex: 0 1 auto; max-width: none; }
+.plan-chip b { margin-left: 3px; font-variant-numeric: tabular-nums; }
+.plan-chip[data-state=action]:not(.on) b, .plan-chip[data-state=notdone]:not(.on) b { color: var(--crit-text); }
+.plan-chip[data-state=ready]:not(.on) b, .plan-chip[data-state=done]:not(.on) b { color: var(--good-text); }
+.planner-root .plan-search { flex: 1 1 220px; max-width: 360px; margin-left: auto; }
+.plan-facts { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 0; }
+.plan-facts dt { font-size: 11.5px; color: var(--muted-text, var(--ink-2)); }
+.plan-facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.plan-found { list-style: none; margin: 8px 0 0; padding: 0; max-height: 280px; overflow: auto; }
+.plan-found li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 0; border-top: 1px solid var(--hair); font-size: 13px; }
+.plan-found .grow { min-width: 200px; flex: 1; }
+.cell-state { width: fit-content; margin-bottom: 3px; padding: 0 6px; border-radius: 4px; background: #fff; color: #3d3c39; font-size: 10.5px; font-weight: 600; line-height: 1.55; }
+.cell-state[data-state=ready], .cell-state[data-state=done] { color: #17643f; }
+.cell-state[data-state=approved], .cell-state[data-state=part] { color: #17508f; }
+.cell-state[data-state=action], .cell-state[data-state=notdone] { color: #a3090e; }
+.cell-state[data-state=held], .cell-state[data-state=hold] { color: #7a4300; }
+.machine-dim { opacity: .28; }
+button.freecell { width: 100%; font: inherit; color: inherit; cursor: pointer; background: transparent; text-align: center; }
+button.freecell span { display: block; margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--accent-text); }
+button.freecell:hover { background: var(--accent-soft); }
+button.freecell:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 640px) { .planner-root .plan-search { flex-basis: 100%; max-width: none; margin: 0; } .plan-head .machine-date-controls { width: 100%; } .plan-facts { gap: 6px 18px; } }
+@media print { .cell-state { border: 1px solid #999; } .machine-dim { opacity: 1; } }
+.saved-machine-workspace > .clean-alert { margin-bottom: 12px; }
+.lots-filters select[aria-label=Customer] { max-width: 240px; }
+
+.lot-tags { row-gap: 3px; }
+.lot-tags > .badge { white-space: nowrap; }
+
+/* Machine Plan as one screen: its views open as a panel above the grid. */
+.planner-root .plan-head .machine-date-controls { display: flex; flex-wrap: nowrap; flex: 0 0 auto; }
+.planner-root .machine-date-controls select { width: auto; flex: 0 1 170px; }
+.planner-root .machine-date-pick { width: 150px; }
+.plan-views { gap: 2px; border-top: 1px solid var(--hair); padding-top: 8px; }
+.plan-views .tab-btn { text-decoration: none; }
+.plan-panel { margin-bottom: 14px; overflow: hidden; }
+.plan-panel-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--hair); }
+.plan-panel-head h2 { margin: 0; font-size: 16px; }
+.plan-panel-body { padding: 12px 14px; max-height: min(74vh, 900px); overflow: auto; background: var(--surface-2); }
+.fill-trial { margin-top: 10px; align-items: center; }
+.fill-trial input { width: 76px; }
+@media (max-width: 640px) { .planner-root .plan-head .machine-date-controls { flex-wrap: wrap; flex: 1 1 100%; } .plan-panel-body { max-height: none; padding: 10px 8px; } .plan-views { flex-wrap: nowrap; overflow-x: auto; } .plan-views .tab-btn { white-space: nowrap; } }
+
+/* A table heading that sorts its column */
+.th-sort { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: inherit; cursor: pointer; }
+.th-sort:hover { text-decoration: underline; }
+.th-sort:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+/* The Excel menu of a department (work-excel.jsx): the same on planner screens and pages */
+.work-excel { position: relative; display: inline-block; }
+.work-excel > summary { list-style: none; cursor: pointer; }
+.work-excel > summary::-webkit-details-marker { display: none; }
+.work-excel-menu { position: absolute; right: 0; z-index: 40; margin-top: 6px; width: min(330px, calc(100vw - 32px)); padding: 8px; background: #fff; border: 1px solid #e3e6ea; border-radius: 10px; box-shadow: 0 12px 34px #291f2624; display: grid; gap: 4px; text-align: left; font-size: 14px; }
+.work-excel-item { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 7px; background: none; color: #291f26; text-align: left; text-decoration: none; cursor: pointer; font: inherit; }
+.work-excel-item:hover, .work-excel-item:focus-visible { background: #fbeef0; color: #b5293b; }
+.work-excel-item strong { display: block; font-weight: 600; }
+.work-excel-item small, .work-excel-dates small, .work-excel-note { color: #665a62; font-size: 12px; margin: 0; }
+.work-excel-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px 10px 8px; border-bottom: 1px solid #e3e6ea; }
+.work-excel-dates small { grid-column: 1 / -1; }
+.work-excel-date { display: grid; gap: 3px; font-size: 12px; color: #4e4148; min-width: 0; }
+.work-excel-date input { min-width: 0; width: 100%; border: 1px solid #d5d9df; border-radius: 7px; padding: 6px; font-size: 13px; }
+.work-excel-note { padding: 4px 10px; }
+.work-excel-check { display: flex; align-items: center; gap: 7px; padding: 4px 10px; font-size: 13px; }
+.work-excel-more { border-top: 1px solid #e3e6ea; margin-top: 4px; padding: 8px 10px 4px; font-size: 13px; }
+.work-excel-more summary { cursor: pointer; color: #4e4148; }
+.work-excel-more > div { display: grid; gap: 8px; margin-top: 8px; }
+.work-result th, .work-result td { padding: 5px 10px 5px 0; vertical-align: top; }
+.work-excel.to-right .work-excel-menu { right: auto; left: 0; }
+@media (max-width: 560px) { .work-excel .work-excel-menu { position: fixed; left: 16px; right: 16px; width: auto; bottom: 16px; max-height: 80dvh; overflow: auto; } }
+.more-menu { width: 250px; }
+.plan-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 26px; }
+.plan-more summary { cursor: pointer; font-size: 12.5px; color: var(--ink-2); }
+.plan-more[open] { flex-basis: 100%; }
+.plan-more[open] .plan-facts { margin-top: 8px; }
+.plan-fold { padding: 9px 14px; }
+.plan-fold > summary { cursor: pointer; }
+.plan-fold[open] > :not(summary) { margin-top: 8px; }

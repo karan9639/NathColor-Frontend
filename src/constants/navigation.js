@@ -1,6 +1,6 @@
 import { Activity, BarChart3, Boxes, CalendarDays, ClipboardList, FileUp, LayoutDashboard, PackageOpen, Palette, Settings, Truck, Wrench } from 'lucide-react';
-import { STAGES } from './production-stages.js';
-import { JOBWORK_PATH, plannerHref, PLANNER_BASE, PLANNER_TABS } from '../planner/navigation.js';
+import { SCAN_STATIONS, stationPath } from './production-stages.js';
+import { JOBWORK_PATH, plannerHref, PLANNER_BASE, PLANNER_TABS, MACHINE_VIEWS } from '../planner/navigation.js';
 
 export const IMPORT_SECTIONS = [
   ['Orders and planning', [
@@ -35,29 +35,36 @@ export const routeAccess = {
 const sections = {
   '/orders': [['All Orders','/orders'],['ERP Pendency','/orders/pendency'],['Order Book','/orders/all']],
   [PLANNER_BASE]: PLANNER_TABS.map(([page,title])=>[title,plannerHref(page)]),
-  '/production': [['Live board',plannerHref('live')],['Lot making',plannerHref('greige')],['Lab dip',plannerHref('labdip')],
-    ['Dyeing',plannerHref('mes')],['Finishing',plannerHref('finishing')],['Quality',plannerHref('quality')],
-    ['Re-dye',plannerHref('redye')],['History','/production/tracker']],
+  '/production': [['Work to do','/production/work'],['Preparation',plannerHref('greige')],['Dyeing',plannerHref('closings')],
+    ['Finishing',plannerHref('finishing')],['Quality & Re-dye',plannerHref('quality')],['History','/production/tracker']],
   '/inventory': [['Greige stock','/stock/greige'],['Yarn stock','/stock/yarn'],['PO planner','/unit3/po-planner']],
   '/job-cards': [['All Job Cards','/job-cards'],['Open','/job-cards/open'],['Partially Closed','/job-cards/partial'],['Closed','/job-cards/closed'],['Needs Review','/job-cards/review']],
   '/master-data': [['Master data','/master-data'],['Fabric mapping','/tools/fabric-mapping'],['Recipes','/recipes'],
     ['Machines',plannerHref('machines')],['Colours',plannerHref('colours')],['Planning rules',plannerHref('rules')],['Customer assignments',plannerHref('merch')],['Settings',plannerHref('settings')]],
   '/tools': [['GSM calculator','/tools/gsm'],['QR labels','/tools/qr'],['Refresh data','/tools/refresh-cache']],
 };
-export const stageSections = STAGES.map(stage => [stage.title,'/production/' + stage.slug]);
-const productionContext={
-  dyeing:[['Chemical issue','/production/dyes-issue'],['Jet loading','/production/jet-loading'],
-    ['MES execution',plannerHref('mes')],['Dye-house closing',plannerHref('closings')]],
-  finishing:[['Finishing actuals',plannerHref('finishing')],['Rope opening','/production/rope-opener'],
-    ['Heat setting','/production/heat-setting'],['Stenter loading','/production/stenter-loading']],
-  history:[['ERP activity','/production/tracker'],['MES tracker',plannerHref('tracker')],['Daily records','/production/records'],
-    ['Record production','/production/stages']],
+export const stageSections = SCAN_STATIONS.map(stage => [stage.title,stationPath(stage)]);
+// The second row of a workspace: the views of one department. The first link is the view it opens with.
+const contexts={
+  planning:MACHINE_VIEWS.map(([page,title])=>[title,plannerHref(page)]),
+  work:[['To do','/production/work'],['Scan a lot','/production/scan'],['Live board',plannerHref('live')]],
+  preparation:[['Lot making',plannerHref('greige')],['Lab dip',plannerHref('labdip')],['Greige receipts',plannerHref('receipts')]],
+  dyeing:[['Dye-house Closing',plannerHref('closings')],['Batch times & machines',plannerHref('mes')]],
+  finishing:[['Finishing lots',plannerHref('finishing')]],
+  quality:[['Quality',plannerHref('quality')],['Re-dye',plannerHref('redye')]],
+  history:[['ERP activity','/production/tracker'],['MES tracker',plannerHref('tracker')],['Daily records','/production/records']],
 };
+// The stations are one scan screen: each keeps its own address for saved links and QR codes.
+const STATIONS=SCAN_STATIONS.map(stationPath);
+const SCAN='/production/scan';
 const reportPages=new Set(['/dyeing-programs','/production/in-progress',plannerHref('dashboard'),plannerHref('downloads'),plannerHref('compare')]);
 
 export function workContext(path) {
-  if (path.startsWith('/production/stages')) return productionContext.history;
-  return Object.values(productionContext).find(links=>links.some(([,href])=>path===href || path.startsWith(href+'/'))) || [];
+  if (path.startsWith('/production/stages')) return contexts.history;
+  return Object.values(contexts).find(links=>links.some(([,href])=>contextActive(path,href))) || [];
+}
+export function contextActive(path,href) {
+  return path===href || path.startsWith(href+'/') || href===SCAN && STATIONS.includes(path);
 }
 
 export function activeSection(path) {
@@ -92,7 +99,8 @@ export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap(group => group.items);
 export { canAccess } from './permissions.js';
 
 export function findNavItem(pathname) {
-  if (workContext(pathname).length) return ALL_NAV_ITEMS.find(item=>item.path==='/production');
+  const context=workContext(pathname);
+  if (context.length) return ALL_NAV_ITEMS.find(item=>item.path===(context===contexts.planning?PLANNER_BASE:'/production'));
   if (reportPages.has(pathname)) return ALL_NAV_ITEMS.find(item=>item.path==='/reports');
   let root = Object.keys(sections).find(path => sections[path].some(([,href]) => href === pathname));
   if (!root && pathname.startsWith(PLANNER_BASE)) {

@@ -5,7 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useWorkspaceQuery } from '@/hooks/use-workspace-query';
 import { http } from '@/services/http/client';
 import { plannerHref } from '@/planner/navigation';
-import { STAGES } from '@/constants/production-stages';
+import { SCAN_STATIONS, stationPath } from '@/constants/production-stages';
 import { Button } from '@/components/ui/button';
 import { UserRound, Users, UserRoundMinus, UserRoundPlus } from 'lucide-react';
 import { lazy } from '@/utils/lazy-page';
@@ -13,7 +13,7 @@ import { lazy } from '@/utils/lazy-page';
 const AccountPicker = lazy(() => import('./account-picker'));
 
 // Master data and settings are the same for every merchandiser. A station records one lot at a time, whoever its customer is.
-const NOT_BY_MERCHANDISER = new Set([...['merch', 'machines', 'colours', 'rules', 'settings', 'system', 'quality', 'mes', 'compare'].map(page => plannerHref(page)), '/production/stages', ...STAGES.map(stage => '/production/' + stage.slug)]);
+const NOT_BY_MERCHANDISER = new Set([...['merch', 'machines', 'colours', 'rules', 'settings', 'system', 'quality', 'mes', 'compare'].map(page => plannerHref(page)), '/production/stages', '/production/scan', ...SCAN_STATIONS.map(stationPath)]);
 const Context = createContext({ owners: 'all' });
 export const useOwners = () => useContext(Context);
 export function OwnerProvider({ children }) {

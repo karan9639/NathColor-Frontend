@@ -19,6 +19,8 @@ export function userFromLoginResponse(response) {
         fullname: String(foundUser.fullname ?? foundUser.fullName ?? '').trim(),
         roles: Array.isArray(foundUser.roles) ? foundUser.roles : foundUser.role && foundUser.role !== 'viewer' ? [foundUser.role] : [],
         permissions: Array.isArray(foundUser.permissions) ? foundUser.permissions : [],
+        stations: Array.isArray(foundUser.stations) ? foundUser.stations : [],
+        operator: !!foundUser.operator,
         mustChangePassword: !!foundUser.mustChangePassword,
         requiresTrustedDevice: !!foundUser.requiresTrustedDevice,
         role: String(foundUser.role ?? '').trim().toLowerCase(),

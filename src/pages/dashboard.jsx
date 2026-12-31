@@ -2,16 +2,16 @@ import {useOwners} from '@/components/merch/scope';
 import { Suspense, useState } from 'react';
 import { lazy } from '@/utils/lazy-page';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, CalendarDays, CircleAlert } from 'lucide-react';
-import { Field, Input } from '@/components/ui/field';
-import { Button } from '@/components/ui/button';
+import { ArrowUpRight } from 'lucide-react';
 import { ContextLink } from '@/components/ui/workspace-navigation';
 import { ImportStatus } from '@/components/ui/import-status';
+import { Section } from '@/components/ui/error-boundary';
 import { PageHeader, Panel, PanelHeader, LoadingState, ErrorState } from '@/components/ui/panel';
 import { dashboardService } from '@/services/dashboard.service';
 import { sourceHref } from '@/constants/navigation';
 import { plannerHref } from '@/planner/navigation';
-import { formatDate, formatNumber, todayISO } from '@/utils/format';
+import { formatDate, formatNumber } from '@/utils/format';
+import Insights from '@/components/dashboard/factory-dashboard';
 import { machineStatusMetrics } from '@/utils/machine-status';
 import {DataTable} from '@/components/ui/data-table';
 import { http,errorMessage } from '@/services/http/client';
@@ -21,11 +21,7 @@ const throughputStages=[
   ['dyedBatches','Dyeing batches'],['Dyeing','Jet loads'],['Heat Setting','Heat setting'],
   ['Finishing','Finishing Job Cards'],['finishedBatches','Finished batches'],
 ];
-const planner=plannerHref();
 const board=plannerHref('live');
-const dyeingDemand='/orders/pendency';
-const commitments='/stock/greige?panel=commitments';
-const kilos=value=>value==null?'—':formatNumber(value)+' KG';
 const excelDate=day=>day?formatDate(new Date(Date.UTC(1899,11,30)+day*86400000)):'—';
 
 function SummaryCard({label,value,detail,to}) {
@@ -49,34 +45,27 @@ function Readings({items}) {
   </dl>;
 }
 
-function Throughput() {
-  const [from,setFrom]=useState('');
-  const [to,setTo]=useState('');
-  const today=todayISO();
+// What the stations recorded, in the period of the page. Read only when somebody opens it.
+function Throughput({from,to}) {
+  const [open,setOpen]=useState(false);
+  return <details className="rounded-xl border border-border bg-surface px-4 py-3" onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer font-semibold">Station records by date</summary>
+    {open && <StationRecords from={from} to={to}/>}
+  </details>;
+}
+function StationRecords({from,to}) {
   const query=useQuery({queryKey:['dashboard-throughput',from,to],staleTime:30_000,
-    refetchInterval:60_000,
     queryFn:({signal})=>dashboardService.throughput({signal,from,to})});
   const data=query.data || [];
   const stages=throughputStages.filter(([key])=>data.some(row=>row[key]>0));
-  const lastMeasured=data.findLast(row=>row.dyedKg!=null);
-  return <Panel aria-label="Stage throughput" className="dashboard-chart self-start">
-    <PanelHeader title="Stage throughput" description="Recorded production by actual date · latest 10 days with activity" actions={
-      <details className="relative text-sm">
-        <summary className="cursor-pointer rounded-lg border border-border px-3 py-1.5 font-medium hover:bg-muted">Date range</summary>
-        <div className="absolute left-0 sm:left-auto sm:right-0 z-10 mt-1 grid min-w-[11rem] gap-2 rounded-lg border border-border bg-surface p-3 shadow-lg">
-          <Field label="From"><Input type="date" value={from} max={to && to<today ? to : today} onChange={event=>{if(event.target.validity.valid)setFrom(event.target.value);}}/></Field>
-          <Field label="To"><Input type="date" value={to} max={today} min={from||undefined} onChange={event=>{if(event.target.validity.valid)setTo(event.target.value);}}/></Field>
-          {(from || to) && <Button size="sm" variant="outline" onClick={()=>{setFrom('');setTo('');}}>Clear dates</Button>}
-        </div>
-      </details>}/>
+  return <div className="mt-2">
     {query.isPending && <p className="p-4 text-sm text-muted-foreground" role="status">Loading recorded activity…</p>}
     {query.isError && <ErrorState message={errorMessage(query.error)} onRetry={query.refetch}/>}
     {query.isSuccess && !data.length && <p className="p-4 text-sm text-muted-foreground">No production recorded yet{from||to?' in this range':''}.</p>}
     {data.length>0 && <>
-      {lastMeasured && <p className="px-4 text-sm">{kilos(lastMeasured.dyedKg)} dyed · {formatDate(lastMeasured.day)}</p>}
-      <Suspense fallback={<p className="p-4 text-sm text-muted-foreground">Loading chart…</p>}>
+      <Section name="The chart"><Suspense fallback={<p className="p-4 text-sm text-muted-foreground">Loading chart…</p>}>
         <ThroughputChart data={data} stages={stages}/>
-      </Suspense>
+      </Suspense></Section>
       <details className="border-t border-border px-4 py-2 text-xs">
         <summary className="cursor-pointer font-medium">Recorded counts</summary>
         <div className="overflow-x-auto"><table className="mt-2 w-full text-left tabular-nums">
@@ -89,7 +78,7 @@ function Throughput() {
         </table></div>
       </details>
     </>}
-  </Panel>;
+  </div>;
 }
 
 function Freshness({rows}) {
@@ -144,64 +133,21 @@ function FactoryDashboard() {
   const jobCards=useQuery({queryKey:['dashboard-job-card-counts'],staleTime:30_000,enabled:overview.isSuccess,
     queryFn:({signal})=>dashboardService.jobCardCounts({signal})});
   const cardCount=status=>jobCards.data?.[status] ?? (jobCards.isPending?'Loading…':'Unavailable');
-  const data=overview.data;
-  const operations=data?.operations;
-  const {production,planned,stock}=operations||{};
-  const today=production?.dye;
-  const upcoming=production?.upcoming;
-  const stages=production?.stages;
-  const machine=production?.machineCounts;
-  const actions=[
-    [planned?.waitingForMachine,(planned?.waitingForMachine===1?'batch':'batches')+' waiting for a machine',plannerHref('machine')+'?review=opening'],
-    [stock?.unmatched,'fabrics need mapping','/tools/fabric-mapping?scope=plan'],
-    [stock?.shortages,'fabrics with stock shortages',commitments+'&status=short'],
-    [jobCards.data?.review,'Job Cards need review','/job-cards/review'],
-    [production?.qualityExceptions,'quality exceptions today',plannerHref('quality')],
-    [production?.redye,'open re-dye or shortfall requests',plannerHref('redye')],
-  ].filter(([count])=>count>0);
-  return <>
-    <PageHeader title="Production overview" actions={
-      <ContextLink to={planner} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary-hover"><CalendarDays className="size-4" aria-hidden="true"/>Dyeing Planner</ContextLink>}/>
-    {overview.isPending && <LoadingState/>}
-    {overview.isError && <ErrorState message={errorMessage(overview.error)} onRetry={overview.refetch}/>}
-    {operations && <>
-      <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
-        <SummaryCard label="Orders with pending dyeing" value={formatNumber(operations.pendingOrders)} detail={formatNumber(operations.pendingLines)+' ERP demand lines'} to={dyeingDemand}/>
-        <SummaryCard label="Planned production" value={planned?kilos(planned.kg):'No saved plan'} detail={planned && (formatNumber(planned.lots)+' scheduled lots'+(planned.stale?' · Re-plan needed':''))} to={planner}/>
-        <SummaryCard label="Today’s issued production" value={today?today.completed+' / '+today.counts.lots+' completed':'No schedule issued'} detail={today && (today.actualKg!=null?kilos(today.actualKg)+' recorded':'Actual KG pending')} to={board}/>
-        <SummaryCard label="Next issued schedule" value={upcoming?excelDate(upcoming.day):'No upcoming issue'} detail={upcoming && upcoming.counts.lots+' lots · '+kilos(upcoming.plannedKg)} to={board}/>
-      </div>
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-        <div className="grid min-w-0 gap-4">
-          <Throughput/>
-          <Panel>
-            <PanelHeader title="Production activity" description={stages?'Issued schedule · '+excelDate(stages.day):undefined}/>
-            <Readings items={[
-              ['Lot Making pending',stages?.lotMaking.pending??'—',plannerHref('greige')],
-              ['Lab Dip pending',stages?.labDip.pending??'—',plannerHref('labdip')],
-              ['Finishing queue',production.finishing.ready,plannerHref('finishing')],
-              ...machineStatusMetrics(machine,production.machineTotal).map(([label,value])=>[label,value,board]),
-              [!today&&upcoming?'Free schedule slots · '+excelDate(upcoming.day):'Free schedule slots',
-                (today||upcoming)?.capacity?.free??'—',plannerHref('machine')],
-              ['Planned slot utilization',planned?.utilization==null?'—':formatNumber(planned.utilization*100,1)+'%',plannerHref('machine')],
-              ['Open Job Cards',cardCount('open'),'/job-cards/open'],
-              ['Closed Job Cards',cardCount('closed'),'/job-cards/closed'],
-              ['Available U-2 greige',kilos(stock?.availableKg),commitments],
-            ]}/>
-          </Panel>
-        </div>
-        <div className="grid min-w-0 gap-4">
-          {actions.length>0 && <Panel aria-label="Needs attention">
-            <PanelHeader title="Needs attention"/>
-            <ul className="grid gap-2 px-4 py-3">
-              {actions.map(([count,label,to])=><li key={label}>
-                <ContextLink to={to} className="flex items-center gap-2 text-sm font-medium hover:text-primary"><CircleAlert className="size-4 shrink-0 text-accent" aria-hidden="true"/>{count} {label}<ArrowUpRight className="ml-auto size-3 shrink-0" aria-hidden="true"/></ContextLink>
-              </li>)}
-            </ul>
-          </Panel>}
-          <Freshness rows={data.lastUpdated}/>
-        </div>
-      </div>
-    </>}
-  </>;
+  const {production,stock}=overview.data?.operations||{}, stages=production?.stages;
+  const now=production && <Panel>
+    <PanelHeader title="On the floor now" description={stages?'Issued schedule · '+excelDate(stages.day):undefined}/>
+    <Readings items={[
+      ['Lot Making pending',stages?.lotMaking?.pending??'—',plannerHref('greige')],
+      ['Lab Dip pending',stages?.labDip?.pending??'—',plannerHref('labdip')],
+      ...machineStatusMetrics(production.machineCounts,production.machineTotal).map(([label,value])=>[label,value,board]),
+      ['Open Job Cards',cardCount('open'),'/job-cards/open'],
+      ['Closed Job Cards',cardCount('closed'),'/job-cards/closed'],
+      ['Job Cards to review',cardCount('review'),'/job-cards/review'],
+      ['Fabrics to map',stock?.unmatched??'—','/tools/fabric-mapping?scope=plan'],
+      ['Quality exceptions today',production.qualityExceptions??'—',plannerHref('quality')],
+    ]}/>
+  </Panel>;
+  return <Insights now={now} stations={period=><Throughput {...period}/>}>
+    {overview.data && <Section name="Data freshness" data={overview.data}>{() => <Freshness rows={overview.data.lastUpdated || []}/>}</Section>}
+  </Insights>;
 }

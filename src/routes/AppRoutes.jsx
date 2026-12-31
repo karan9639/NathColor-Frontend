@@ -6,7 +6,8 @@ import { AppShell } from '@/layouts/AppShell';
 import { EmptyState, LoadingState } from '@/components/ui/panel';
 import { RequireAuth, Guard } from './RouteGuards';
 import { JOBWORK_PATH, plannerDestination, plannerHref } from '@/planner/navigation';
-import { STAGES } from '@/constants/production-stages';
+import { SCAN_STATIONS } from '@/constants/production-stages';
+import { OperatorShell } from '@/layouts/OperatorShell';
 const loadLogin = () => import('@/pages/login');
 const LoginPage = lazy(() => loadLogin().then(module => ({ default: module.LoginPage })));
 const AfterLogin = lazy(() => loadLogin().then(module => ({ default: module.AfterLogin })));
@@ -20,7 +21,10 @@ const YarnStockPage = lazy(() => import('@/pages/stock/yarn'));
 const JobCards = lazy(() => import('@/pages/job-cards'));
 const RecipesPage = lazy(() => import('@/pages/recipes'));
 const StageEntryPage = lazy(() => import('@/pages/production/stage-entry'));
+const ScanHome = lazy(() => import('@/pages/production/scan-home'));
 const InProgressPage = lazy(() => import('@/pages/production/in-progress'));
+const WorkPage = lazy(() => import('@/pages/production/work'));
+const LotPage = lazy(() => import('@/pages/production/lot'));
 const TrackerPage = lazy(() => import('@/pages/production/tracker'));
 const Unit3POPlannerPage = lazy(() => import('@/pages/unit3/po-planner'));
 const RecordsPage = lazy(() => import('@/pages/production/records'));
@@ -43,6 +47,10 @@ const ReportCatalogue = lazy(() => import('@/pages/report-catalogue'));
 const GlobalSearch = lazy(() => import('@/pages/global-search'));
 const WorkspaceIndex = lazy(() => import('@/pages/workspaces').then(module => ({default:module.WorkspaceIndex})));
 const DataImports = lazy(() => import('@/pages/workspaces').then(module => ({default:module.DataImports})));
+// A station operator has one screen; everybody else has the full application.
+function Shell() {
+    return useAuth().user?.operator ? <OperatorShell/> : <AppShell/>;
+}
 function LegacyPlannerRedirect() {
     const location=useLocation();
     const section=location.hash.startsWith('#/') ? location.hash.slice(2) : location.pathname.slice('/jki-dyeing'.length).replace(/^\/+/, '');
@@ -57,6 +65,7 @@ function StageAlias() {
   return <PlannerAlias section={day?'stages/'+day:'stages'}/>;
 }
 function PlanningHome() {
+  const {user}=useAuth();
   const {hash,search,state}=useLocation();
   if (hash.startsWith('#/')) {
     const section=hash.slice(2);
@@ -65,7 +74,9 @@ function PlanningHome() {
   const panel=new URLSearchParams(search).get('panel');
   if(panel==='inputs'||panel==='daily') return <Navigate to={plannerDestination((panel==='daily'?'today':'nath')+search)} state={state} replace/>;
   if(hash==='#daily-production') return <Navigate to={plannerHref('live')} state={state} replace/>;
-  return <PlannerOverview/>;
+  // A merchandiser starts at the own requirements, everybody else at the plan.
+  const home=user?.roles?.length && user.roles.every(role=>role==='merch') ? 'orders' : 'machine';
+  return <Navigate to={plannerHref(home)+search+hash} state={state} replace/>;
 }
 function PendencyWorkspace() {
   const {search,hash,state}=useLocation();
@@ -94,7 +105,7 @@ export function App() {
         <Route path="/account/password" element={<RequireAuth><Suspense fallback={<LoadingState/>}><ChangePassword/></Suspense></RequireAuth>}/>
         <Route path="/account/contact" element={<RequireAuth><Suspense fallback={<LoadingState/>}><Profile/></Suspense></RequireAuth>}/>
         <Route element={<RequireAuth>
-              <AppShell />
+              <Shell />
             </RequireAuth>}>
           <Route index element={<Guard><DashboardPage /></Guard>}/>
           <Route path="search" element={<Guard><GlobalSearch /></Guard>}/>
@@ -109,7 +120,8 @@ export function App() {
           <Route path="job-cards/closed" element={<Guard><JobCards key="closed" state="Closed"/></Guard>}/>
           <Route path="job-cards/review" element={<Guard><JobCards key="review" state="Needs review"/></Guard>}/>
           <Route path="dispatch" element={<Guard><SourceReport kind="dispatch" title="Dispatch"/></Guard>}/>
-          <Route path="production" element={<RouteAlias to={plannerHref('live')}/>}/>
+          <Route path="production" element={<RouteAlias to="/production/work"/>}/>
+          <Route path="production/work" element={<Guard><WorkPage /></Guard>}/>
           <Route path="tools" element={<RouteAlias to="/tools/gsm"/>}/>
           <Route path="administration" element={<Guard><Administration /></Guard>}/>
           <Route path="reports" element={<Guard><ReportCatalogue /></Guard>}/>
@@ -126,8 +138,9 @@ export function App() {
           <Route path="planning/jki-dyeing/merch" element={<Guard><CustomerAssignments/></Guard>}/>
           <Route path="planning/jki-dyeing/users" element={<RouteAlias to="/administration"/>}/>
           <Route path="planning/jki-dyeing/jobwork" element={<RouteAlias to={JOBWORK_PATH}/>}/>
-          {['search','today','nath','status'].map(section=><Route key={section} path={'planning/jki-dyeing/'+section} element={<PlannerAlias section={section}/>}/>)}
+          {['search','today','nath'].map(section=><Route key={section} path={'planning/jki-dyeing/'+section} element={<PlannerAlias section={section}/>}/>)}
           <Route path="planning/jki-dyeing" element={<Guard><PlanningHome/></Guard>}/>
+          <Route path="planning/jki-dyeing/status" element={<Guard><PlannerOverview/></Guard>}/>
           <Route path="planning/jki-dyeing/stages/:day?" element={<StageAlias/>}/>
           <Route path="planning/jki-dyeing/stock" element={<PlannerAlias section="stock"/>}/>
           <Route path="planning/jki-dyeing/*" element={<Guard><JkiDyeingPage /></Guard>}/>
@@ -139,8 +152,10 @@ export function App() {
           <Route path="stock/yarn" element={<Guard><YarnStockPage /></Guard>}/>
           <Route path="stock/job-card-lots" element={<RouteAlias to="/job-cards" defaults={{view:'allocations'}}/>}/>
           <Route path="recipes" element={<Guard><RecipesPage /></Guard>}/>
-          {STAGES.map((stage) => (<Route key={stage.slug} path={`production/${stage.slug}`} element={<Guard><StageEntryPage key={stage.slug} stage={stage}/></Guard>}/>))}
+          <Route path="production/scan" element={<Guard><ScanHome /></Guard>}/>
+          {SCAN_STATIONS.map((stage) => (<Route key={stage.slug} path={`production/${stage.slug}`} element={<Guard><StageEntryPage stage={stage}/></Guard>}/>))}
           <Route path="production/in-progress" element={<Guard><InProgressPage /></Guard>}/>
+          <Route path="production/lot" element={<Guard><LotPage /></Guard>}/>
           <Route path="production/tracker" element={<Guard><TrackerPage /></Guard>}/>
           <Route path="unit3/po-planner" element={<Guard><Unit3POPlannerPage /></Guard>}/>
           <Route path="production/records" element={<Guard><RecordsPage /></Guard>}/>

@@ -32,7 +32,7 @@ export const reportCatalogue=[
     ['Daily production records','/production/records','Recorded ERP stage and production data by date'],
     ['ERP activity','/production/tracker','ERP Job Card events and verified closure evidence'],
     ['MES production tracker',plannerHref('tracker'),'Issued allocations, dyeing actuals and closing'],
-    ['MES work in progress',plannerHref('mes'),'Issued-day lots, batch times, greige trace, and machine events'],
+    ['Batch times and machines',plannerHref('mes'),'Issued-day lots, batch times, machine downtime and MES events'],
     ['Job Card register','/job-cards','Open, partial, closed and review statuses with verified allocations'],
     ['Dye-house closing',plannerHref('closings'),'Done, Part Done, Not Done and unsent closing records'],
     ['Re-dye and metres short',plannerHref('redye'),'Rejection, reprocess and confirmed shortage requirements'],
@@ -58,7 +58,7 @@ export const reportCatalogue=[
   ['Sources and reconciliation',[
     ['Last Updated Dates','/reports/lud','Last successful ERP imports'],
     ['Import history and validation','/imports','Report receipts, saved row counts and upload results'],
-    ['Planner overview and reconciliation',plannerHref(),'Pending data checks, draft review and verified clubs'],
+    ['Planner overview and reconciliation',plannerHref('status'),'Pending data checks, draft review and verified clubs'],
     ['Pendency source and snapshots',sourceHref('pendency'),'Saved ERP source rows and upload history'],
     ['Open Job Cards source',sourceHref('job-cards-opening'),'Original open allocation lines and snapshots'],
     ['Closed Job Cards source',sourceHref('job-cards-closing'),'Original ERP closure evidence'],

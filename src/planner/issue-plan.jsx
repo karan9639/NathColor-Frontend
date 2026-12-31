@@ -1,3 +1,4 @@
+import LotTags from './lot-tags.jsx';
 import { ProductionResults } from "./production-results.jsx";
 import { useRef, useState } from 'react';
 import { useEntryState } from '@/hooks/use-entry-state';
@@ -9,8 +10,13 @@ import IssueLotPanel from './issue-lot-panel.jsx';
 import { lotOrders } from './lot-hold.jsx';
 import ApprovalDrawer, { approvalKind, FabricApprovals, SHORT } from './approval-drawer.jsx';
 import FabricIssues, { transferLots } from './fabric-issues.jsx';
+import UndoIssue from './undo-issue.jsx';
 import FillResult, { OpenSlots } from './fill-result.jsx';
 import MapFabric from './map-fabric.jsx';
+import { WorkExcel } from './work-excel.jsx';
+import { SortBy, sortRows } from './sort-by.jsx';
+
+const ISSUE_SORT = { mc: lot => lot.mc || null, batch: lot => lot.batch || null, cust: lot => lot.cust || null, fabric: lot => lot.fabric, colour: lot => lot.colour, kg: lot => lot.kg, order: lot => lot.ids };
 
 const formatKg = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 });
 const PAGE = 100;
@@ -62,7 +68,7 @@ function LotTable({ lots, tab, openLot, canEdit, picked, setPicked, approve, wit
         <td className="n" data-label="KG">{formatKg.format(lot.kg)}</td>
         <td className="n" data-label="Load">{lot.util ? Math.round(lot.util * 100) + '%' : '—'}</td>
         <td className="n" data-label={tab === 'action' ? 'Short KG' : 'From U\u20112 KG'}>{lot.jobworkAllocations?.length ? '—' : formatKg.format((tab === 'action' ? lot.greigeShortageKg : lot.greigeReservedKg) || 0)}</td>
-        <td className="issue-state"><span className={'badge ' + (tab === 'ready' || tab === 'approved' ? 'good' : 'warn')}>{lot.mappingRequired ? 'Not in stock report' : lot.greigeStatus || 'Check'}</span>
+        <td className="issue-state">{lot.labels ? <LotTags planner labels={lot.labels}/> : <span className={'badge ' + (tab === 'ready' || tab === 'approved' ? 'good' : 'warn')}>{lot.mappingRequired ? 'Not in stock report' : lot.greigeStatus || 'Check'}</span>}
           {note(lot) && <small>{note(lot)}</small>}
           {lot.u3AvailableKg > 0 && tab === 'action' && <small><Link to="/stock/greige?panel=commitments&status=short">Arrange U&#8209;3 transfer</Link> ({formatKg.format(lot.u3AvailableKg)} KG free)</small>}</td>
         <td className="issue-act">{actions(lot)}</td>
@@ -72,18 +78,19 @@ function LotTable({ lots, tab, openLot, canEdit, picked, setPicked, approve, wit
   </div>;
 }
 
-function IssuedDays({ useRead, date, last, undo, canEdit, busy }) {
-  const { data, error, reload } = useRead('/api/issued');
+function IssuedDays({ useRead, request, date, canEdit, busy, onDone }) {
+  const { data, error, reload } = useRead('/api/issued'), [undo, setUndo] = useState(0);
   if (error && !data) return <p role="alert" className="clean-alert"><span>{error}</span><button type="button" className="btn small" onClick={reload}>Try again</button></p>;
   if (!data) return <p role="status">Loading issued plans…</p>;
-  const days = data.days.slice(0, 10);
+  const days = data.days.slice(0, 30);
   if (!days.length) return <p>No plan is issued yet.</p>;
-  return <div className="tablewrap"><table className="t"><thead><tr><th scope="col">Date</th><th scope="col" className="n">Lots</th><th scope="col" className="n">Open lots</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
-    <tbody>{days.map(day => <tr key={day.day}><td><Link to={plannerHref('closings/' + day.day)}>{date(day.day)}</Link></td><td className="n">{day.lots}</td><td className="n">{day.openLots ?? '—'}</td>
-      <td className="n">{canEdit && undo && last?.day === day.day && <button type="button" className="btn outline small" disabled={busy} onClick={undo}>Undo issue</button>}</td></tr>)}</tbody></table></div>;
+  return <>{undo > 0 && <UndoIssue day={undo} request={request} date={date} refresh={async () => { await reload(); await onDone(); }} onClose={() => setUndo(0)}/>}
+    <div className="tablewrap"><table className="t"><thead><tr><th scope="col">Date</th><th scope="col" className="n">Lots</th><th scope="col" className="n">Open lots</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
+    <tbody>{days.map(day => <tr key={day.day}><td><Link to={plannerHref(day.history ? 'closings/' + day.day : 'machine/d' + day.day)}>{date(day.day)}</Link></td><td className="n">{day.lots}</td><td className="n">{day.openLots ?? '—'}</td>
+      <td className="n"><span className="row gap4" style={{ justifyContent: 'flex-end' }}><Link className="btn ghost small" to={plannerHref('closings/' + day.day)}>Closing</Link>{canEdit && !/^Excel/.test(day.by || '') && <button type="button" className="btn outline small" aria-haspopup="dialog" disabled={busy} onClick={() => setUndo(day.day)}>Undo Issue</button>}</span></td></tr>)}</tbody></table></div></>;
 }
 
-export default function IssuePlan({ Swatch, Drawer, issue, canEdit, request, useRead, reload, notify, confirm, date, shortDate, fixedDates, undo, undoBusy }) {
+export default function IssuePlan({ upload, Swatch, Drawer, issue, canEdit, request, useRead, reload, notify, confirm, date, shortDate, fixedDates }) {
   const [search, setSearch] = useEntryState('issue:search', '');
   // The open lot follows the plan: after a save it is found again by its orders, or stays as it was.
   const [opened, setOpened] = useEntryState('issue:open', null);
@@ -100,7 +107,8 @@ export default function IssuePlan({ Swatch, Drawer, issue, canEdit, request, use
   const pending = useRef(false);
   const day = shortDate || date;
 
-  const current = issue.productionReady !== false && !issue.stale;
+  // Newer reports arrived: the lots keep their last checked state, and the plan is updated before anything is issued.
+  const behind = !!issue.needsUpdate, current = behind || issue.productionReady !== false && !issue.stale;
   const blocked = issue.issueBlocker || issue.partialError || (!current && (issue.productionAction?.message || 'Generate the latest plan.'));
   const eligible = blocked ? 0 : issue.partialReady;
   const lots = [...issue.rows, ...(issue.pending || []).filter(lot => lot.deferred || lot.issueDay)];
@@ -117,6 +125,8 @@ export default function IssuePlan({ Swatch, Drawer, issue, canEdit, request, use
   const tab = ['ready', 'action', 'approved', 'held', 'issued'].includes(asked) ? asked : groups.ready.length || !groups.action.length ? 'ready' : 'action';
   const wanted = params.get('reason') || oldReason, reason = tab === 'action' ? REASONS.find(([key]) => key === wanted) : null;
   const shown = tab === 'issued' ? [] : reason ? found.action.filter(reason[2]) : found[tab];
+  const sort = params.get('sort') || '', column = sort && ISSUE_SORT[sort.replace(/^-/, '')];
+  const ordered = column ? sortRows(shown, { s: column }, sort.startsWith('-')) : shown;
   const show = (view, why = '') => { setPicked([]); update({ view, reason: why, material: '' }); };
   const byLot = params.get('by') === 'lots';
   const slots = issue.slotSummary, later = issue.later, editable = canEdit && !issue.issued;
@@ -165,12 +175,13 @@ export default function IssuePlan({ Swatch, Drawer, issue, canEdit, request, use
         <p role="status">{issue.issued ? 'This date is issued.' : <><strong>{eligible}</strong> of {lots.length} lots can be issued{!blocked && groups.approved.length > 0 && ', ' + groups.approved.length + ' by approval'}</>}</p></div>
       <dl className="issue-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       {canEdit && <div className="row gap8 issue-go">
-        <button type="button" className="btn outline" disabled={!!busy || issue.issued} title="Keeps the ready lots and moves later lots with stock into the slots that are still open" onClick={() => act('fill', () => request('/api/issue/replan', {}))}>{busy === 'fill' ? 'Finding ready lots…' : 'Fill available slots'}</button>
-        <button type="button" className="btn primary" disabled={!!busy || !eligible || issue.issued} onClick={() => act('issue', () => request('/api/issue/go', { reviewToken: issue.reviewToken }))}>
-          {busy === 'issue' ? 'Issuing lots…' : eligible ? 'Issue ' + eligible + ' lots' : 'Issue lots'}</button></div>}
+        <button type="button" className="btn outline" disabled={!!busy || issue.issued} title="Keeps the ready lots and moves later lots with stock into the slots that are still open" onClick={() => act('fill', () => request('/api/issue/replan', {}))}>{busy === 'fill' ? 'Finding ready lots…' : 'Auto Fill Batches'}</button>
+        {behind && !issue.issued ? <button type="button" className="btn primary" disabled={!!busy} onClick={() => act('update', () => request('/api/nath/pendency/generate', {}))}>{busy === 'update' ? 'Updating the plan…' : 'Update plan to issue'}</button>
+        : <button type="button" className="btn primary" disabled={!!busy || !eligible || issue.issued} onClick={() => act('issue', () => request('/api/issue/go', { reviewToken: issue.reviewToken }))}>
+          {busy === 'issue' ? 'Issuing lots…' : eligible ? 'Issue ' + eligible + ' lots' : 'Issue lots'}</button>}</div>}
       {(failure || done) && <p role={failure ? 'alert' : 'status'} className={'issue-note' + (failure ? ' bad' : '')}><span>{failure || done + (busy ? ' Checking stock…' : ' ' + eligible + ' of ' + lots.length + ' lots are ready.')}</span>{!busy && <button type="button" className="btn ghost small" onClick={() => { setFailure(''); setDone(''); }}>Close</button>}</p>}
     </section>
-    {fill && <FillResult fill={fill} date={day} onClose={() => setFill(null)} openLot={ref => { const lot = lots.find(row => row.ref === ref); if (lot) setOpened(lot); }}/>}
+    {fill && <FillResult fill={fill} request={request} date={day} onClose={() => setFill(null)} openLot={ref => { const lot = lots.find(row => row.ref === ref); if (lot) setOpened(lot); }}/>}
     {issue.filtered && <p className="small muted">Filtered by merchandiser. Slots and load are for the whole factory.</p>}
     {blocked && !issue.issued && <div role="status" className="clean-alert"><span>{blocked}</span>
       {issue.productionAction?.kind === 'opening' && <Link className="btn outline small" to="/imports/job-cards-opening">Update Job Cards</Link>}
@@ -181,6 +192,8 @@ export default function IssuePlan({ Swatch, Drawer, issue, canEdit, request, use
         <div className="tabs-row" role="group" aria-label="Lot status">{tabs.map(([key, label]) => <button key={key} type="button" aria-pressed={tab === key} className={'tab-btn' + (tab === key ? ' on' : '')} onClick={() => show(key)}>
           {label}{key !== 'issued' && <span className="cnt">{found[key].length}</span>}</button>)}</div>
         <input className="input" type="search" aria-label="Search lots" placeholder="Order, lot, fabric or customer" value={search} onChange={event => { setSearch(event.target.value); setPicked([]); }}/>
+        {tab !== 'issued' && <SortBy value={sort} keys={Object.keys(ISSUE_SORT)} onChange={value => update({ sort: value })}/>}
+        {tab !== 'issued' && !issue.issued && <WorkExcel kind="issueplan" filters={search.trim() ? 'q=' + encodeURIComponent(search.trim()) : ''} report button="btn outline small" canEdit={canEdit} upload={upload} onSaved={() => saved('', 'The approvals of the workbook are saved.')}/>}
       </div>
       {tab === 'action' && found.action.length > 0 && <div className="row wrap gap8 issue-reasons">
         {REASONS.map(([key, label, is]) => [key, label, found.action.filter(is).length]).filter(([key, , n]) => n || key === reason?.[0]).map(([key, label, n]) =>
@@ -188,11 +201,11 @@ export default function IssuePlan({ Swatch, Drawer, issue, canEdit, request, use
         <div className="row gap4 issue-by" role="group" aria-label="Show by">{[['', 'By fabric'], ['lots', 'By lot']].map(([key, label]) => <button key={key} type="button" aria-pressed={byLot === !!key} className={'chip-btn' + (byLot === !!key ? ' on' : '')} onClick={() => { setPicked([]); update({ by: key }); }}>{label}</button>)}</div>
         {editable && picked.length > 0 && <button type="button" className="btn primary small" disabled={!!busy} onClick={() => approve(found.action.filter(lot => picked.includes(lot.ref)))}>Approve {picked.length} selected</button>}
       </div>}
-      {tab === 'issued' ? <IssuedDays key={issue.day} useRead={useRead} date={date} last={issue.lastIssued} canEdit={canEdit} busy={!!busy || undoBusy}
-        undo={undo && (async () => { await undo(); await reload(); setReceipt(null); })}/>
-        : shown.length && tab === 'action' && !byLot ? <FabricIssues lots={shown} openLot={setOpened} canEdit={editable && !issue.stale} busy={!!busy} onMap={setMapping} onApprove={approve} onTransfer={transfer}/>
-        : shown.length ? <LotTable key={tab + (reason?.[0] || '') + issue.reviewToken} lots={shown} tab={tab} openLot={setOpened} canEdit={editable && !issue.stale} busy={!!busy} picked={picked}
-          setPicked={editable && !issue.stale && tab === 'action' ? setPicked : null} approve={approve} map={setMapping}
+      {tab === 'issued' ? <IssuedDays key={issue.day} useRead={useRead} request={request} date={date} canEdit={canEdit} busy={!!busy}
+        onDone={async () => { setReceipt(null); notify(); await reload(); }}/>
+        : shown.length && tab === 'action' && !byLot ? <FabricIssues lots={ordered} openLot={setOpened} canEdit={editable} busy={!!busy} onMap={setMapping} onApprove={approve} onTransfer={transfer}/>
+        : shown.length ? <LotTable key={tab + (reason?.[0] || '') + issue.reviewToken} lots={ordered} tab={tab} openLot={setOpened} canEdit={editable} busy={!!busy} picked={picked}
+          setPicked={editable && tab === 'action' ? setPicked : null} approve={approve} map={setMapping}
           withdraw={lot => act('withdraw', () => request('/api/issue/short-approval', { refs: [lot.ref], approve: false, reviewToken: issue.reviewToken }))}/>
         : <p className="issue-empty">{empty}</p>}
       <div className="row wrap gap12 issue-foot small">
@@ -206,8 +219,8 @@ export default function IssuePlan({ Swatch, Drawer, issue, canEdit, request, use
       <Link className="btn outline small" to={plannerHref('/closings/' + lot.day + '?q=' + encodeURIComponent(lot.ref))}>Open issued lot</Link>}/>}
     {!fill && !blocked && !issue.issued && slots?.open?.length > 0 && <details className="card pad"><summary>{slots.open.reduce((sum, group) => sum + group.slots, 0)} slots have no ready lot. Why?</summary><OpenSlots open={slots.open}/></details>}
     <PlanningWarnings exceptions={issue.exceptions}/>
-    {openedLot && <IssueLotPanel lot={openedLot} Drawer={Drawer} Swatch={Swatch} canEdit={editable} request={request} reload={reload} date={day} fullDate={date} planId={issue.stale ? 0 : issue.planId} onClose={() => setOpened(null)}
-      stock={{ busy: !!busy || issue.stale, onMap: setMapping, onApprove: approve, onTransfer: transfer }}/>}
+    {openedLot && <IssueLotPanel lot={openedLot} Drawer={Drawer} Swatch={Swatch} canEdit={editable} request={request} reload={reload} date={day} fullDate={date} planId={issue.planId} onClose={() => setOpened(null)}
+      stock={{ busy: !!busy, onMap: setMapping, onApprove: approve, onTransfer: transfer }}/>}
     {approving?.lots.length > 0 && <ApprovalDrawer {...approving} Drawer={Drawer} request={request} reviewToken={issue.reviewToken} confirm={confirm} onClose={() => setApproving(null)} onDone={saved}/>}
     {mapping && <MapFabric lot={mapping} onClose={() => setMapping(null)} onSaved={name => saved('', name + ' is mapped.')}/>}
     {fabrics && <FabricApprovals Drawer={Drawer} useRead={useRead} request={request} canEdit={canEdit} date={day} confirm={confirm} onClose={() => setFabrics(false)} onDone={saved}/>}

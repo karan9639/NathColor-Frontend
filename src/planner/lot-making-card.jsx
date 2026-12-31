@@ -1,10 +1,12 @@
 import ShadeRecords from './shade-records.jsx';
+import { rollNumbers } from './mes-roll-handoffs.jsx';
 import { todayISO } from '../utils/plant-date.js';
 import { useEffect, useRef, useState, useId } from 'react';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/field';
 import { formatDate } from '@/utils/format';
+import { LotNumbers } from './lot-detail.jsx';
 import { plannerHref } from './navigation.js';
 
 const dateSources = {
@@ -36,6 +38,7 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
   const [manual,setManual] = useState(lot.manualLot || match?.lot || '');
   const [cards,setCards] = useState(match?.jobCards || lot.selectedJobCards || []);
   const [date,setDate] = useState(lotDate);
+  const [rolls,setRolls] = useState('');
   const [editing,setEditing] = useState(false);
   const [dialog,setDialog] = useState('');
   // The action being saved: '', 'MADE', 'SHORT', 'REOPEN' or 'LINK'.
@@ -71,6 +74,7 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
     setManual(mixedPending ? '' : lot.manualLot || match?.lot || '');
     setCards(match?.jobCards || lot.selectedJobCards || []);
     setDate(lotDate);
+    setRolls('');
     setError('');
   }
 
@@ -99,8 +103,8 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
   async function change(status) {
     if (active.current || !showForm) return;
     setError('');
-    if (status==='MADE' && (!manual.trim() || dateNeeded && !date)) {
-      setError(!manual.trim() ? 'Enter the physical Lot No. or choose its Job Card.' : 'Enter the Greige In-house Date.');
+    if (status==='MADE' && dateNeeded && !date) {
+      setError('Enter the Greige In-house Date.');
       return;
     }
     // Asked before anything is locked: an unanswered question leaves the form usable.
@@ -121,6 +125,7 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
         expectedGreige:lot.greige || '',
         greigeDate:status==='MADE' && date && (dateNeeded || date!==lotDate) ? date : undefined,
         jobCards:status ? cards : lot.selectedJobCards,
+        rollNos:status==='MADE' && lot.stockRolls>0 ? rollNumbers(rolls) : undefined,
       });
       if (!current()) {
         if (result.ok) refresh(result);
@@ -148,6 +153,7 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
 
   // The save is done: a refresh that fails or takes long says so on the page and never holds the form.
   function refresh(result) {
+    result?.warnings?.forEach(text=>notify(text));
     Promise.resolve(onSaved(result)).catch(()=>notify('Saved. Refresh the page to see the latest lots.'));
   }
 
@@ -162,7 +168,7 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
     }
     const saved=status==='LINK'
       ? now.manualLot===manual.trim() && (now.selectedJobCards || []).join(',')===cardKey
-      : (now.greige || '')===status && (status!=='MADE' || now.manualLot===manual.trim() && (!date || now.greigeDate===date));
+      : (now.greige || '')===status && (status!=='MADE' || (!manual.trim() || now.manualLot===manual.trim()) && (!date || now.greigeDate===date));
     if (saved) {
       notify(`Lot ${lot.ref} was saved.`,'ok');
       restore();
@@ -224,7 +230,7 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
         {overdue && !lot.greige && <span className="lot-making-status crit">Overdue</span>}
       </div>
       <div className="lot-making-facts">
-        <div><span className="small muted">Lot No.</span><strong>{lot.manualLot || 'Unassigned'}</strong></div>
+        <div><span className="small muted">Lot No.</span><strong>{lot.manualLot || 'N/A'}</strong></div>
         <div><span className="small muted">Greige In-house Date</span><strong>{dateLabel}</strong></div>
         {!lotDate && jobCardDates && <div><span className="small muted">Job Card Date (reference)</span><strong>{jobCardDates}</strong></div>}
       </div>
@@ -248,7 +254,7 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
         <div className="rounded-lg border border-border bg-muted/40 p-3">
           <p className="font-semibold">{lot.fabric}</p>
           <p className="text-sm text-muted-foreground">{lot.colour}{lot.cust ? ` · ${lot.cust}` : ''}</p>
-          <p className="mt-1 text-sm">{formatKg(lot.kg)} kg · {lot.manualLot || 'Lot unassigned'} · {dateLabel}</p>
+          <p className="mt-1 text-sm">{formatKg(lot.kg)} kg · Manual Lot No. {lot.manualLot || 'N/A'} · {dateLabel}</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <span className={`lot-making-status ${done?'good':short?'crit':''}`}>{state}</span>
             <span className={`lot-making-status ${tone}`}>{lab}</span>
@@ -262,13 +268,14 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
             <div><dt>Lot reference</dt><dd>{lot.ref}</dd></div>
           </dl>
           <ShadeRecords standards={lot.standards}/>
+          {canEdit && (done || lot.lotMakingLocked) && <LotNumbers lot={{day,ref:lot.ref,manualLot:lot.manualLot,manualCard:lot.manualCard,canEditNumbers:true}} onSaved={()=>onSaved(null)}/>}
           {lot.lotMakingLocked && <p className="text-sm text-muted-foreground">
             Production has recorded work for this lot. <a className="font-medium text-primary underline" href={plannerHref('closings/'+day)}>Review closing</a>.
           </p>}
         </> : showForm && <>
           <div className="lot-making-edit-grid">
-            <Field label={mixedPending ? 'New lot No. (fresh orders)' : 'Lot No.'} htmlFor={`${id}-lot`}
-              hint={mixedPending ? `Existing lot ${lot.existingLots || lot.openLots} stays. New lot for ${lot.mixedFresh.map(m=>m.oid).join(', ')}.` : undefined}>
+            <Field label={mixedPending ? 'New lot No. (fresh orders)' : 'Manual Lot No. (optional)'} htmlFor={`${id}-lot`}
+              hint={mixedPending ? `Existing lot ${lot.existingLots || lot.openLots} stays. New lot for ${lot.mixedFresh.map(m=>m.oid).join(', ')}.` : 'Leave it empty if the lot has no number yet. It can be entered later.'}>
               <Input id={`${id}-lot`} disabled={!!busy || identityFixed} value={manual}
                 onChange={event=>{touched.current=true;setManual(event.target.value);setCards([]);setError('');}}/>
             </Field>
@@ -277,6 +284,9 @@ export default function LotMakingCard({lot,day,canEdit,overdue,save,confirm,noti
                 : !lotDate && !dateNeeded ? 'No dated receipt is recorded. Leave it empty if the date is not known.' : undefined}>
               <Input id={`${id}-date`} type="date" max={todayISO()} disabled={!!busy} value={date}
                 onChange={event=>{touched.current=true;setDate(event.target.value);}}/>
+            </Field>}
+            {lot.stockRolls>0 && !short && <Field label={`Reserved roll numbers (${lot.stockRolls})`} htmlFor={`${id}-rolls`} hint="Separate the numbers with commas. They must be the rolls issued for this lot.">
+              <Input id={`${id}-rolls`} disabled={!!busy} value={rolls} onChange={event=>{touched.current=true;setRolls(event.target.value);setError('');}}/>
             </Field>}
           </div>
           {showChoices && <Field label={options.length>1?'Choose the matching Job Card':'Use the matching Job Card'} htmlFor={`${id}-job-card`}>

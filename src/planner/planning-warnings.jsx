@@ -7,7 +7,7 @@ import { useAuth } from '../hooks/useAuth';
 import { plannerHref } from './navigation.js';
 import { OrderHold } from '../components/planning/hold-dialog.jsx';
 import { plannerHttp, errorMessage } from '../services/http/client';
-import { CATEGORIES, dayText, decisionOf, exceptionCounts, groupItems, historyItems } from './exception-items.js';
+import { TABS, dayText, decisionOf, exceptionCounts, groupItems, historyItems } from './exception-items.js';
 
 const pageSize = 15;
 const control = 'pex-control';
@@ -19,6 +19,8 @@ const OUTCOMES = {
   excel:[['dyed','Lot is dyed','It is not planned again. Close its Job Card in the ERP.'],
     ['outstanding','Lot still to dye','Its open Job Card is planned as a physical lot.']],
 };
+// A question about a whole order has one answer here; otherwise its record is corrected in the ERP.
+const FOLLOW_ERP = [['outstanding','Follow the ERP','The order is planned by the quantities of the Pendency and the Open Job Cards.']];
 const ACTION = {additional:'Approve dyeing',split:'Approve split',slip:'Not dyed: return to plan',reference:'Save',excel:'Save'};
 const when = at => new Date(at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Kolkata'});
 const ordersOf = rows => [...new Set(rows.flatMap(row=>row.holds || String(row.orderId||'').split(',')).map(id=>id.trim()).filter(Boolean))];
@@ -27,7 +29,7 @@ const ordersOf = rows => [...new Set(rows.flatMap(row=>row.holds || String(row.o
 export function Selection({ rows, history, actions, busy, clear }) {
   const kind = rows[0].kind, mode = decisionOf(rows[0]), scheduled = rows[0].scheduled;
   const withdraw = mode==='withdraw';
-  const outcomes = mode==='decide' ? OUTCOMES[kind]?.filter(([value])=>!scheduled || value!=='existing') : undefined;
+  const outcomes = mode==='decide' ? kind==='excel' && rows.every(row=>!row.lot) ? FOLLOW_ERP : OUTCOMES[kind]?.filter(([value])=>!scheduled || value!=='existing') : undefined;
   const [chosen,setOutcome] = useState('');
   const [note,setNote] = useState('');
   const [kg,setKg] = useState('');
@@ -141,7 +143,7 @@ function ExceptionList({ name='history', items, history=false, actions, busy }) 
   </div>;
 }
 
-const exceptionQuery = {queryKey:['planning-exceptions'],staleTime:5000,queryFn:async({signal})=>(await plannerHttp.get('/nath/exceptions',{signal})).data};
+export const exceptionQuery = {queryKey:['planning-exceptions'],staleTime:5000,queryFn:async({signal})=>(await plannerHttp.get('/nath/exceptions',{signal})).data};
 function History({ actions, busy }) {
   const view = useQuery(exceptionQuery);
   const items = useMemo(()=>historyItems(view.data),[view.data]);
@@ -153,41 +155,37 @@ function History({ actions, busy }) {
 export default function PlanningWarnings({ exceptions, actions, busy }) {
   const { can } = useAuth();
   // Pages get the totals. The records are read when a category is opened.
-  const counts = useMemo(()=>exceptions?.counts || exceptionCounts(exceptions?.items),[exceptions]);
+  const counts = useMemo(()=>{ const all=exceptions?.counts || exceptionCounts(exceptions?.items); return Object.fromEntries(TABS.map(([key,,parts])=>[key,parts.reduce((sum,part)=>sum+(all[part]||0),0)])); },[exceptions]);
   const total = Object.values(counts).reduce((sum,n)=>sum+n,0);
   const query = new URLSearchParams(globalThis.location?.search);
   // Older links ask for the lots that wait for a machine: they are among the errors.
   const asked = query.get('exceptions') || (query.get('review')==='opening' ? 'error' : null);
-  const [wanted,setWanted] = useEntryState('exceptions:tab',asked || '');
+  const [chosen,setWanted] = useEntryState('exceptions:tab',asked || ''), wanted = ['approval','error'].includes(chosen) ? 'action' : chosen;
   const [open,setOpen] = useEntryState('exceptions:open',!!asked);
-  const review = exceptions?.reportReview;
   const list = useQuery({...exceptionQuery,enabled:!!actions && open});
   const items = list.data?.items || [];
   const history = wanted==='history';
-  if (!total && !review && !(actions && exceptions)) return null;
+  if (!total && !(actions && exceptions)) return null;
   const allowed = can({permission:'plan.manage'}) ? actions : null;
-  const tab = history ? 'history' : counts[wanted] ? wanted : CATEGORIES.find(([key])=>counts[key])?.[0];
+  const tab = history ? 'history' : counts[wanted] ? wanted : TABS.find(([key])=>counts[key])?.[0];
   const report = kind => can(SOURCE_REPORTS[kind]) ? importHref(kind) : sourceHref(kind);
   const toggle = key => { setOpen(!(open&&tab===key)); setWanted(key); };
   return <section id="planning-warnings" aria-label="Planning exceptions" className="pex">
     <div className="pex-row">
       <h2>Planning exceptions</h2>
-      {CATEGORIES.filter(([key])=>counts[key]).map(([key,label])=>{
+      {TABS.filter(([key])=>counts[key]).map(([key,label])=>{
         const body = <><strong className={'pex-count '+key}>{counts[key]}</strong> {label}</>;
         return actions ? <button key={key} type="button" aria-expanded={open&&tab===key} onClick={()=>toggle(key)} className="pex-tab">{body}</button>
           : <ContextLink key={key} className="pex-tab" to={plannerHref('machine')+'?exceptions='+key+'#planning-warnings'}>{body}</ContextLink>;
       })}
       {!total && <span className="pex-note">Nothing to review.</span>}
       {actions && <button type="button" aria-expanded={open&&history} onClick={()=>toggle('history')} className="pex-tab">History</button>}
-      {(counts.approval>0 || counts.error>0) && <span className="pex-note">Other lots can be issued.</span>}
+      {counts.action>0 && <span className="pex-note">Other lots can be issued.</span>}
     </div>
-    {review && <p>Saved Pendency {dayText(review.days[0])} · Open Job Cards {dayText(review.days[1])}.{' '}
-      {review.confirmed ? 'Verified today.' : allowed && <button type="button" className={control} disabled={busy}
-        onClick={()=>allowed.review({kind:'reports',keys:[review.key],confirm:true})}>Confirm these reports are still correct</button>}</p>}
     {actions && open && tab && <>
       {history ? <History actions={allowed} busy={busy}/> : list.isError ? <p role="alert" className="pex-note">{errorMessage(list.error)} <button type="button" className={control} onClick={()=>list.refetch()}>Try again</button></p>
-        : !list.data ? <p role="status" className="pex-note">Loading…</p> : <ExceptionList key={tab} name={tab} items={items.filter(item=>item.category===tab)} actions={allowed} busy={busy}/>}
-      {tab==='error' && <div className="pex-row pex-links">
+        : !list.data ? <p role="status" className="pex-note">Loading…</p> : <ExceptionList key={tab} name={tab} items={items.filter(item=>TABS.find(([key])=>key===tab)[2].includes(item.category))} actions={allowed} busy={busy}/>}
+      {tab==='action' && <div className="pex-row pex-links">
         <ContextLink to={report('job-cards-opening')}>Open Job Cards</ContextLink>
         <ContextLink to={report('pendency')}>Order Pendency</ContextLink>
         <ContextLink to={report('job-cards-closing')}>Closed Job Cards</ContextLink>

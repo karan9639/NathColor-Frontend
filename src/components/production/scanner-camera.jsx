@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { CameraOff, ImageUp, RefreshCcw, ScanLine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { parseJobCardQr } from '@/utils/job-card-qr';
-import { decodeQrImageFile, decodeQrVideoFrame } from '@/utils/qr-image-decoder';
+import { qrIdentities } from '@/utils/job-card-qr';
+import { decodeQrImageFile, readQrFrame } from '@/utils/qr-image-decoder';
 
 function cameraError(error) {
   if (['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error?.name)) {
@@ -17,7 +17,9 @@ function cameraError(error) {
   return 'Could not open the camera. You can still scan a saved QR image or enter a number manually.';
 }
 
-export default function ScannerCamera({ onDetected, onClose }) {
+const NOT_A_CARD = raw => 'The QR code was read, but it holds no Job Card, lot or Manual Lot No.: “' + String(raw).slice(0, 80) + '”. Enter the number instead.';
+
+export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
   const videoRef = useRef(null);
   const fileRef = useRef(null);
   const detectionRef = useRef(onDetected);
@@ -27,6 +29,7 @@ export default function ScannerCamera({ onDetected, onClose }) {
   detectionRef.current = onDetected;
   closeRef.current = onClose;
 
+  const [hidden, setHidden] = useState(false);
   const [facing, setFacing] = useState('environment');
   const [cameraStatus, setCameraStatus] = useState('Opening camera…');
   const [cameraFailure, setCameraFailure] = useState('');
@@ -38,12 +41,22 @@ export default function ScannerCamera({ onDetected, onClose }) {
     return () => { mounted.current = false; };
   }, []);
 
+  // Choosing a photo or answering the permission question hides the page on a phone. The camera pauses and the scanner stays.
   useEffect(() => {
+    const update = () => setHidden(document.hidden);
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
+
+  useEffect(() => {
+    if (hidden) return undefined;
     let active = true;
     let stream = null;
     let frame = null;
     let accepted = false;
     let lastScan = 0;
+    // The lot saved last is still in front of the camera: its code counts again after it left the picture.
+    let ignored = skip, lastSeen = 0;
     const video = videoRef.current;
     const scanCanvas = document.createElement('canvas');
 
@@ -71,7 +84,7 @@ export default function ScannerCamera({ onDetected, onClose }) {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: { ideal: facing }, width: { ideal: 1280 } },
+          video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
         });
         if (!active) {
           stream.getTracks().forEach((track) => track.stop());
@@ -81,23 +94,27 @@ export default function ScannerCamera({ onDetected, onClose }) {
         video.srcObject = stream;
         await video.play();
         if (!active) return;
-        setCameraStatus('Point the camera at the job-card QR code');
+        setCameraStatus(skip ? 'Saved. Show the next QR code' : 'Point the camera at the job-card QR code');
 
-        const scan = (timestamp) => {
+        const scan = async (timestamp) => {
           if (!active || accepted) return;
           if (!imageBusyRef.current && timestamp - lastScan >= 220) {
             lastScan = timestamp;
+            lastSeen ||= timestamp;
             try {
-              const raw = decodeQrVideoFrame(video, scanCanvas);
+              const raw = await readQrFrame(video, scanCanvas);
+              if (!active) return;
               if (raw) {
-                const number = parseJobCardQr(raw);
-                if (number) {
+                const found = qrIdentities(raw);
+                if (found.length && found[0] === ignored) lastSeen = timestamp;
+                else if (found.length) {
                   accepted = true;
-                  detectionRef.current(number);
+                  detectionRef.current(found[0], found);
                   return;
                 }
-                setScanError('This QR code does not contain a valid job-card number.');
+                else setScanError(NOT_A_CARD(raw));
               }
+              if (ignored && timestamp - lastSeen > 1500) ignored = '';
             } catch {
               // A camera frame may be unreadable; next frame will be retried.
             }
@@ -114,19 +131,14 @@ export default function ScannerCamera({ onDetected, onClose }) {
       }
     }
 
-    const onVisibilityChange = () => {
-      if (document.hidden) closeRef.current();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
     void start();
 
     return () => {
       active = false;
-      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (frame !== null) cancelAnimationFrame(frame);
       stopStream();
     };
-  }, [facing]);
+  }, [facing, hidden]);
 
   async function scanSelectedImage(event) {
     const file = event.target.files?.[0];
@@ -138,11 +150,11 @@ export default function ScannerCamera({ onDetected, onClose }) {
 
     try {
       const raw = await decodeQrImageFile(file);
-      if (!mounted.current || document.hidden) return;
+      if (!mounted.current) return;
       if (!raw) throw new Error('No QR code found. Use a clear PNG, JPG, WebP or SVG with the full QR visible.');
-      const number = parseJobCardQr(raw);
-      if (!number) throw new Error('QR detected, but it does not contain a valid job-card number.');
-      detectionRef.current(number); // Existing StageEntryPage performs the API lookup.
+      const found = qrIdentities(raw);
+      if (!found.length) throw new Error(NOT_A_CARD(raw));
+      detectionRef.current(found[0], found);
     } catch (error) {
       if (mounted.current) setScanError(error?.message || 'Could not read the QR image.');
     } finally {

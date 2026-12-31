@@ -13,7 +13,7 @@ after(() => vite.close());
 
 test('a saved reason opens in the form unchanged, and Other needs its own text', () => {
   const { holdValue, holdWhy } = hold;
-  assert.equal(holdWhy(holdValue()), 'Buyer / customer hold');
+  assert.equal(holdWhy(holdValue()), 'Greige not ready', 'the usual reason at planning');
   assert.equal(holdWhy(holdValue({ why: 'Quality issue' })), 'Quality issue');
   assert.deepEqual([holdValue({ why: 'Waiting for lace' }).reason, holdWhy(holdValue({ why: 'Waiting for lace' }))], ['Other', 'Waiting for lace']);
   assert.equal(holdWhy({ ...holdValue(), reason: 'Other', other: '  ' }), '');

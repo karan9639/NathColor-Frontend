@@ -165,7 +165,7 @@ export function U2WeightEvidence({request}) {
       widthMm:number(String(form.widthMm ?? '')),gsm:number(String(form.gsm ?? '')),
       measuredKg:form.measuredKg==null || form.measuredKg==='' ? null : number(String(form.measuredKg)),
       reference:form.reference,confirmed:form.confirmed,revoke});
-    setMessage(result.ok?'Weight evidence updated. Refresh the planner Overview to review the projection.':result.error);
+    setMessage(result.ok?'Weight evidence updated. Refresh Plan status to review the projection.':result.error);
     if (result.ok || result.status===409) await reload();
     if (result.ok) setForm(current=>({...current,confirmed:false}));
     setBusy(false);

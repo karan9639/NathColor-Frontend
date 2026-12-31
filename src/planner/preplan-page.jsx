@@ -7,7 +7,9 @@ import { useUrlSearch } from '../hooks/use-workspace-query.js';
 import { exportRowsToXlsx } from '../utils/spreadsheet.js';
 import { todayISO } from '../utils/plant-date.js';
 import { OrderHold } from '@/components/planning/hold-dialog';
+import { OrderReview } from './order-review.jsx';
 import { plannerHref } from './navigation.js';
+import { WorkExcel } from './work-excel.jsx';
 
 const tones = { planned: 'good', moved: 'crit', production: 'info', booked: 'good', partial: 'warn', saved: 'info', failed: 'crit', jobcard: 'info', issued: 'info', closed: 'good', held: 'warn', lothold: 'warn', review: 'crit', missing: 'warn', unallocated: 'warn' };
 const checks = { new: ['New', 'good'], update: ['Change', 'info'], unchanged: ['Already saved', ''], duplicate: ['Duplicate', ''], conflict: ['Conflict', 'crit'], invalid: ['Invalid', 'crit'],
@@ -303,8 +305,8 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
   return <div className="col gap12 preplan-page">
     <div className="toolbar">
       <div className="grow"><p className="small muted">{data ? `${data.all.toLocaleString('en-IN')} ${data.all === 1 ? 'priority' : 'priorities'}${data.planAt ? ' · Plan from ' + formatDate(data.planStart, 'ddd dd-mmm-yyyy') : ''}` : ' '}{refreshing && ' · Refreshing…'}</p></div>
-      {canEdit && <button type="button" className="btn outline" onClick={() => setDialog({ type: 'import' })}>Import Excel</button>}
-      <a className="btn outline" href={"/api/export/preplan.xlsx?"+query}>Export Excel</a>
+      <WorkExcel kind="preplan" filters={query} report={'/api/export/preplan.xlsx?' + query} canEdit={canEdit} upload={upload} onSaved={refresh} more="New orders">
+        {canEdit && <div><button type="button" className="btn outline small" onClick={() => setDialog({ type: 'import' })}>Add orders from Excel</button></div>}</WorkExcel>
       {canEdit && <button type="button" className="btn primary" onClick={() => setDialog({ type: 'add' })}>Add</button>}
     </div>
     {data && (data.planError || data.stale) && <div className="clean-alert" role="status"><span>{data.planError ? `The plan could not be updated: ${data.planError} Your priorities are saved. The last valid plan is still shown.` : 'The plan is out of date. Update it to see the result of the latest priorities.'}</span>
@@ -337,7 +339,7 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
             {canEdit && openMove(row) && <div className="row wrap gap4 preplan-actions"><button type="button" className="btn primary sm" onClick={() => act(row, 'approve')}>Approve {formatDate(row.moved.proposed, 'dd-mmm')}</button><button type="button" className="btn outline sm" onClick={() => act(row, 'review')}>Clear</button>{unmapped(row) && <a className="btn outline sm" href={'/tools/fabric-mapping?scope=issue&fabric=' + encodeURIComponent(unmapped(row))}>Map fabric</a>}</div>}
             {canEdit && row.state === 'held' && <div className="preplan-actions"><button type="button" className="btn outline sm" aria-haspopup="dialog" onClick={() => setDialog({ type: 'hold', action: 'release', ids: [orderName(row)] })}>Release</button></div>}
             {canEdit && row.state === 'lothold' && <div className="preplan-actions"><a className="btn outline sm" href={plannerHref('holds') + '?q=' + encodeURIComponent(row.oid || row.so)}>Open Holds</a></div>}
-            {row.state === 'review' && <div className="preplan-actions"><a className="btn outline sm" href={plannerHref('machine') + '?exceptions=error#planning-warnings'}>Open exceptions</a></div>}</td>
+            {row.state === 'review' && row.oid && <div className="preplan-actions"><button type="button" className="btn outline sm" aria-haspopup="dialog" onClick={() => setDialog({ type: 'review', order: row.oid })}>Review</button></div>}</td>
           <td className="nowrap" data-label="Planned">{row.from ? <>{formatDate(row.from, 'ddd dd-mmm')}{row.to > row.from && <div className="tiny muted">to {formatDate(row.to, 'ddd dd-mmm')}</div>}{row.slipDay > 0 && <div className="tiny muted">Chemical slip</div>}</> : '—'}</td>
           <td className="small" data-label="Lots"><div><Lots row={row} formatDate={formatDate}/></div></td>
           <td className="small preplan-details" data-label="Note">{[row.merch, row.note].filter(Boolean).join(' · ')}<div className="tiny muted">{formatDate(row.entered, 'dd-mmm')}{row.by && ' · ' + row.by}</div></td>
@@ -357,6 +359,7 @@ export function PrePlanPage({ user, request, upload, useRead, toast, refresh, fo
     {dialog?.type === 'import' && <ImportDialog request={request} upload={upload} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
     {dialog?.type === 'add' && <AddDialog request={request} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
     {dialog?.type === 'edit' && <EditDialog key={dialog.row.id} row={dialog.row} request={request} formatDate={formatDate} onClose={() => setDialog(null)} onSaved={done}/>}
+    {dialog?.type === 'review' && <OrderReview order={dialog.order} canEdit={canEdit} onClose={() => setDialog(null)} onSaved={refresh}/>}
     {dialog?.type === 'hold' && <OrderHold ids={dialog.ids} action={dialog.action} onClose={() => setDialog(null)} onSaved={() => { setSelected(new Map()); refresh(); }}/>}
     {dialog?.type === 'bulk' && <BulkDialog action={dialog.action} initialReason={dialog.reason} formatDate={formatDate} selected={selected} request={request} onClose={() => setDialog(null)} onSaved={done}/>}
   </div>;

@@ -12,6 +12,16 @@ export const productionService = {
         const found = data?.data ?? data;
         return { cards: asRows(found?.cards ?? found), lots: found?.lots ?? [] };
     },
+    /** A scanned code can hold more than one identity: the first one that is known answers. */
+    async searchScanned(values) {
+        let found = { cards: [], lots: [], value: values[0] };
+        for (const value of values) {
+            const next = await this.searchJobCard(value);
+            if (next.lots.length) return { ...next, value };
+            if (next.cards.length && !found.cards.length) found = { ...next, value };
+        }
+        return found;
+    },
     async submitStage({ endpoint, payload }) {
         const { data } = await legacyHttp.post(endpoint, payload);
         return data;

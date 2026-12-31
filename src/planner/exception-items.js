@@ -1,5 +1,7 @@
 // The server lists the planning exceptions (exception-items.js there). Here is only how the panel names and counts them.
 export const CATEGORIES = [['approval','Approvals'],['error','Errors'],['warning','Warnings'],['info','Information']];
+// What a planner sees: what waits for a decision, what to check, and what is only good to know.
+export const TABS = [['action','Needs action',['approval','error']],['warning','Warnings',['warning']],['info','Information',['info']]];
 export const STATES = {acknowledged:'Acknowledged',dismissed:'Dismissed',resolved:'Resolved'};
 export const dayText = day => day > 0 ? new Date((day-25569)*86_400_000).toLocaleDateString('en-GB',{timeZone:'UTC'}) : '';
 
