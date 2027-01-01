@@ -15,11 +15,12 @@ import { plannerHref } from '@/planner/navigation';
 import { cn, formatDate, formatNumber, todayISO } from '@/utils/format';
 import { isCalendarDate } from '@/utils/plant-date';
 import { TREND } from './trend-series';
+import { CLOSING_FILTERS } from '@/constants/closing-status';
 
 const TrendChart = lazy(() => import('./trend-chart'));
 const FILTERS = ['mc', 'cust', 'merch', 'brand', 'kind', 'flow', 'status', 'fabric', 'colour'], KEYS = ['period', 'from', 'to', ...FILTERS], KEPT = 'nath:dashboard-filters';
 const PERIODS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['date', 'Selected date'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['month', 'Current month'], ['last-month', 'Previous month'], ['custom', 'Custom range'], ['all', 'All dates']];
-const STATUSES = [['done', 'Done'], ['part', 'Part Done'], ['notdone', 'Not Done'], ['hold', 'Hold'], ['blank', 'Blank / Not Recorded']];
+const STATUSES = CLOSING_FILTERS.slice(1);
 const kg = value => value == null ? '—' : formatNumber(value, 0) + ' KG', percent = value => value == null ? '—' : Math.round(value * 100) + '%';
 const shift = (iso, days) => new Date(Date.parse(iso + 'T00:00:00Z') + days * 86_400_000).toISOString().slice(0, 10);
 // A date that is still being typed (year 0002) or does not exist counts as not chosen.
@@ -167,7 +168,7 @@ export default function FactoryDashboard({ children, now, stations }) {
       <Band title="Production in the period" note={title}>
         <Section name="Production trend" data={data}><Trend data={data}/></Section>
         <div className="grid items-start gap-4 lg:grid-cols-3">
-          <Section name="Closing" data={data}>{() => <Group title="Closing of the issued lots" note="Lots by plan date" lead={0} figures={[...STATUSES.filter(([key]) => key !== 'hold' || data.planning.hold).map(([key, label]) => [label, formatNumber(data.planning[key]), list({ status: key })]), ['Dyed by the plan date', percent(data.planning.onTime), null, 'of ' + formatNumber(data.planning.dated) + ' dyed lots'], ['Dyed by the required date', percent(data.delivery.share), null, data.delivery.dated ? 'of ' + formatNumber(data.delivery.dated) + ' lots with a required date' : 'No required date recorded']]}/>}</Section>
+          <Section name="Closing" data={data}>{() => <Group title="Closing of the issued lots" note="Lots by plan date" lead={0} figures={[...STATUSES.filter(([key]) => ['done', 'part', 'blank'].includes(key) || data.planning[key]).map(([key, label]) => [label, formatNumber(data.planning[key]), list({ status: key })]), ['Dyed by the plan date', percent(data.planning.onTime), null, 'of ' + formatNumber(data.planning.dated) + ' dyed lots'], ['Dyed by the required date', percent(data.delivery.share), null, data.delivery.dated ? 'of ' + formatNumber(data.delivery.dated) + ' lots with a required date' : 'No required date recorded']]}/>}</Section>
           <Section name="Dyeing" data={data}>{() => <Group title="Dyeing" note="Lots by actual dyeing date" lead={0} figures={[['Machines used', formatNumber(data.dyeing.machines)], ['Average lot', data.dyeing.lots ? kg(data.dyeing.kg / data.dyeing.lots) : '—'], ['Shade not OK', formatNumber(data.quality.shadeNotOk)], ['Open re-dye requests now', formatNumber(data.quality.redyes), plannerHref('redye'), data.quality.redyes ? kg(data.quality.redyeKg) : '']]}/>}</Section>
           <Section name="Finishing" data={data}>{() => <Group title="Finishing" note="Lots by finishing date" lead={0} figures={[['Closed in the ERP', formatNumber(data.finishing.byErp)], ['Waiting now', formatNumber(data.finishing.ready), plannerHref('finishing'), data.finishing.ready ? kg(data.finishing.readyKg) : ''], ['Late now', formatNumber(data.finishing.late), plannerHref('finishing')]]}/>}</Section>
         </div>

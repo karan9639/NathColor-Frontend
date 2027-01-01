@@ -1,9 +1,5 @@
 import { ProductionResults } from "./production-results.jsx";
 import { useState, useEffect } from 'react';
-import { JobCardQrScanner } from '@/components/production/job-card-qr-scanner';
-import { productionService } from '@/services/production.service';
-import { errorMessage } from '@/services/http/client';
-import { LotDialog } from './lot-detail.jsx';
 import { LotAction } from './lot-action.jsx';
 
 const number = value => value == null || value === '' ? '' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 4 });
@@ -37,25 +33,6 @@ export default function FinishingReport(props) {
   const [limit, setLimit] = useState(100), [editing, setEditing] = useState(null);
   const rows = done ? data.done : data.ready;
   const visible = rows.slice(0, limit);
-  const [scanning, setScanning] = useState(false), [opened, setOpened] = useState(null);
-  // A scanned lot that waits for finishing opens its entry; any other lot shows where it is and what comes next.
-  // The same search as the other stations, so a Job Card is found by its order and lot too. Older lots open the same entry.
-  const [choice, setChoice] = useState(null);
-  const openLot = async lot => {
-    setChoice(null);
-    const waiting = data.ready.find(row => lotKey(row) === lotKey(lot)) || (await props.request('/api/finishing?' + new URLSearchParams({ day: lot.day, ref: lot.ref }))).lot;
-    if (!waiting || !canEdit || waiting.finishedOn && !waiting.remark) setOpened(lot);
-    else if (waiting.byLine) onByOrder(waiting); else setEditing(waiting);
-  };
-  const scanned = async (number, all = [number]) => {
-    setScanning(false);
-    try {
-      const { cards, lots, value } = await productionService.searchScanned(all), now = lots.filter(lot => !lot.movedTo);
-      if (now.length === 1) await openLot(now[0]);
-      else if (now.length) setChoice({ value, lots: now });
-      else { onFind(value); props.notify(cards.length ? 'Job Card ' + value + ' is known, but it is in no issued lot. Search the lot by order, colour or lot ref.' : value + ' is not in an issued lot. Search the lot by order, colour or lot ref.', 'warn'); }
-    } catch (error) { props.notify(errorMessage(error), 'err'); }
-  };
   const [explicitTab,setExplicitTab]=useState(false);
   const late = data.ready.filter(lot => lot.late).length;
   const finished = data.done.filter(lot => lot.finishedOn === today && lot.remark !== 'SHADE NOT OK-REDYE');
@@ -71,7 +48,7 @@ export default function FinishingReport(props) {
   const finishedAction = row => { const item = data.done.find(lot => lotKey(lot) === lotKey(row)); return item ? action(item) : canEdit && <EarlierEdit row={row} {...props} action={action}/>; };
   const date = day => formatDate(day, 'dd-mmm');
   const target = lot => <span className={lot.late ? 'badge crit' : ''}>{date(lot.target)}</span>;
-  const lotNo = lot => <><b>{lot.unverifiedLot || lot.manualLot || 'N/A'}</b>{lot.unverifiedLot && <span className="small muted"> unverified</span>}<div className="small muted">{lot.ref}</div></>;
+  const lotNo = lot => <><b>{lot.checkedLot || lot.unverifiedLot || lot.manualLot || 'N/A'}</b>{lot.unverifiedLot && <span className="small muted"> unverified</span>}<div className="small muted">{lot.ref}</div></>;
   const colour = lot => <div className="row wrap gap4"><Shade name={lot.shade} seq={lot.seq}/><span>{lot.colour}</span></div>;
   const weight = lot => <>{number(lot.kg)} {lot.status === 'Part done' && <span className="badge warn">Part</span>}</>;
   const planned = lot => lot.plannedMtr > 0 ? number(lot.plannedMtr) : '–';
@@ -104,8 +81,6 @@ export default function FinishingReport(props) {
     <div className="toolbar">
       <Tabs value={tab} options={ [['ready','For Finishing ('+data.ready.length+')'],['done','Finished']] } onChange={value=>{setExplicitTab(true);onTab(value);}}/>
       {!done && <input className="input" type="search" style={{width:'220px'}} aria-label="Find a lot" placeholder="Find lot no. / colour / fabric" value={find} onChange={event=>onFind(event.target.value)}/>}
-      <button type="button" className="btn outline" onClick={()=>setScanning(true)}>Scan QR</button>
-      <div className="grow"/>
     </div>
     {done ? finishedList(finishedAction) : term ? <ProductionResults scope="finishing" query={find} status={explicitTab||done?tab:"all"} renderLot={hit=>{
       const item=data.ready.find(x=>lotKey(x)===lotKey(hit)) || data.done.find(x=>lotKey(x)===lotKey(hit));
@@ -132,12 +107,6 @@ export default function FinishingReport(props) {
     </div>
     {rows.length > limit && <Button size="sm" onClick={() => setLimit(limit + 100)}>Show more ({rows.length - limit})</Button>}
     </>}
-    <JobCardQrScanner open={scanning} onOpenChange={setScanning} onDetected={scanned}/>
-    {choice && <props.Modal title={'Lots of ' + choice.value} onClose={() => setChoice(null)} footer={<Button onClick={() => setChoice(null)}>Cancel</Button>}>
-      <div className="col gap8">{choice.lots.map(lot => <button type="button" key={lotKey(lot)} className="btn outline" style={{ height: 'auto', justifyContent: 'flex-start', textAlign: 'left', whiteSpace: 'normal' }} onClick={() => openLot(lot)}>
-        <span><b>{lot.ref}</b> · {lot.colour} · {number(lot.kg)} kg<br/><span className="small muted">{lot.customer} · {lot.state?.label}</span></span></button>)}</div>
-    </props.Modal>}
-    {opened && <LotDialog day={opened.day} lotRef={opened.ref} onClose={()=>setOpened(null)}/>}
     {editing && <LotAction lot={editing} act="finishing" onByOrder={lot=>{setEditing(null);onByOrder(lot);}} onSaved={()=>void props.reload()} onClose={()=>setEditing(null)}/>}
   </section>;
 }

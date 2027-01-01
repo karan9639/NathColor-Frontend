@@ -12,14 +12,16 @@ import { formatDate, formatCell } from '@/utils/format';
 import { plannerHref } from '@/planner/navigation';
 import { useReportSearch } from './source-report';
 import { WorkspaceLink } from './workspaces';
+import { AccessRoles, describeAccess } from '@/components/administration/access-roles';
+import { useWorkspaceQuery } from '@/hooks/use-workspace-query';
 import { ContactStatus } from '@/components/contact-status';
 import { contactErrors, normalizeEmail, normalizeMobile } from '@contact-policy';
 import { loginIdHelp, normalizeLoginId } from '@login-id';
 
-const blank = {fullname:'',loginId:'',email:'',phone:'',employeeId:'',department:'',roles:[],permissions:[],status:'active'};
+const blank = {fullname:'',loginId:'',email:'',phone:'',employeeId:'',department:'',roles:[],customRoles:[],permissions:[],status:'active'};
 const actionLabels = {'account.created':'Account created','account.updated':'Account updated','account.roles.changed':'Roles changed',
   'account.login-id.changed':'Login ID changed',
-  'account.permissions.changed':'Permissions changed','account.customers.changed':'Customer assignments changed',
+  'account.customroles.changed':'Custom roles changed','account.permissions.changed':'Permissions changed','account.customers.changed':'Customer assignments changed',
   'account.activated':'Account activated','account.deactivated':'Account deactivated','account.archived':'Account archived',
   'account.restored':'Account restored','password.reset':'Password reset',
   'password.changed':'Password changed','device.code.created':'Browser setup code created',
@@ -99,6 +101,7 @@ function DeliveryHistory() {
 export default function Administration() {
   const cache = useQueryClient();
   const {draft,setDraft,search,page,setPage} = useReportSearch();
+  const [address,setAddress] = useWorkspaceQuery(), tab = address.get('tab')==='roles' ? 'roles' : '';
   const [status,setStatus] = useState('active');
   const [role,setRole] = useState('');
   const [department,setDepartment] = useState('');
@@ -170,9 +173,12 @@ export default function Administration() {
   const form=editing?.form;
   const mode=editing?.mode;
   const roleName=id=>preset[id]?.[1] || id;
+  const custom=query.data?.customRoles || [];
+  const rolesOf=row=>[...row.roles.map(roleName),...(row.customRoles || []).map(id=>custom.find(role=>role.id===id)?.name || 'Removed role')].join(', ') || 'View only';
   const confirmation = mode==='reset' || mode==='logout' ||
     mode==='edit' && (form.roles.includes('admin') && !editing.previous.roles.includes('admin') ||
       editing.previous.status==='active' && form.status!=='active');
+  const groupOpen=group=>!!editing?.previous.roles.some(id=>preset[id]?.[0]===group);
   function submitAccount(event) {
     event.preventDefault();
     if (update.isPending) return;
@@ -204,14 +210,17 @@ export default function Administration() {
   const columns = [
     {key:'fullname',label:'Employee',render:row=><><strong>{row.fullname}</strong><div className="text-xs text-muted-foreground">{row.loginId}{row.department && ' · '+row.department}</div></>},
     {key:'email',label:'Contact email',render:row=><div className="break-words">{row.email}<div className="text-xs"><ContactStatus status={row.emailStatus}/></div></div>},
-    {key:'roles',label:'Roles',sortable:false,render:row=>row.roles.map(roleName).join(', ') || 'View only'},
+    {key:'roles',label:'Roles',sortable:false,render:rolesOf},
     {key:'status',label:'Status',render:row=><span className="capitalize">{row.status}</span>},
     {key:'lastLoginAt',label:'Last login',render:row=>formatDate(row.lastLoginAt,true)},
     {key:'action',label:'Action',sortable:false,render:actions},
   ];
   const quickStatus = {activate:'active',deactivate:'inactive',archive:'archived'}[mode];
   return <>
-    <PageHeader title="User Management" actions={<Button onClick={()=>open('edit',blank)}>Create account</Button>}/>
+    <PageHeader title="Administration" actions={tab!=='roles' && <Button onClick={()=>open('edit',blank)}>Create account</Button>}/>
+    <div role="tablist" aria-label="Administration" className="flex gap-1 border-b border-border">{[['','Accounts'],['roles','Custom roles']].map(([key,label])=><button key={key} type="button" role="tab" aria-selected={tab===key}
+      className={'-mb-px min-h-11 border-b-2 px-4 text-sm font-medium '+(tab===key?'border-primary text-primary':'border-transparent text-muted-foreground hover:text-foreground')} onClick={()=>setAddress({tab:key||null})}>{label}{key && custom.length>0 && ' ('+custom.length+')'}</button>)}</div>
+    {tab==='roles' ? <AccessRoles data={query.data} query={query}/> : <>
     <div className="grid grid-cols-3 gap-2 sm:max-w-lg">
       {['active','inactive','archived'].map(key=><Stat key={key} label={key} value={query.data?.summary[key] || 0}/>)}
     </div>
@@ -221,7 +230,8 @@ export default function Administration() {
         <option value="all">All accounts</option>{['active','inactive','archived'].map(key=><option key={key} value={key}>{key[0].toUpperCase()+key.slice(1)}</option>)}
       </Select>
       <Select aria-label="Role filter" value={role} onChange={event=>{setRole(event.target.value);setPage(1);}}>
-        <option value="">All roles</option>{Object.keys(preset).map(key=><option key={key} value={key}>{roleName(key)}</option>)}
+        <option value="">All roles</option>{custom.length>0 && <optgroup label="Custom roles">{custom.map(role=><option key={role.id} value={role.id}>{role.name}</option>)}</optgroup>}
+        {groups.map(group=><optgroup key={group} label={group}>{Object.keys(preset).filter(key=>preset[key][0]===group).map(key=><option key={key} value={key}>{roleName(key)}</option>)}</optgroup>)}
       </Select>
       <Select aria-label="Department filter" value={department} onChange={event=>{setDepartment(event.target.value);setPage(1);}}>
         <option value="">All departments</option>{query.data?.departments.map(key=><option key={key}>{key}</option>)}
@@ -241,7 +251,7 @@ export default function Administration() {
         <div className="flex min-w-0 justify-between gap-2"><strong className="break-words">{row.fullname}</strong><span className="capitalize text-muted-foreground">{row.status}</span></div>
         <p className="break-words">{row.email} <ContactStatus status={row.emailStatus}/></p>
         <p className="break-words">{row.phone} <ContactStatus status={row.mobileStatus}/></p>
-        <p className="text-xs text-muted-foreground">{[row.loginId,row.department,row.roles.map(roleName).join(', ') || 'View only'].filter(Boolean).join(' · ')}</p>
+        <p className="text-xs text-muted-foreground">{[row.loginId,row.department,rolesOf(row)].filter(Boolean).join(' · ')}</p>
         {row.lastLoginAt && <p className="text-xs text-muted-foreground">Last login {formatDate(row.lastLoginAt,true)}</p>}
         {actions(row)}
       </div>}
@@ -249,6 +259,7 @@ export default function Administration() {
       serverPagination={{pagination:{currentPage:page,totalEntries:query.data?.total || 0,limit},onPageChange:setPage,allowAll:false,onPageSizeChange:size=>{setLimit(size);setPage(1);}}}/>
     <WorkspaceLink to={plannerHref('system')}>Planner data and backup</WorkspaceLink>
     <DeliveryHistory/>
+    </>}
     <Dialog title={mode==='activity' ? 'Activity for '+form.fullname : mode==='reset' ? 'Reset password' : mode==='logout' ? 'Revoke sessions' :
       quickStatus ? 'Change account status' : form?.id ? 'Edit '+form.fullname : 'Create account'} open={!!editing}
       className={mode==='edit' ? 'max-w-3xl' : ''} closeDisabled={update.isPending} onOpenChange={isOpen=>{
@@ -284,13 +295,21 @@ export default function Administration() {
             {verification.isSuccess&&<p role="status" className="text-muted-foreground">Verification queued for the employee.</p>}
             <p className="text-muted-foreground">Notifications enabled {['email','sms','whatsapp'].filter(channel=>form.communication?.[channel]).join(', ')||'None'}</p>
           </div>}
-          {groups.map(group=><fieldset className="grid gap-2 sm:grid-cols-2" key={group}>
-            <legend className="mb-2 font-semibold">{group}</legend>
+          {custom.length>0 && <fieldset className="grid gap-2 sm:grid-cols-2">
+            <legend className="mb-2 font-semibold">Custom roles</legend>
+            {custom.map(item=><label key={item.id} className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={form.customRoles.includes(item.id)} onChange={event=>choose('customRoles',item.id,event)}/>
+              <span><strong className="font-medium">{item.name}{!item.active && ' (switched off)'}</strong><span className="block text-xs text-muted-foreground">{item.description || describeAccess(query.data?.catalogue,item.access).map(([name])=>name).join(', ')}</span></span>
+            </label>)}
+          </fieldset>}
+          {groups.map(group=><details className="rounded-lg border border-border px-3" key={group} open={groupOpen(group)}>
+            <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm font-semibold">{group}<span className="text-xs font-normal text-muted-foreground">{Object.keys(preset).filter(id=>preset[id][0]===group&&form.roles.includes(id)).map(roleName).join(', ')}</span></summary>
+            <div className="grid gap-2 pb-3 sm:grid-cols-2">
             {Object.entries(preset).filter(([,entry])=>entry[0]===group).map(([id,entry])=><label key={id} className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-1" checked={form.roles.includes(id)} onChange={event=>choose('roles',id,event)}/>
               <span><strong className="font-medium">{entry[1]}</strong><span className="block text-xs text-muted-foreground">{entry[2]}</span></span>
-            </label>)}
-          </fieldset>)}
+            </label>)}</div>
+          </details>)}
           <ExpandableDetails className="rounded-lg border border-border p-3" expand={form.permissions.length>0}>
             <summary className="cursor-pointer font-medium">Additional operational permissions</summary>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -300,7 +319,7 @@ export default function Administration() {
             </div>
           </ExpandableDetails>
           {form.roles.includes('merch') && <p className="text-sm">Save this account first, then use <a className="text-primary underline" href="/planning/jki-dyeing/merch">Customer assignments</a>.</p>}
-          <p className="text-sm text-muted-foreground">Effective access includes operational viewing and the selected roles and additional permissions. {!form.id && 'A temporary password will be shown once after saving.'}</p>
+          <p className="text-sm text-muted-foreground">{form.customRoles.length>0 && form.roles.every(id=>id.startsWith('op_')) ? 'This account opens only what its custom roles and stations list.' : 'This account can view all operational pages and does what the selected roles allow.'} {!form.id && 'A temporary password will be shown once after saving.'}</p>
         </>}
         {quickStatus && <p className="text-sm">Change {form.fullname} to <strong>{quickStatus}</strong>. Existing ERP and production references are preserved.</p>}
         {mode==='reset' && <>

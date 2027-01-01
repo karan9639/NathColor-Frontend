@@ -17,6 +17,6 @@ export const config = {
   legacyApiBaseUrl,
   useMockApi: false,
   timeoutMs,
-  appName: 'Nathcolor+',
+  appName: 'NathColor+',
 };
 export const JET_NUMBERS = Array.from({ length: 30 }, (_, index) => index + 1);

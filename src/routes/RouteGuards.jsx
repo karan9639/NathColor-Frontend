@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { useAuth } from '@/hooks/useAuth';
-import { findNavItem, routeAccess } from '@/constants/navigation';
+import { findNavItem, firstPage, opens } from '@/constants/navigation';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/panel';
 
 export function RequireAuth({ children }) {
@@ -20,11 +20,13 @@ export function RequireAuth({ children }) {
     return children;
 }
 export function Guard({ children }) {
-    const { can } = useAuth();
+    const { can, user } = useAuth();
     const location = useLocation();
     const item = findNavItem(location.pathname);
-    const access=routeAccess[location.pathname];
-    if ((item && !can(item)) || (access && !can(access))) {
+    if ((item && !can(item)) || !opens(location.pathname, user)) {
+        // An account without the dashboard starts at the first page of its roles.
+        const start = location.pathname === '/' && firstPage(user);
+        if (start) return <Navigate to={start} replace/>;
         return <EmptyState title="Access restricted" description="Your account does not have permission to open this module. Contact your administrator if you need access."/>;
     }
     return <Suspense fallback={<LoadingState />}>{children}</Suspense>;

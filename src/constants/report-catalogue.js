@@ -34,7 +34,7 @@ export const reportCatalogue=[
     ['MES production tracker',plannerHref('tracker'),'Issued allocations, dyeing actuals and closing'],
     ['Batch times and machines',plannerHref('mes'),'Issued-day lots, batch times, machine downtime and MES events'],
     ['Job Card register','/job-cards','Open, partial, closed and review statuses with verified allocations'],
-    ['Dye-house closing',plannerHref('closings'),'Done, Part Done, Not Done and unsent closing records'],
+    ['Dye-house closing',plannerHref('closings'),'Every dye-house closing with its status, by date'],
     ['Re-dye and metres short',plannerHref('redye'),'Rejection, reprocess and confirmed shortage requirements'],
     ['Machines and downtime',plannerHref('machines'),'Machine configuration and recorded downtime'],
   ]],

@@ -7,7 +7,6 @@ import { useAuth } from '@/hooks/useAuth';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { canMap, StockMappingDialog } from '../tools/fabric-mapping';
-import { RefreshCw } from 'lucide-react';
 import { greigeStockService } from '@/services/greige-stock.service';
 import { errorMessage, http, plannerHttp } from '@/services/http/client';
 import { formatDate, formatNumber } from '@/utils/format';
@@ -131,6 +130,7 @@ const sortOptions = {
   'fabricName.asc':'Fabric name · A–Z',
   'fabricName.desc':'Fabric name · Z–A',
   'updatedAt.desc':'Recently updated',
+  'updatedAt.asc':'Oldest update first',
 };
 const choices = [
   ['unit','Unit',[['all','All Units'],['U-2','U-2'],['U-3','U-3']]],
@@ -226,7 +226,7 @@ function ReportedStock() {
   const show=(value,digits=3)=>unavailable?'—':formatNumber(value,digits);
   const reserved=key=>planning.data?formatNumber(planning.data[key],3):'—';
   return <div className="flex min-w-0 flex-col gap-4">
-    <div className="flex flex-wrap items-start gap-2"><Button variant="outline" size="sm" disabled={query.isFetching} onClick={()=>query.refetch()}><RefreshCw aria-hidden="true"/>Refresh stock</Button><GreigeWorkbook/></div>
+    <div className="flex flex-wrap items-start gap-2"><GreigeWorkbook/></div>
     <div className="grid gap-3 lg:grid-cols-2">
       <UnitStock unit="U-2" source={source('u2-stock')} figures={[['Actual KG',show(unit2.total)],['Reserved KG',reserved('reservedKg')],['Available KG',reserved('availableKg')],...(unit2.metreRows?[['Actual MTR',show(unit2.metres)]]:[])]}/>
       <UnitStock unit="U-3" source={source('u3-stock')} figures={[['Actual KG',show(unit3.total)]]} note="For reference. Stock is planned after it is received in U-2."/>

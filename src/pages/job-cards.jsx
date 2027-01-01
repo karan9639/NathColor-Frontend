@@ -1,3 +1,4 @@
+import { ScanButton } from '@/components/production/scan-button';
 import {useOwners} from '@/components/merch/scope';
 import { useUrlSearch } from '@/hooks/use-workspace-query';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -51,8 +52,8 @@ export default function JobCards({state=''}) {
       <WorkspaceLink to="/reports/greige-issued">Issued summary</WorkspaceLink>
     </div>}/>
     <div className="flex flex-wrap gap-2">
-      <Input aria-label="Search Job Cards" placeholder="Card, order, lot, customer or fabric" className="w-full sm:max-w-sm"
-        value={draft} onChange={event=>setDraft(event.target.value)}/>
+      <div className="flex w-full gap-2 sm:max-w-sm"><Input type="search" aria-label="Search Job Cards" placeholder="Card, order, lot, customer or fabric"
+        value={draft} onChange={event=>setDraft(event.target.value)}/><ScanButton onScan={setDraft}/></div>
       <Select className="w-full sm:w-auto" aria-label="Job Card view" value={view} onChange={event=>update({view:event.target.value,page:null,sort:null,dir:null})}>
         <option value="cards">Job Card view</option>
         <option value="allocations">Allocation / Lot view</option>

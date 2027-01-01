@@ -2,7 +2,7 @@ import {useOwners} from '@/components/merch/scope';
 import { useMemo, useState, useEffect } from "react";
 import { useEntryState, useEntryRecord } from '@/hooks/use-entry-state';
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw, Clock3, Search } from "lucide-react";
+import { Clock3, Search } from "lucide-react";
 import { productionService } from "@/services/production.service";
 import { errorMessage } from "@/services/http/client";
 import { formatNumber, pickString } from "@/utils/format";
@@ -233,16 +233,6 @@ export default function TrackerPage() {
       <PageHeader
         title="ERP activity"
         description="ERP Order → Job Card → Manual Lot → recorded dyeing events. Select a row to view the full timeline."
-        actions={
-          <Button
-            variant="outline"
-            size="sm"
-            loading={query.isFetching}
-            onClick={() => query.refetch()}
-          >
-            <RefreshCw aria-hidden="true" /> Refresh
-          </Button>
-        }
       />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat

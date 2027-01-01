@@ -14,6 +14,14 @@ let connected=false, live=false, heard=0;
 export const liveStatus=()=>status;
 export const watchLive=listener=>{states.add(listener);return ()=>states.delete(listener);};
 export const watchChanges=listener=>{events.add(listener);return ()=>events.delete(listener);};
+/** One save is announced by several events: the listener hears them once, when they have settled. */
+export function watchSettled(listener, concerns=()=>true) {
+  let timer;
+  const stop=watchChanges(change=>{if(concerns(change)){clearTimeout(timer);timer=setTimeout(listener,350);}});
+  return ()=>{clearTimeout(timer);stop();};
+}
+/** Every open list loads again, as after a lost connection. */
+export const refreshNow=()=>{for (const listener of events) listener({what:'reconnected'});};
 const shares=()=>typeof BroadcastChannel!=='undefined' && !!globalThis.navigator?.locks;
 const hidden=()=>globalThis.document?.visibilityState==='hidden';
 const post=message=>{if(leading)channel?.postMessage(message);};

@@ -5,7 +5,11 @@ import { batchMatches, FindLot, MachineToolbar } from './machine-plan.jsx';
 import { IssuedLot, LotDialog } from './lot-detail.jsx';
 import { sortRows } from './sort-by.jsx';
 import { WorkExcel } from './work-excel.jsx';
-import { CLOSING_STATUSES, ClosingList, closingStatus, FinishedList } from './production-lists.jsx';
+import { Help } from './help.jsx';
+import { ScanButton } from '@/components/production/scan-button';
+import { ClosingList, FinishedList } from './production-lists.jsx';
+import { LotLink } from './lot-detail.jsx';
+import { CLOSING, CLOSING_FILTERS, LOT_CLOSING, closingState } from '@/constants/closing-status';
 import { OrderHold, holdResult } from '@/components/planning/hold-dialog';
 import HoldRow from './hold-row.jsx';
 import { HoldsFilter, NoHoldFound, filterHolds, useHoldsFilter } from './holds-filter.jsx';
@@ -19,16 +23,16 @@ import { machineStatusMetrics } from '../utils/machine-status.js';
 import { plannerPart, startPlannerPart } from "./parts.js";
 import { takePlannerSession } from "../services/planner-session.js";
 import { ownSave, plannerRequest, plainMessage, readPlannerResponse } from "../services/http/http-errors.js";
-import { JobworkMaterial } from './jobwork-material.jsx';
 import { MarketCorrections } from './market-corrections.jsx';
 import { ClosingReview } from './closing-review.jsx';
 import { ConfirmDialog } from './confirm-dialog.jsx';
 import { toast as appToast } from 'sonner';
 // Maintained source: edit this file directly. jki-dyeing-src only documents how it was first ported and never writes here.
 // React 18 owns rendering, hooks and component lifecycle. No Preact renderer or iframe.
-import { lazy, isLoadError } from "../utils/lazy-page.js";
+import { lazy } from "../utils/lazy-page.js";
 import { Component, Suspense, createElement, cloneElement, isValidElement, Fragment, createContext, useContext, useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from 'react';
 import { orderHref } from '../constants/navigation.js';
+import { allows, mayOpen, pageOf, plannerRole } from '../constants/access.js';
 import { isPlannerTab, MACHINE_PANELS, plannerDestination, plannerHref, PLANNER_BASE } from './navigation.js';
 import { compactStockMessage, issueStatus, uniqueMessages } from '../utils/planner-ui-status.js';
 import { liveStatus, watchLive, watchChanges } from '../services/live-connection.js';
@@ -36,9 +40,9 @@ import { liveStatus, watchLive, watchChanges } from '../services/live-connection
 // One part that fails never takes the page around it down.
 class PartBoundary extends Component {
   constructor(props) { super(props); this.state = {failed:false}; }
-  static getDerivedStateFromError(error) { return {failed:true,stale:isLoadError(error)}; }
+  static getDerivedStateFromError() { return {failed:true}; }
   componentDidCatch(error) { console.error('[planner]', this.props.name, error); }
-  render() { return this.state.failed ? i("p",{class:"small noprint mb12",role:"alert",children:[this.props.name+" could not be shown. ",i("button",{type:"button",class:"btn small",onClick:()=>this.state.stale?globalThis.location.reload():this.setState({failed:false}),children:"Try again"})]}) : this.props.children; }
+  render() { return this.state.failed ? i("p",{class:"small noprint mb12",role:"alert",children:[this.props.name+" could not be shown. ",i("button",{type:"button",class:"btn small",onClick:()=>this.setState({failed:false}),children:"Try again"})]}) : this.props.children; }
 }
 const LiveBoard = lazy(() => plannerPart("live").then(module => ({default:module.LiveBoard})));
 const LotMakingCard = lazy(() => import("./lot-making-card.jsx"));
@@ -2541,12 +2545,13 @@ function ua({ user: p, route }) {
     ),
     [d, h] = Z(null),
     l = p.role === "planner";
+  const [find,setFind]=useEntryState("redye:find","");
   s(()=>n(record?"all":"open"),[record]);
   if (!v) return i(T, { read: { error: readError, reload: c } }, void 0, !1, void 0, this);
   let f = Object.fromEntries(v.types.map((b) => [b.key, b.label])),
     t = v.rows.filter(
       (b) =>
-        (!record||String(b.id)===record) && (r === "all" || b.status === r || (r === "done" && b.status === "cancelled")),
+        (!record||String(b.id)===record) && (!find.trim()||find.toUpperCase().trim().split(/\s+/).every(word=>[b.oid,b.ord,b.cust,b.fabric,b.colour,b.orig,b.reason].join(" ").toUpperCase().includes(word))) && (r === "all" || b.status === r || (r === "done" && b.status === "cancelled")),
     ),
     g = v.rows.filter((b) => b.status === "open").length,
     m = async (b) => {
@@ -2570,83 +2575,18 @@ It comes out of the plan.`,
     {
       children: [
         i(ShortageDecisions,{list:v.shortages,canEdit:l,onChanged:()=>{c();C();}}),
-        i(
-          "div",
-          {
-            class: "card pad mb12",
-            children: i(
-              "div",
-              {
-                class: "row wrap gap16",
-                children: [
-                  i(
-                    "div",
-                    {
-                      class: "grow",
-                      children: [
-                        i(
-                          "div",
-                          {
-                            class: "bold",
-                            children:
-                              "Re-dyes, rejections and metres short are dyed first",
-                          },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                        i(
-                          "details",
-                          {
-                            class: "small muted",
-                            children: [i("summary",{children:"How re-dye work is queued"}),
-                              i("p",{children:"Open requests are planned as individual lots. A finishing shortage waits here until planning approves the re-dye or accepts the shortage. For earlier dyed orders, open the order and record the re-dye or rejection."})],
-                          },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                      ],
-                    },
-                    void 0,
-                    !0,
-                    void 0,
-                    this,
-                  ),
-                  l &&
-                    i(
-                      U,
-                      {
-                        kind: "primary",
-                        icon: "plus",
-                        onClick: () => h({ type: "CUST", uom: "KGS" }),
-                        children: "Add re-dye / rejection",
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-          },
-          void 0,
-          !1,
-          void 0,
-          this,
-        ),
+        v.rejected?.length>0&&i("section",{class:"card pad mb12","aria-label":"Rejected at dyeing",children:[
+          i("h3",{children:"Shade not OK at dyeing"}),
+          i("p",{class:"small muted",children:"These lots are planned again by themselves, first and with their own fabric."}),
+          i("ul",{class:"exception-list",children:v.rejected.map(x=>i("li",{children:[i(LotLink,{day:x.day,lotRef:x.ref,className:"textlink",children:x.ref}),
+            i("span",{children:" "+[x.ids,x.colour,R(x.kg)+" KG",x.planDay?"planned for "+I(x.planDay,"dd-mmm")+" on "+x.mc:"in the next plan"].filter(Boolean).join(" · ")})]},x.day+x.ref))})]}),
         i(
           "div",
           {
             class: "toolbar",
             children: [
+              !record&&i("input",{class:"input",type:"search","aria-label":"Search the re-dye list",placeholder:"Order, customer, fabric or colour",value:find,onChange:e=>setFind(e.target.value)}),
+              !record&&i(ScanButton,{className:"btn outline",onScan:setFind}),
               record ? i(U,{kind:"outline",onClick:()=>ci("/redye"),children:"All re-dye requests"}) : i(
                 pi,
                 {
@@ -2673,6 +2613,11 @@ It comes out of the plan.`,
                 void 0,
                 this,
               ),
+              i(Help,{label:"How re-dye work is queued",children:i("ul",{children:[
+                i("li",{children:"Re-dyes, rejections and metres short are dyed first, each as its own lot."}),
+                i("li",{children:"A finishing shortage waits here until planning approves the re-dye or accepts the shortage."}),
+                i("li",{children:"For an earlier dyed order, open the order and record the re-dye or rejection there."})]})}),
+              l&&i(U,{kind:"primary",icon:"plus",onClick:()=>h({type:"CUST",uom:"KGS"}),children:"Add re-dye"}),
             ],
           },
           void 0,
@@ -4306,7 +4251,7 @@ function SavedMachinePage({ user: p, route: a }) {
             ],
           }),
         }),
-        i(MachineToolbar,{upload:zi,day:f.date,summary:r.summary,issueDay:r.issueDay,draftOnly:r.draftOnly,canEdit:p.role==="planner",canRelease:nathSession&&p.role==="planner"&&!r.issued&&f.date===r.issueDay,canAdd:r.canAdd,
+        i(MachineToolbar,{upload:zi,day:f.date,summary:r.summary,issueDay:r.issueDay,draftOnly:r.draftOnly,canEdit:p.role==="planner",canApprove:p.mayApprove!==false,canRelease:nathSession&&p.role==="planner"&&p.mayApprove!==false&&!r.issued&&f.date===r.issueDay,canAdd:r.canAdd,
           request:L,date:I,refresh:async()=>{C();await retry();},filter,setFilter:q=>panel?ci("/machine/"+machineDay+"?"+new URLSearchParams(Object.entries(q).filter(([,value])=>value))):setQuery(q),openLot:d,panel,openPanel,
           reports:r.reportDays&&[["Pendency",r.reportDays.pendency],["Job Cards",r.reportDays.opening]].filter(([,day])=>day>0).map(([name,day])=>[name,I(day,"dd-mmm")]),
           controls:i("div",{class:"machine-date-controls",children:[i(U,{kind:"outline","aria-label":"Previous date",disabled:!earlier&&f.day<=1,onClick:()=>earlier?goDay("d"+earlier):goDay(f.day-1),children:"\u2039"}),
@@ -4337,7 +4282,7 @@ function SavedMachinePage({ user: p, route: a }) {
         ),
         i(PlannerMachineStatus,{physical:r.physical,capacity:r.capacity}),
         slot && i(SuggestLots,{slot,request:L,date:I,refresh:async()=>{C();await retry();},canEdit:p.role==="planner",onClose:()=>setSlot(null)}),
-        c && ((cell=>r.issued&&cell ? i(IssuedLot,{day:f.date,cell,canHold:p.role==="planner",canUndo:p.role==="planner",date:I,actions,onClose:()=>d(null)})
+        c && ((cell=>r.issued&&cell ? i(IssuedLot,{day:f.date,cell,canHold:p.role==="planner",canUndo:p.role==="planner"&&p.mayApprove!==false,date:I,actions,onClose:()=>d(null)})
           : i(Bi,{lotRef:c,user:p,onClose:()=>d(null)}))(f.rows?.flatMap(m=>m.cells||[]).find(x=>x.kind==="lot"&&x.ref===c))),
       ],
     },
@@ -4489,7 +4434,7 @@ function sp({ md: p, physical, compact: a, onOpen: o, onEmpty, filter, controls 
                                     void 0,
                                     this,
                                   ),
-                                  physical && !["","Unknown"].includes(status.get(r.mc.trim().toUpperCase())||"") && i("div",{class:"small muted noprint",title:"Current physical machine status",children:status.get(r.mc.trim().toUpperCase())}),
+                                  status.has(r.mc.trim().toUpperCase()) && i("div",{class:"mes-status noprint","data-state":status.get(r.mc.trim().toUpperCase()),title:"Current physical machine status",children:status.get(r.mc.trim().toUpperCase())==="Unknown"?"Not recorded":status.get(r.mc.trim().toUpperCase())}),
                                   r.ded &&
                                     i(
                                       "div",
@@ -4630,7 +4575,7 @@ function sp({ md: p, physical, compact: a, onOpen: o, onEmpty, filter, controls 
     this,
   );
 }
-const CELL_STATE={ready:"Ready",approved:"Approved",action:"Action required",held:"Held"}, CLOSED_STATE={done:"Done",part:"Part Done",notdone:"Not Done",hold:"Hold",blank:"Issued"};
+const CELL_STATE={ready:"Ready",approved:"Approved",action:"Action required",held:"Held"}, CLOSED_STATE={...Object.fromEntries(CLOSING.map(x=>[x.key,x.word])),blank:"Issued"};
 function ro({ c: p, compact: a, onOpen: o, onEmpty }) {
   if (p.kind === "lot") {
     let n = p.isBk
@@ -4832,7 +4777,7 @@ function MatchedLot({hit,scope,user,refresh}) {
   const saved=async()=>{await read.reload();refresh();};
   const canEdit=user.role==="planner";
   if (scope==="closing") return i(ClosingBatch,{lot,day,canEdit:canEdit||user.role==="dyehouse",canHold:read.data.canHold,
-    reasons:read.data.reasons,refresh:saved,machines:read.data.machineNames||[],request:L,notify,formatDate:d=>I(d,"iso"),today:I(ii(),"iso")});
+    refresh:saved,machines:read.data.machineNames||[],request:L,notify,formatDate:d=>I(d,"iso"),today:I(ii(),"iso")});
   if (scope==="lab") return i(bo,{l:lot,day,canEdit:(canEdit||user.role==="lab")&&lot.labdip==="NEEDED"&&!lot.lotMakingLocked,canExempt:user.role==="lab"&&!lot.lotMakingLocked,onSaved:saved});
   return i(co,{l:lot,day,canEdit:(canEdit||user.role==="greige")&&!lot.lotMakingLocked,onSaved:saved,overdue:false});
 }
@@ -7052,7 +6997,7 @@ function Ea({ user: p, route }) {
   };
   return i("div",{children:[
     canEdit&&i(DepartmentFileBack,{kind:"finishing",reload}),
-    r.review?.length?i(ClosingReview,{rows:r.review,canEdit,request:L,notify:toast,reload}):null,
+    r.review?.length?i(ClosingReview,{rows:r.review}):null,
     i(FinishingReport,{data:r,finished:actionOf=>i(FinishedList,{useRead:B,date:I,actionOf,Download:x}),today:ii(),Modal:Xi,Shade:ri,Button:U,Tabs:pi,Table:j,Excel:x,canEdit,find,onFind:setFind,tab,onTab:setTab,onByOrder:setOpen,onTakeBack:takeBack,formatDate:I,request:L,notify:toast,reload:async()=>{await reload();C();}}),
     open&&i(FinishLotDialog,{x:open,tol:r.shortTol,onClose:()=>setOpen(null),onSaved:()=>{setOpen(null);reload();}})
   ]});
@@ -7291,7 +7236,7 @@ function ir({ user: p }) {
   }
   return i(IssuePlan, {
     upload:zi,
-    issue:m, canEdit:planner&&!m.filtered, request:L, useRead:B, reload, notify:C, confirm,
+    issue:m, canEdit:planner&&p.mayApprove!==false&&!m.filtered, request:L, useRead:B, reload, notify:C, confirm,
     Swatch:po, Drawer:wi,
     date:day=>I(day,"dddd dd-mmm-yyyy"), shortDate:day=>I(day,"dd-mmm-yyyy"),
     fixedDates:m.fixedDateConflicts?.length>0&&i(FixedDateTable,{list:m.fixedDateConflicts,canEdit:planner&&!m.issued,onChanged:reload}),
@@ -7337,12 +7282,12 @@ function pr({ user: p, route: a }) {
     {
       children: [
         loadError&&i(PlanRequestError,{message:loadError,retry:reload}),
-        i("div",{class:"row wrap gap12 mb12",children:[i("label",{class:"row gap8",children:["Issued date",i("select",{class:"input",value:everyDate?"all":String(n),onChange:event=>ci("/closings/"+event.target.value+(status?"?status="+status:"")),
+        i("div",{class:"row wrap gap12 mb12 closing-pick",children:[i("label",{class:"row gap8",children:["Issued date",i("select",{class:"input",value:everyDate?"all":String(n),onChange:event=>ci("/closings/"+event.target.value+(status?"?status="+status:"")),
           children:[i("option",{value:"all",children:"All dates"},"all"),...(r.some(day=>day.day===n)?[]:[i("option",{value:String(n),children:I(n,"dddd dd-mmm-yyyy")},n)]),
             ...r.map(day=>i("option",{value:String(day.day),children:I(day.day,"dddd dd-mmm-yyyy")+(day.openLots>0?" · "+day.openLots+" lots open":"")},day.day))]})]}),
-          !everyDate&&i("label",{class:"row gap8",children:["Status",i("select",{class:"input",value:status,onChange:event=>setQuery({status:event.target.value}),children:[...CLOSING_STATUSES,["lab","Lab dip needed"]].map(([key,label])=>i("option",{value:key,children:label},key||"all"))})]})]}),
+          !everyDate&&i("label",{class:"row gap8",children:["Status",i("select",{class:"input",value:status,onChange:event=>setQuery({status:event.target.value}),children:[...CLOSING_FILTERS,["lab","Lab dip needed"]].map(([key,label])=>i("option",{value:key,children:label},key||"all"))})]})]}),
         everyDate ? i(ClosingList,{useRead:B,date:I,upload:zi,request:L,notify,refresh:C,canEdit:p.role==="planner"||p.role==="dyehouse"}) : n
-          ? i(mo, { day: n, user: p, reasons: o.reasons, status, focus:a.q?.get("q")||"" }, n+":"+(a.q?.get("q")||""), !1, void 0, this)
+          ? i(mo, { day: n, user: p, status, focus:a.q?.get("q")||"" }, n+":"+(a.q?.get("q")||""), !1, void 0, this)
           : null,
       ],
     },
@@ -7352,7 +7297,7 @@ function pr({ user: p, route: a }) {
     this,
   );
 }
-function mo({ day: p, user: a, reasons: o, status="", focus="" }) {
+function mo({ day: p, user: a, status="", focus="" }) {
   let r = u(),
     n = vi(),
     { data: v, reload: c, error:loadError } = B("/api/issued/" + p, [p]),
@@ -7370,16 +7315,14 @@ function mo({ day: p, user: a, reasons: o, status="", focus="" }) {
     $ = [...new Set(k.map((O) => O.mc))],
     brandsOf = (O) => (O.orderDetails || []).map((order) => order.brand || "Not available"),
     brands = [...new Set(k.flatMap(brandsOf))].sort(),
-    z = { Done: 0, "Part done": 0, "Not done": 0 };
-  for (let O of k)
-    if (O.entry && z[O.entry.status] !== void 0) z[O.entry.status]++;
+    z = Map.groupBy(k.filter((O) => O.closingKey), (O) => O.closingKey);
   let y = k.filter((O) => O.entry && O.entry.status).length,
     pending = v.pendingSendCount ?? k.filter(O=>O.entry?.status&&!O.sent).length,
     A = m.trim().toUpperCase(),
     Y = k.filter(
       (O) =>
         (d === "ALL" || !$.includes(d) || O.mc === d) &&
-        (!status || (status === "lab" ? O.labdip === "NEEDED" : closingStatus(O) === status)) &&
+        (!status || (status === "lab" ? O.labdip === "NEEDED" : closingState(O) === status)) &&
         (!brand || brandsOf(O).includes(brand)) &&
         (!A ||
           [O.ref, O.ids, O.colour, O.cust, O.fabric, O.openLots,O.entry?.lots,...(O.jobCards||[]),
@@ -7396,7 +7339,7 @@ function mo({ day: p, user: a, reasons: o, status="", focus="" }) {
       try{
         const result=await L("/api/closing/send",{day:p});
         if(!result.ok){r(result.error,"err");return;}
-        r(result.unchanged?"No new closings to send.":result.replanError?"Closings sent. Review the next plan.":"Closings sent to Planning.",result.replanError?"warn":"ok");
+        r([result.info,result.replanError&&"The plan was not updated: "+result.replanError].filter(Boolean).join(" "),result.replanError?"warn":"ok");
         await c();
       }finally{J(false);sending.current=false;}
     };
@@ -7482,42 +7425,7 @@ function mo({ day: p, user: a, reasons: o, status="", focus="" }) {
                                   {
                                     class: "row gap4",
                                     children: [
-                                      i(
-                                        "span",
-                                        {
-                                          class: "badge good",
-                                          children: ["Done ", z.Done],
-                                        },
-                                        void 0,
-                                        !0,
-                                        void 0,
-                                        this,
-                                      ),
-                                      i(
-                                        "span",
-                                        {
-                                          class: "badge warn",
-                                          children: ["Part ", z["Part done"]],
-                                        },
-                                        void 0,
-                                        !0,
-                                        void 0,
-                                        this,
-                                      ),
-                                      i(
-                                        "span",
-                                        {
-                                          class: "badge crit",
-                                          children: [
-                                            "Not done ",
-                                            z["Not done"],
-                                          ],
-                                        },
-                                        void 0,
-                                        !0,
-                                        void 0,
-                                        this,
-                                      ),
+                                      ...LOT_CLOSING.filter(x=>z.has(x.key)).map(x=>i("span",{class:"badge "+x.tone,children:x.word+" "+z.get(x.key).length},x.key)),
                                     ],
                                   },
                                   void 0,
@@ -7567,30 +7475,15 @@ function mo({ day: p, user: a, reasons: o, status="", focus="" }) {
                         class: "col",
                         style: { alignItems: "flex-end" },
                         children: [
-                          e &&
-                            i(
-                              U,
-                              {
-                                kind: "primary big",
-                                icon: "upload",
-                                onClick: G,
-                                disabled: w || pending === 0,
-                                children: w
-                                  ? "Sending..."
-                                  : pending ? `Send to planning (${pending})` : k.some(O=>O.sent) ? "All saved closings sent" : "Nothing to send yet",
-                              },
-                              void 0,
-                              !1,
-                              void 0,
-                              this,
-                            ),
+                          // Saved closings apply themselves. Only what an earlier version left waiting, or a stopped one, is started here.
+                          e && pending > 0 && i(U,{onClick:G,disabled:w,children:w?"Applying…":`Apply waiting closings (${pending})`}),
                           v.sends[0] &&
                             i(
                               "div",
                               {
                                 class: "small muted",
                                 children: [
-                                  "Last sent ",
+                                  "Last applied ",
                                   hi(v.sends[0].at),
                                   " by ",
                                   v.sends[0].by,
@@ -7630,7 +7523,7 @@ function mo({ day: p, user: a, reasons: o, status="", focus="" }) {
                             I(v.graceEnd, "ddd dd-mmm"),
                             ") is over and ",
                             v.tracker.open,
-                            v.strictOpenReservation ? " tracker rows remain reserved. Other eligible lots can proceed." : " tracker rows are still open - they are back in the plan as NOT UPDATED. Enter and send the closings.",
+                            v.strictOpenReservation ? " tracker rows remain reserved. Other eligible lots can proceed." : " tracker rows are still open - they are back in the plan as NOT UPDATED. Enter the closings.",
                           ],
                         },
                         void 0,
@@ -7650,7 +7543,7 @@ function mo({ day: p, user: a, reasons: o, status="", focus="" }) {
                             v.tracker.part,
                             " part closed, ",
                             v.tracker.notDone,
-                            " not done, ",
+                            " not dyed, ",
                             v.tracker.open,
                             " open.",
                           ],
@@ -7833,7 +7726,7 @@ function mo({ day: p, user: a, reasons: o, status="", focus="" }) {
                       children: Y.map((O) =>
                         i(
                           ClosingBatch,
-                          {lot:O,day:p,canEdit:e,canHold:v.canHold,reasons:o,refresh:c,machines:v.machineNames||[],request:L,notify:r,
+                          {lot:O,day:p,canEdit:e,canHold:v.canHold,refresh:c,machines:v.machineNames||[],request:L,notify:r,
                             formatDate:day=>I(day,"iso"),today:I(ii(),"iso")},
                           O.ref,
                           !1,
@@ -8585,7 +8478,7 @@ function dr({ user: p }) {
 var Jp = [
   { key: "closed", label: "Closed", color: "#0ca30c" },
   { key: "part", label: "Part closed", color: "#fab219" },
-  { key: "notDone", label: "Not done", color: "#D70F16" },
+  { key: "notDone", label: "Not dyed", color: "#D70F16" },
   { key: "open", label: "Open", color: "#C7C7CC" },
 ];
 function Yo() {
@@ -9153,7 +9046,7 @@ function hr({ user: p }) {
                                       ),
                                       i(
                                         "th",
-                                        { class: "n", children: "Not done" },
+                                        { class: "n", children: "Not dyed" },
                                         void 0,
                                         !1,
                                         void 0,
@@ -10161,8 +10054,8 @@ function gr({ user: p, route: a }) {
       {
         h: "Status",
         r: (w) =>
-          w.stage ? i("div",{children:[w.status||"Open",i("div",{class:"muted small",children:w.stage})]}) : w.status
-            ? i(M, { children: w.status }, void 0, !1, void 0, this)
+          w.stage ? i("div",{children:[w.closingStatus||"Open",i("div",{class:"muted small",children:w.stage})]}) : w.status
+            ? i(M, { kind: La[w.status], children: w.closingStatus }, void 0, !1, void 0, this)
             : i(
                 "span",
                 { class: "badge", children: "open" },
@@ -10253,7 +10146,7 @@ function gr({ user: p, route: a }) {
                     ["open", "Open"],
                     ["Closed", "Closed"],
                     ["Part closed", "Part"],
-                    ["Not done", "Not done"],
+                    ["Not done", "Not dyed"],
                   ],
                 },
                 void 0,
@@ -10441,7 +10334,7 @@ function Go({ t: p, onClose: a }) {
                       ["", "Open"],
                       ["Closed", "Closed"],
                       ["Part closed", "Part closed"],
-                      ["Not done", "Not done"],
+                      ["Not done", "Plan again"],
                     ],
                   },
                   void 0,
@@ -16619,7 +16512,7 @@ A backup of the app data is made first.`,
                       : i(
                           "div",
                           {
-                            class: "row wrap gap24 top",
+                            class: "row wrap gap24",
                             children: [
                               l
                                 .slice(0, 2)
@@ -16658,7 +16551,7 @@ A backup of the app data is made first.`,
                                 "div",
                                 {
                                   class: "col gap8 grow",
-                                  style: { minWidth: "260px" },
+                                  style: { minWidth: "min(100%,260px)" },
                                   children: [
                                     nathSession ? i("div", { children: "1. Use a device that can reach this NathColor server. A localhost link works only on this computer; use the deployed domain or reachable LAN address on other devices." }) : i(
                                       "div",
@@ -17262,626 +17155,12 @@ A backup of the app data is made first.`,
     this,
   );
 }
-function Or({ user: p, route }) {
-  const focus=route.q.get("q")||"";
-  const [selected,selectMaterial]=Z(null);
-  const materialAccess=(p.plannerRoles||[p.role]).some(role=>['planner','director','dyehouse','greige'].includes(role));
-  const [query,setQuery]=Z(focus);
-  const [jwSel,setJwSel]=useEntryState("jobwork:picked",new Set()),[jwNote,setJwNote]=Z(""),[jwBusy,setJwBusy]=Z(false),[jwHold,setJwHold]=Z("");
-  let a = u(),
-    { data: o, reload: r, error } = B("/api/jobwork"),
-    [c, d] = Z(focus?"all":"open"),
-    h = p.role === "planner";
-  s(()=>{d(focus?"all":"open");setQuery(focus);},[focus]);
-  if (!o) return error ? i(PlanRequestError,{message:error,retry:r}) : i(T, {});
-  let f = o.items.filter(
-      (g) => (!query.trim() || [g.id,g.challan,g.party,g.fabric,g.colour,g.lot].join(" ").toUpperCase().includes(query.trim().toUpperCase())) &&
-        (c === "all" || (!g.closed && (c === "open" || (c === "wait" && g.waiting)))),
-    ),
-    t = o.items.filter((g) => g.waiting && !g.closed).length;
-  const jwPick=(rows,on)=>setJwSel(old=>{const n=new Set(old);for(const g of rows)on?n.add(g.id):n.delete(g.id);return n;});
-  const jwChosen=o.items.filter(g=>jwSel.has(g.id)),jwOpen=jwChosen.filter(g=>!g.closed),jwManual=jwChosen.filter(g=>g.closedBy);
-  const jwAct=async close=>{
-    const ids=(close?jwOpen:jwManual).map(g=>g.id);
-    if(close&&!jwNote.trim())return a("Record why the Jobwork lines are closed.","err",7000);
-    setJwBusy(true);
-    const res=await L(close?"/api/jobwork/close":"/api/jobwork/reopen",{ids,note:jwNote.trim()});
-    setJwBusy(false);
-    if(!res.ok)return a(res.error||"Could not save.","err",9000);
-    setJwSel(new Set());setJwNote("");
-    a(`${res.changed||0} Jobwork line(s) ${close?"closed - they leave future plans":"reopened"}.`,"ok");r();
-  };
-  return i(
-    "div",
-    {
-      class: "col gap16",
-      children: [
-        jwHold && i(Hi,{ids:jwOpen.map(g=>g.id),action:jwHold,onClose:()=>setJwHold(""),onDone:()=>setJwSel(new Set())}),
-        selected && i(JobworkMaterial,{item:selected,request:L,onClose:()=>selectMaterial(null),onSaved:r},selected.id),
-        i(
-          "div",
-          {
-            class: "grid g2",
-            children: [
-              i(
-                "div",
-                {
-                  class: "card",
-                  children: [
-                    i(
-                      "div",
-                      {
-                        class: "hd",
-                        children: i(
-                          "h3",
-                          { children: "Jobwork list" },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "bd col gap12",
-                        children: [
-                          o.file
-                            ? i(
-                                "div",
-                                {
-                                  class: "small ink2",
-                                  children: [
-                                    i(
-                                      "b",
-                                      { children: o.file.name },
-                                      void 0,
-                                      !1,
-                                      void 0,
-                                      this,
-                                    ),
-                                    " - imported ",
-                                    hi(o.file.imported_at),
-                                    " by ",
-                                    o.file.by,
-                                    " - ",
-                                    o.items.length,
-                                    " lines",
-                                  ],
-                                },
-                                void 0,
-                                !0,
-                                void 0,
-                                this,
-                              )
-                            : i(
-                                V,
-                                {
-                                  kind: "info",
-                                  children: "No jobwork list imported yet.",
-                                },
-                                void 0,
-                                !1,
-                                void 0,
-                                this,
-                              ),
-                          i(
-                            "div",
-                            {
-                              class: "row wrap gap8",
-                              children: [
-                                i(x,{href:"/api/export/jobwork.xlsx",kind:"primary",children:"Download Editable Workbook"}),
-                                h && i("a",{class:"btn outline",href:"/imports/jobwork",children:"File Back"}),
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: "card",
-                  children: [
-                    i(
-                      "div",
-                      {
-                        class: "hd",
-                        children: i(
-                          "h3",
-                          { children: "How it works" },
-                          void 0,
-                          !1,
-                          void 0,
-                          this,
-                        ),
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i(
-                      "div",
-                      {
-                        class: "bd col gap8 small ink2",
-                        children: [
-                          i(
-                            "div",
-                            {
-                              children:
-                                "1. Download the list and add new rows with blank Jobwork IDs. The app assigns IDs and calculates KG when a verified conversion is available.",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            {
-                              children: [
-                                "2. ",
-                                i(
-                                  "b",
-                                  { children: "Greige Received Date" },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                                " lets the planner schedule a line. Record the measured customer receipt under Material before issue.",
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            {
-                              children:
-                                "3. Keep the ID when editing an existing order. Blank cells keep saved values. Upload the same file to preview and save changes.",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            {
-                              children: [
-                                "4. Status ",
-                                i(
-                                  "b",
-                                  { children: "Closed" },
-                                  void 0,
-                                  !1,
-                                  void 0,
-                                  this,
-                                ),
-                                " removes an order from future plans. Issued lots and production history stay on record.",
-                              ],
-                            },
-                            void 0,
-                            !0,
-                            void 0,
-                            this,
-                          ),
-                          i(
-                            "div",
-                            {
-                              children:
-                                "Jobwork lots are clubbed only within the same party and never with ERP orders.",
-                            },
-                            void 0,
-                            !1,
-                            void 0,
-                            this,
-                          ),
-                        ],
-                      },
-                      void 0,
-                      !0,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-        i(
-          "div",
-          {
-            class: "card",
-            children: [
-              i(
-                "div",
-                {
-                  class: "hd",
-                  children: [
-                    i(
-                      "h3",
-                      { class: "grow", children: "Jobwork lines" },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                    i("input",{class:"input",type:"search","aria-label":"Search Jobwork",placeholder:"ID, challan, party or lot",
-                      style:{maxWidth:"100%",minWidth:0},value:query,onInput:e=>setQuery(e.target.value)}),
-                    i(
-                      pi,
-                      {
-                        value: c,
-                        onChange: d,
-                        options: [
-                          ["open", "Open"],
-                          ["wait", `Waiting for greige (${t})`],
-                          ["all", "All"],
-                        ],
-                      },
-                      void 0,
-                      !1,
-                      void 0,
-                      this,
-                    ),
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-              i(
-                "div",
-                {
-                  class: "bd col gap8",
-                  children: [h&&jwSel.size>0&&i("div",{class:"selbar",role:"region","aria-label":"Selected Jobwork lines",children:[
-                    i("span",{children:`${jwSel.size} selected`}),
-                    jwOpen.some(g=>!g.plan?.hold)&&i(U,{size:"sm",disabled:jwBusy,onClick:()=>setJwHold("hold"),children:"Hold"}),
-                    jwOpen.some(g=>g.plan?.hold)&&i(U,{size:"sm",disabled:jwBusy,onClick:()=>setJwHold("release"),children:"Release hold"}),
-                    jwOpen.length>0&&i("input",{class:"input",style:{minWidth:"220px"},placeholder:"Why closed (required)",value:jwNote,disabled:jwBusy,"aria-label":"Why the Jobwork lines are closed",onInput:e=>setJwNote(e.target.value)}),
-                    jwOpen.length>0&&i(U,{size:"sm",kind:"danger",disabled:jwBusy,onClick:()=>jwAct(true),children:jwBusy?"Saving…":`Close ${jwOpen.length} line(s)`}),
-                    jwManual.length>0&&i(U,{size:"sm",disabled:jwBusy,onClick:()=>jwAct(false),children:`Reopen ${jwManual.length} closed here`}),
-                    i(U,{size:"sm",kind:"ghost",disabled:jwBusy,onClick:()=>setJwSel(new Set()),children:"Clear selection"})]}),
-                  i(
-                    j,
-                    {
-                      rows: f,
-                      keyOf: (g) => g.id,
-                      empty: i(
-                        S,
-                        { icon: "truck", title: "No jobwork lines" },
-                        void 0,
-                        !1,
-                        void 0,
-                        this,
-                      ),
-                      cols: [
-                        ...(h?[{h:i("input",{type:"checkbox","aria-label":"Select the Jobwork lines shown",disabled:!f.length,checked:f.length>0&&f.every(g=>jwSel.has(g.id)),onChange:e=>jwPick(f,e.target.checked)}),
-                          r:g=>i("input",{type:"checkbox","aria-label":"Select Jobwork "+g.id,checked:jwSel.has(g.id),onChange:e=>jwPick([g],e.target.checked)})}]:[]),
-                        ...(materialAccess?[{h:"Customer stock",r:g=>i("button",{type:"button",class:"btn outline small",
-                          onClick:()=>selectMaterial(g),children:"Material","aria-label":"Material for "+g.id})}]:[]),
-                        {
-                          h: "Jobwork ID",
-                          r: (g) =>
-                            i(
-                              X,
-                              {
-                                children: [
-                                  i(
-                                    "span",
-                                    {
-                                      class: "num bold nowrap",
-                                      children: g.id,
-                                    },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                                  i(
-                                    "div",
-                                    {
-                                      class: "small muted nowrap",
-                                      children: [
-                                        "Challan ",
-                                        g.challan,
-                                        g.chDate
-                                          ? " - " + I(g.chDate, "dd-mmm")
-                                          : "",
-                                      ],
-                                    },
-                                    void 0,
-                                    !0,
-                                    void 0,
-                                    this,
-                                  ),
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                        },
-                        { h: "Party", cls: "wrap", r: (g) => g.party },
-                        {
-                          h: "Fabric / colour",
-                          cls: "wrap",
-                          r: (g) =>
-                            i(
-                              X,
-                              {
-                                children: [
-                                  g.fabric + (g.gsm ? ` (${g.gsm} GSM)` : ""),
-                                  i(
-                                    "div",
-                                    {
-                                      class: "row gap4 mt8",
-                                      children: [
-                                        g.plan &&
-                                          g.plan.shade &&
-                                          i(
-                                            ri,
-                                            { name: g.plan.shade },
-                                            void 0,
-                                            !1,
-                                            void 0,
-                                            this,
-                                          ),
-                                        i(
-                                          "span",
-                                          {
-                                            class: "small",
-                                            children: g.colour,
-                                          },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                      ],
-                                    },
-                                    void 0,
-                                    !0,
-                                    void 0,
-                                    this,
-                                  ),
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                        },
-                        {
-                          h: "Qty",
-                          n: !0,
-                          r: (g) =>
-                            i(
-                              X,
-                              {
-                                children: [
-                                  P(g.qty, 4),
-                                  " ",
-                                  i(
-                                    "span",
-                                    { class: "muted small", children: g.uom },
-                                    void 0,
-                                    !1,
-                                    void 0,
-                                    this,
-                                  ),
-                                  g.uom!=="KGS" && i("div",{class:"small muted",children:g.kg>0?P(g.kg,4)+" KG":"KG unverified"}),
-                                  g.plan?.pendQty > 0
-                                    ? i("div",{class:"small muted",children:P(g.plan.pendQty,4)+" "+g.uom+" to dye"})
-                                    : null,
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                        },
-                        {
-                          h: "Greige in / required",
-                          r: (g) =>
-                            i(
-                              "span",
-                              {
-                                class: "nowrap",
-                                children: [
-                                  g.received
-                                    ? g.received > 1
-                                      ? I(g.received, "dd-mmm")
-                                      : "Yes"
-                                    : i(
-                                        M,
-                                        { kind: "warn", children: "Not yet" },
-                                        void 0,
-                                        !1,
-                                        void 0,
-                                        this,
-                                      ),
-                                  i(
-                                    "div",
-                                    {
-                                      class: "small muted",
-                                      children: [
-                                        "need ",
-                                        I(g.reqBy, "dd-mmm") || "-",g.deliveryStatus && " · "+g.deliveryStatus,
-                                      ],
-                                    },
-                                    void 0,
-                                    !0,
-                                    void 0,
-                                    this,
-                                  ),
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                        },
-                        {
-                          h: "Plan",
-                          r: (g) =>
-                            i(
-                              X,
-                              {
-                                children: [
-                                  g.plan
-                                    ? i(
-                                        M,
-                                        { children: g.plan.status },
-                                        void 0,
-                                        !1,
-                                        void 0,
-                                        this,
-                                      )
-                                    : g.closed
-                                      ? i(
-                                          M,
-                                          { children: "Closed" },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        )
-                                      : i(
-                                          "span",
-                                          {
-                                            class: "muted small",
-                                            children: "re-plan",
-                                          },
-                                          void 0,
-                                          !1,
-                                          void 0,
-                                          this,
-                                        ),
-                                  (g.plan?.delay || g.plan?.waitDetail) && i("details",{children:[i("summary",{children:"Why delayed"}),g.plan.delay || g.plan.waitDetail]}),
-                                  g.plan && g.plan.start
-                                    ? i(
-                                        "div",
-                                        {
-                                          class: "small nowrap mt8",
-                                          children: [
-                                            "dye ",
-                                            I(g.plan.start, "ddd dd-mmm"),
-                                          ],
-                                        },
-                                        void 0,
-                                        !0,
-                                        void 0,
-                                        this,
-                                      )
-                                    : null,
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                        },
-                        {
-                          h: "Lot refs",
-                          cls: "ids",
-                          r: (g) => (g.plan ? g.plan.ref : ""),
-                        },
-                        {
-                          h: "Swatch / remarks",
-                          cls: "wrap",
-                          r: (g) =>
-                            i(
-                              "span",
-                              {
-                                class: "small",
-                                children: [
-                                  g.swatch,
-                                  g.swatch && g.remarks ? " - " : "",
-                                  g.remarks,
-                                ],
-                              },
-                              void 0,
-                              !0,
-                              void 0,
-                              this,
-                            ),
-                        },
-                      ],
-                    },
-                    void 0,
-                    !1,
-                    void 0,
-                    this,
-                  )],
-                },
-                void 0,
-                !1,
-                void 0,
-                this,
-              ),
-            ],
-          },
-          void 0,
-          !0,
-          void 0,
-          this,
-        ),
-      ],
-    },
-    void 0,
-    !0,
-    void 0,
-    this,
-  );
+const JobworkPage = lazy(() => import("./jobwork-page.jsx"));
+const jobworkParts={useRead:B,request:L,HoldLines:Hi,Shade:ri,Failed:PlanRequestError,Loading:()=>i(T,{}),number:P,day:I,time:hi};
+function Or({ user, route }) {
+  const notify=u();
+  return i(JobworkPage,{user,focus:route.q.get("q")||"",ui:{...jobworkParts,notify}});
 }
-var qo = {
-    Done: { k: "done", i: "check", t: "Done" },
-    "Part done": { k: "part", i: "half", t: "Part done" },
-    "Not done": { k: "not", i: "x", t: "Not done" },
-  },
-  Yp = (p) => qo[p.closing] || { k: "wait", i: "minus", t: "Waiting" };
-
 // 1.5.2 live board: one card per machine with every batch of the day - status, batch no., colour, manual lot no., kg,
 // then customer and material. Statuses reflect recorded closings only; TV mode fits the machine cards to the screen.
 var lvKind = (l) => (l.kind === "carry" ? "CARRIED" : l.kind === "redye" || l.kind === "short" ? "RE-DYE" : ""),
@@ -18701,7 +17980,7 @@ function DepartmentFileBack({kind,day=0,reload}) {
       kind==="finishing"&&i("a",{href:"/api/export/finishing.xlsx",download:true,children:"Finishing sheet to fill in"}),
       (kind==="closing"||kind==="finishing")&&i("a",{href:url+"/format.xlsx",download:true,children:kind==="closing"?"DYEING HOUSE CLOSING FORMAT":"FINISHING REPORT"}),
       !["closing","finishing"].includes(kind)&&i("a",{href:url+".xlsx",download:true,children:kind==="labdip"?"Lab dip sheet":"Lot making sheet"}),
-      (kind==="closing"||kind==="finishing")&&i("a",{href:url+"/lines.xlsx",download:true,children:kind==="closing"?"Closing by order line":"Finishing by order line"}),
+      kind==="finishing"&&i("a",{href:url+"/lines.xlsx",download:true,children:"Finishing by order line"}),
       i(Ii,{label:"Copy an old factory Excel for review",accept:".xlsx",multiple:false,busy:busy?"Preparing…":"",onFiles:prepare})]})}),
     error&&i(V,{kind:"warn",children:error}),message&&i("span",{role:"status",class:"small",children:message})]});
 }
@@ -19489,8 +18768,14 @@ function TvWorkspace({root}) {
     notice:notice&&i('p',{role:'status',class:'clean-alert tv-control-notice',children:notice})})});
 }
 // One integrated React workspace, with the existing API role restrictions and routes.
-function PlannerShell({user,app,route,root}) {
+function PlannerShell({user:account,app,route,root}) {
   const toast=u();
+  // A configurable role sees each page with the tools its permissions give there; the server decides every request.
+  const user=useMemo(()=>{
+    if(!account.limited)return account;
+    const role=plannerRole(route.page,account);
+    return {...account,role,plannerRoles:[role],nathRoles:[role],mayApprove:allows(account,'planner:approve'),canExport:allows(account,pageOf(route.page==='jobwork'?'/jobwork':plannerHref(route.page))+':download')};
+  },[account,route.page]);
   const roles = user.plannerRoles || [user.role];
   const {owners}=useOwners();
   const editRole = {orders:'merch',greige:'greige',labdip:'lab',closings:'dyehouse',finishing:'finishing',quality:'quality',preplan:'merch'}[route.page];
@@ -19509,7 +18794,7 @@ function PlannerShell({user,app,route,root}) {
   if (!user.canExport) {
     for (const group of groups) group[1]=group[1].filter(id=>id!=='downloads');
   }
-  const allowed=new Set([...groups.flatMap(([,pages])=>pages)]);
+  const allowed=new Set([...groups.flatMap(([,pages])=>pages)].filter(id=>mayOpen(id==='jobwork'?'/jobwork':plannerHref(id),user)));
   const page=route.page || yr[user.role];
   const title=id=>!user.globalView&&user.role==='merch'&&Gp[id]?Gp[id]:Op[id].t;
   s(()=>Ha(change=>{

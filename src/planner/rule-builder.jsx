@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFloating } from '@/components/ui/dropdown';
 
 const FIELDS = [['fabric', 'Fabric'], ['fabric id', 'Fabric ID'], ['colour', 'Colour'], ['shade', 'Shade'], ['customer', 'Customer'], ['brand', 'Brand'], ['gsm', 'GSM'], ['width', 'Width'],
   ['process', 'Process'], ['article', 'Article'], ['order id', 'Order ID'], ['order no', 'Order number'], ['part', 'Upper or Backer'], ['owner', 'Company or Jobwork'], ['swatch', 'Swatch'],
@@ -62,14 +63,15 @@ const typedValue = (field, text) => {
 
 // a search box over the factory's own names; several values mean any of them
 export function Names({ label, options = [], values, onChange, single, show = String, read = String, disabled, placeholder }) {
-  const [text, setText] = useState(''), [open, setOpen] = useState(false), [at, setAt] = useState(0);
+  const [text, setText] = useState(''), [open, setOpen] = useState(false), [at, setAt] = useState(0), box = useRef(null), list = useRef(null);
   const found = useMemo(() => {
     const words = text.toUpperCase().split(/\s+/).filter(Boolean), out = [];
     for (const o of options) if (!values.includes(o) && words.every(w => show(o).toUpperCase().includes(w)) && out.push(o) >= 60) break;
     return out;
   }, [options, text, values]);
+  useFloating(open && found.length > 0, box, list);
   const add = value => { const v = String(value).trim(); if (v) onChange(single ? [v] : [...new Set([...values, v])]); setText(''); setAt(0); if (single) setOpen(false); };
-  return <div className="rb-names">
+  return <div className="rb-names" ref={box}>
     {values.map(v => <span key={v} className="chip">{show(v)}<button type="button" className="linkbtn" disabled={disabled} aria-label={'Remove ' + show(v)} onClick={() => onChange(values.filter(x => x !== v))}>×</button></span>)}
     {!(single && values.length) && <input className="input" role="combobox" aria-expanded={open && found.length > 0} aria-label={label} value={text} disabled={disabled} placeholder={placeholder || (values.length ? 'Add another' : 'Search')} autoComplete="off"
       onFocus={() => setOpen(true)} onBlur={() => { setOpen(false); if (text.trim()) add(read(text)); }}
@@ -79,7 +81,7 @@ export function Names({ label, options = [], values, onChange, single, show = St
         else if (e.key === 'Enter') { e.preventDefault(); add(open && found[at] && text ? found[at] : read(text)); }
         else if (e.key === 'Escape') setOpen(false);
       }} />}
-    {open && found.length > 0 && <ul className="rb-list" role="listbox">{found.map((o, n) => <li key={o} role="option" aria-selected={n === at} className={n === at ? 'on' : ''} onMouseDown={e => { e.preventDefault(); add(o); }}>{show(o)}</li>)}</ul>}
+    {open && found.length > 0 && <ul ref={list} className="floating rb-list" role="listbox">{found.map((o, n) => <li key={o} role="option" aria-selected={n === at} className={n === at ? 'on' : ''} onMouseDown={e => { e.preventDefault(); add(o); }}>{show(o)}</li>)}</ul>}
   </div>;
 }
 

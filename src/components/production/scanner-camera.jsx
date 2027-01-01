@@ -19,7 +19,9 @@ function cameraError(error) {
 
 const NOT_A_CARD = raw => 'The QR code was read, but it holds no Job Card, lot or Manual Lot No.: “' + String(raw).slice(0, 80) + '”. Enter the number instead.';
 
-export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
+export default function ScannerCamera({ onDetected, onClose, skip = '', read = qrIdentities }) {
+  const readRef = useRef(read);
+  readRef.current = read;
   const videoRef = useRef(null);
   const fileRef = useRef(null);
   const detectionRef = useRef(onDetected);
@@ -29,6 +31,7 @@ export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
   detectionRef.current = onDetected;
   closeRef.current = onClose;
 
+  const [attempt, retry] = useState(0);
   const [hidden, setHidden] = useState(false);
   const [facing, setFacing] = useState('environment');
   const [cameraStatus, setCameraStatus] = useState('Opening camera…');
@@ -94,7 +97,7 @@ export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
         video.srcObject = stream;
         await video.play();
         if (!active) return;
-        setCameraStatus(skip ? 'Saved. Show the next QR code' : 'Point the camera at the job-card QR code');
+        setCameraStatus(skip ? 'Show the next QR code.' : 'Fit the QR code inside the frame.');
 
         const scan = async (timestamp) => {
           if (!active || accepted) return;
@@ -104,9 +107,12 @@ export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
             try {
               const raw = await readQrFrame(video, scanCanvas);
               if (!active) return;
-              if (raw) {
-                const found = qrIdentities(raw);
-                if (found.length && found[0] === ignored) lastSeen = timestamp;
+              if (raw && !imageBusyRef.current) {
+                const found = readRef.current(raw);
+                if (found.length && found[0] === ignored) {
+                  lastSeen = timestamp;
+                  setCameraStatus('Already scanned. Move this code away to scan again.');
+                }
                 else if (found.length) {
                   accepted = true;
                   detectionRef.current(found[0], found);
@@ -114,7 +120,10 @@ export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
                 }
                 else setScanError(NOT_A_CARD(raw));
               }
-              if (ignored && timestamp - lastSeen > 1500) ignored = '';
+              if (ignored && timestamp - lastSeen > 1500) {
+                ignored = '';
+                setCameraStatus('Ready for the next QR code.');
+              }
             } catch {
               // A camera frame may be unreadable; next frame will be retried.
             }
@@ -138,7 +147,7 @@ export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
       if (frame !== null) cancelAnimationFrame(frame);
       stopStream();
     };
-  }, [facing, hidden]);
+  }, [facing, hidden, attempt, skip]);
 
   async function scanSelectedImage(event) {
     const file = event.target.files?.[0];
@@ -152,7 +161,7 @@ export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
       const raw = await decodeQrImageFile(file);
       if (!mounted.current) return;
       if (!raw) throw new Error('No QR code found. Use a clear PNG, JPG, WebP or SVG with the full QR visible.');
-      const found = qrIdentities(raw);
+      const found = readRef.current(raw);
       if (!found.length) throw new Error(NOT_A_CARD(raw));
       detectionRef.current(found[0], found);
     } catch (error) {
@@ -164,8 +173,8 @@ export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-950 sm:aspect-video">
+    <div className="flex flex-col gap-2">
+      <div className={'relative w-full overflow-hidden rounded-xl bg-slate-950 '+(cameraFailure?'h-20':'aspect-square max-h-[48dvh] sm:aspect-video')}>
         <video
           ref={videoRef}
           muted
@@ -184,25 +193,27 @@ export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
       {cameraFailure && <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{cameraFailure}</p>}
       {scanError && <p role="alert" className="rounded-md border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{scanError}</p>}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <Button
           type="button"
           variant="outline"
-          disabled={readingFile || !!cameraFailure}
-          onClick={() => setFacing((current) => current === 'environment' ? 'user' : 'environment')}
+          className="h-12 gap-1 px-1"
+          disabled={readingFile}
+          onClick={() => cameraFailure ? retry(n=>n+1) : setFacing(current => current === 'environment' ? 'user' : 'environment')}
         >
-          <RefreshCcw aria-hidden="true" /> Switch camera
+          <RefreshCcw aria-hidden="true" /> {cameraFailure?'Retry':'Flip camera'}
         </Button>
         <Button
           type="button"
           variant="outline"
           disabled={readingFile}
+          className="h-12 gap-1 px-1"
           loading={readingFile}
           onClick={() => fileRef.current?.click()}
         >
-          <ImageUp aria-hidden="true" /> Scan QR image
+          <ImageUp aria-hidden="true" /> QR image
         </Button>
-        <Button type="button" variant="ghost" onClick={() => closeRef.current()}>Enter manually</Button>
+        <Button type="button" variant="secondary" className="col-span-2 h-12" onClick={() => closeRef.current()}>Enter manually</Button>
         <input
           ref={fileRef}
           type="file"
@@ -213,7 +224,7 @@ export default function ScannerCamera({ onDetected, onClose, skip = '' }) {
         />
       </div>
       <p className="text-xs text-muted-foreground">
-        You can use a PNG, JPG, WebP or SVG picture. The picture stays on this device.
+        QR images stay on this device.
       </p>
     </div>
   );

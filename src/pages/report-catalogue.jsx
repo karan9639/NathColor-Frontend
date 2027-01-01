@@ -4,6 +4,7 @@ import { ContextLink } from '@/components/ui/workspace-navigation';
 import { Input, Select } from '@/components/ui/field';
 import { EmptyState, PageHeader, Panel } from '@/components/ui/panel';
 import { searchableReports, searchDestinations } from '@/constants/search-registry';
+import { mayOpen } from '@/constants/access';
 import { useAuth } from '@/hooks/useAuth';
 
 export default function ReportCatalogue() {
@@ -11,7 +12,7 @@ export default function ReportCatalogue() {
   const {can,user}=useAuth();
   const query=params.get('q') || '';
   const group=params.get('group') || '';
-  const available=searchableReports.filter(report=>!report.access||can(report.access));
+  const available=searchableReports.filter(report=>mayOpen(report.path,user)&&(!report.access||can(report.access)));
   const categories=[...new Set(available.map(report=>report.workspace))];
   const matching=query.trim()?searchDestinations(query,user,available):available;
   const sections=categories.filter(name=>!group||group===name).map(name=>[name,matching.filter(report=>report.workspace===name)]).filter(([,reports])=>reports.length);

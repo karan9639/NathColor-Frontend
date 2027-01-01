@@ -1,16 +1,23 @@
 import { Component } from 'react';
-import { isLoadError } from '@/utils/lazy-page';
+import { isLoadError, loadText } from '@/utils/lazy-page';
 import { ErrorState } from './panel';
 
-const reasonOf = error => isLoadError(error) ? 'A file of this screen could not be loaded. The application was probably updated while it was open.' : String(error?.message || error || '').slice(0, 200);
+const reasonOf = error => isLoadError(error) ? loadText(error) : String(error?.message || error || '').slice(0, 200);
 
+/** The last net under a page. Try again draws the page again; when it fails again at once, the whole application is loaded. */
 export class ErrorBoundary extends Component {
     state = { error: null };
+    retried = 0;
+    retry = () => {
+        if (Date.now() - this.retried < 10_000) { window.location.reload(); return; }
+        this.retried = Date.now();
+        this.setState({ error: null });
+    };
     static getDerivedStateFromError(error) { return { error: error || new Error('Unknown error') }; }
     render() {
         const { error } = this.state;
         if (!error) return this.props.children;
-        return <div className="mx-auto w-full max-w-xl p-4"><ErrorState message={'This page could not be displayed. Reload to try again. Reason: ' + reasonOf(error)} onRetry={() => window.location.reload()} /></div>;
+        return <div className="mx-auto w-full max-w-xl p-4"><ErrorState message={'This page could not be displayed. Reason: ' + reasonOf(error)} onRetry={this.retry} /></div>;
     }
 }
 
@@ -24,7 +31,7 @@ export class Section extends Component {
         const { error } = this.state, { name, children, fallback } = this.props;
         if (!error) return <Content>{children}</Content>;
         return <div role="alert" className="rounded-xl border border-border bg-surface p-4 text-sm"><strong>{name} could not be shown.</strong> <span className="text-muted-foreground">{reasonOf(error)}</span>{' '}
-            <button type="button" className="font-medium text-primary underline" onClick={() => isLoadError(error) ? window.location.reload() : this.setState({ error: null })}>{isLoadError(error) ? 'Reload' : 'Try again'}</button>{fallback}</div>;
+            <button type="button" className="font-medium text-primary underline" onClick={() => this.setState({ error: null })}>Try again</button>{fallback}</div>;
     }
 }
 const Content = ({ children }) => typeof children === 'function' ? children() : children;

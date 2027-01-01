@@ -6,8 +6,7 @@ import { useWorkspaceQuery } from '@/hooks/use-workspace-query';
 import { http } from '@/services/http/client';
 import { plannerHref } from '@/planner/navigation';
 import { SCAN_STATIONS, stationPath } from '@/constants/production-stages';
-import { Button } from '@/components/ui/button';
-import { UserRound, Users, UserRoundMinus, UserRoundPlus } from 'lucide-react';
+import { UserRound, Users, UserRoundMinus } from 'lucide-react';
 import { lazy } from '@/utils/lazy-page';
 
 const AccountPicker = lazy(() => import('./account-picker'));
@@ -67,45 +66,26 @@ export function OwnerProvider({ children }) {
     { value: 'all', label: 'All Merchandisers', icon: Users },
     { value: 'unassigned', label: 'Unassigned customers', icon: UserRoundMinus },
   ];
-  return (
-    <Context.Provider value={{ owners, merch, manager }}>
-      {show && (
-        <div className="no-print flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 sm:px-5">
-          <Suspense
-            fallback={
-              <div
-                className="h-9 flex-1 max-w-sm rounded-lg bg-muted"
-                role="status"
-                aria-label="Loading merchandisers"
-              />
-            }
-          >
-            <AccountPicker
-              label="Merchandiser view"
-              className="max-w-sm flex-1"
-              accounts={accounts.data}
-              loading={accounts.isPending}
-              retry={accounts.isError ? accounts.refetch : null}
-              selected={specific ? owners.split(',') : []}
-              mode={owners}
-              choices={choices.map((c) => ({ ...c, choose: () => apply(c.value) }))}
-              change={(ids) => apply(ids.join(',') || 'all')}
-            />
-          </Suspense>
-          {(manager || merch) && (
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label="Assign customers"
-              className="ml-auto px-2 sm:px-3"
-              onClick={() => navigate(plannerHref('merch'))}
-            >
-              <UserRoundPlus aria-hidden /> Assign<span className="hidden min-[430px]:inline">customers</span>
-            </Button>
-          )}
-        </div>
-      )}
-      {children}
-    </Context.Provider>
+  const picker = show && (
+    <Suspense fallback={<div className="h-9 w-full rounded-lg bg-muted" role="status" aria-label="Loading merchandisers" />}>
+      <AccountPicker
+        label="Merchandiser view"
+        className="w-full"
+        accounts={accounts.data}
+        loading={accounts.isPending}
+        retry={accounts.isError ? accounts.refetch : null}
+        selected={specific ? owners.split(',') : []}
+        mode={owners}
+        choices={choices.map((c) => ({ ...c, choose: () => apply(c.value) }))}
+        change={(ids) => apply(ids.join(',') || 'all')}
+        manage={manager || merch ? () => navigate(plannerHref('merch')) : null}
+      />
+    </Suspense>
   );
+  return <Context.Provider value={{ owners, merch, manager, picker }}>{children}</Context.Provider>;
+}
+/** The merchandiser of the open page, shown in the header. Nothing where a page is the same for everybody. */
+export function OwnerPicker({ className }) {
+  const { picker } = useOwners();
+  return picker ? <div className={className}>{picker}</div> : null;
 }

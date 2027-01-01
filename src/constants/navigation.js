@@ -1,5 +1,7 @@
 import { Activity, BarChart3, Boxes, CalendarDays, ClipboardList, FileUp, LayoutDashboard, PackageOpen, Palette, Settings, Truck, Wrench } from 'lucide-react';
 import { SCAN_STATIONS, stationPath } from './production-stages.js';
+import { canAccess } from './permissions.js';
+import { mayOpen } from './access.js';
 import { JOBWORK_PATH, plannerHref, PLANNER_BASE, PLANNER_TABS, MACHINE_VIEWS } from '../planner/navigation.js';
 
 export const IMPORT_SECTIONS = [
@@ -19,7 +21,7 @@ export const IMPORT_SECTIONS = [
 ];
 const importPermissions = {'orders-book':'import.orders',pendency:'import.pendency',jobwork:'plan.manage','dyeing-programs':'import.schedules',
   'knitting-po-planning':'inventory.po',colours:'master.colours'};
-export const SOURCE_REPORTS = Object.fromEntries(IMPORT_SECTIONS.flatMap(([,reports]) => reports.map(([kind,title,roles]) => [kind,{title,allowedRoles:[roles].flat(),permission:importPermissions[kind]}])));
+export const SOURCE_REPORTS = Object.fromEntries(IMPORT_SECTIONS.flatMap(([,reports]) => reports.map(([kind,title,roles]) => [kind,{title,report:kind,allowedRoles:[roles].flat(),permission:importPermissions[kind]}])));
 export const sourceHref = kind => '/imports/data/' + kind;
 export const importHref = kind => '/imports/' + kind;
 export const orderHref = id => '/orders/detail/' + encodeURIComponent(id);
@@ -27,7 +29,6 @@ export const jobCardHref = number => '/job-cards/detail/' + encodeURIComponent(n
 export const routeAccess = {
   [plannerHref('merch')]:{allowedRoles:['admin','ppc','dyeing','merch']},
   '/administration':{allowedRoles:['admin']},
-  '/tools/refresh-cache':{allowedRoles:['admin']},
   [plannerHref('system')]:{allowedRoles:['admin']},
   [plannerHref('downloads')]:{permission:'export.reports'},
 };
@@ -41,7 +42,7 @@ const sections = {
   '/job-cards': [['All Job Cards','/job-cards'],['Open','/job-cards/open'],['Partially Closed','/job-cards/partial'],['Closed','/job-cards/closed'],['Needs Review','/job-cards/review']],
   '/master-data': [['Master data','/master-data'],['Fabric mapping','/tools/fabric-mapping'],['Recipes','/recipes'],
     ['Machines',plannerHref('machines')],['Colours',plannerHref('colours')],['Planning rules',plannerHref('rules')],['Customer assignments',plannerHref('merch')],['Settings',plannerHref('settings')]],
-  '/tools': [['GSM calculator','/tools/gsm'],['QR labels','/tools/qr'],['Refresh data','/tools/refresh-cache']],
+  '/tools': [['Calculators','/tools'],['QR labels','/tools/qr']],
 };
 export const stageSections = SCAN_STATIONS.map(stage => [stage.title,stationPath(stage)]);
 // The second row of a workspace: the views of one department. The first link is the view it opens with.
@@ -96,7 +97,7 @@ export const NAV_GROUPS = [
   ]},
 ];
 export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap(group => group.items);
-export { canAccess } from './permissions.js';
+export { canAccess };
 
 export function findNavItem(pathname) {
   const context=workContext(pathname);
@@ -119,3 +120,15 @@ export function findNavItem(pathname) {
 export function workspaceSections(path) {
   return sections[path] || [];
 }
+/** Whether the account may open an address, from a menu, a tab, a search result or a typed link. */
+export function opens(address, account) {
+  return mayOpen(address,account) && (!routeAccess[address] || canAccess(routeAccess[address],account));
+}
+/** Where a workspace of the main menu leads for this account: its own address, or the first of its pages that is open to it. */
+export function workspaceEntry(item, account) {
+  if (!canAccess(item,account)) return '';
+  const pages=[item.path,...workspaceSections(item.path).flatMap(([,href])=>[href,...workContext(href).map(([,view])=>view)])];
+  return pages.find(href=>opens(href,account)) || '';
+}
+/** The first page of an account that may not open the dashboard. */
+export const firstPage = account => ALL_NAV_ITEMS.map(item=>workspaceEntry(item,account)).find(Boolean) || '';

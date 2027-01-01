@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useEntryState, useEntryRecord } from '@/hooks/use-entry-state';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { RefreshCw, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { recipesService } from '@/services/recipes.service';
 import { errorMessage } from '@/services/http/client';
 import { retryReadOnce } from '@/services/http/retry';
@@ -70,7 +70,6 @@ export default function RecipesPage() {
         <div className="flex flex-wrap gap-2">
           <Button type="submit" loading={query.isFetching && Boolean(search)}><Search className="size-4" /> Search</Button>
           {(draft||search) && <Button type="button" variant="outline" onClick={clear}><X className="size-4" /> Clear</Button>}
-          <Button type="button" variant="outline" aria-label="Refresh recipes" disabled={query.isFetching} onClick={()=>void query.refetch()}><RefreshCw className={query.isFetching ? 'size-4 animate-spin':'size-4'} /> Refresh</Button>
         </div>
       </form>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

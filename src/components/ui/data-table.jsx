@@ -1,4 +1,5 @@
 import { useAuth } from '@/hooks/useAuth';
+import { allows, pageOf } from '@/constants/access';
 import { isAllPageSize, normalizePageSize, localPageSize, MAX_ALL_ROWS } from '@/utils/all-page-size';
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useEntryState } from '@/hooks/use-entry-state';
@@ -22,7 +23,7 @@ function inferColumns(rows) {
 }
 export function DataTable({ rows = [], columns, title, description, isLoading, isFetching, error, onRetry, searchable = true, exportName, toolbar, footer, emptyTitle = 'No records found', emptyDescription, onRowClick, maxHeight, mobileRow, serverPagination, serverSort, onServerSortChange, loadMore, controlledSort, onSortChange, filterKey, exportLabel = 'Export', }) {
     const {user} = useAuth();
-    const mayExport = exportName && user?.permissions?.includes('export.reports');
+    const mayExport = exportName && user?.permissions?.includes('export.reports') && allows(user, pageOf(window.location.pathname) + ':download');
     const keep = exportName || title, kept = (name) => keep ? `table:${keep}:${name}` : '';
     const [query, setQuery] = useEntryState(kept('query'), '');
     const [localSort, setLocalSort] = useEntryState(kept('sort'), null);

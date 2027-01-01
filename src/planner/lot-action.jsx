@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Dropdown } from '@/components/ui/dropdown';
 import { Field, Input, Select, Textarea } from '@/components/ui/field';
 import { ContextLink } from '@/components/ui/workspace-navigation';
 import { useAuth } from '@/hooks/useAuth';
@@ -12,6 +13,7 @@ import { plannerRequest } from '@/services/http/http-errors';
 import { productionService } from '@/services/production.service';
 import { errorMessage } from '@/services/http/client';
 import { STAGES } from '@/constants/production-stages';
+import { LOT_CLOSING, canWait, closingEffect, closingWord, isDyed, needsRemark } from '@/constants/closing-status';
 import { nowLocalDateTime, todayISO } from '@/utils/format';
 import { plannerHref } from './navigation.js';
 import { FinishForm } from './finish-form.jsx';
@@ -19,7 +21,6 @@ import { FinishForm } from './finish-form.jsx';
 const STATION = { dyes: 'dyes-issue', jet: 'jet-loading', rope: 'rope-opener', heat: 'heat-setting', finish: 'stenter-loading' };
 const TITLE = { lotmaking: 'Lot Making', labdip: 'Lab dip', dyes: 'Chemical issue', jet: 'Jet loading', batch: 'Batch start and end', closing: 'Dye-house closing', rope: 'Rope opening', heat: 'Heat setting', finish: 'Stenter loading', finishing: 'Finished' };
 const BUTTON = { lotmaking: 'Lot Making', labdip: 'Lab dip', dyes: 'Issue chemicals', jet: 'Load jet', batch: 'Batch times', closing: 'Record closing', finishing: 'Finish', rope: 'Rope', heat: 'Heat set', finish: 'Stenter', redye: 'Re-dye', holds: 'Hold' };
-const CLOSINGS = [['Done', 'Done'], ['Part done', 'Part Done'], ['GREIGE NOT READY', 'Greige not ready'], ['LAB DIP NOT OK', 'Lab dip not OK'], ['SHADE NOT OK-RE DYE', 'Shade not OK, re-dye'], ['HOLD', 'Hold']];
 const q = lot => '?q=' + encodeURIComponent(lot.ref);
 // The full screen of a step, with this lot already found
 export const stepHref = (act, lot) => STATION[act] ? `/production/${STATION[act]}${q(lot)}` : act === 'lotmaking' ? plannerHref('greige/make/' + lot.day) + q(lot) : act === 'labdip' ? plannerHref('labdip') + q(lot)
@@ -38,7 +39,7 @@ const Choices = ({ value, onChange, options, disabled }) => <div className="flex
 
 export function LotActionForm({ lot, act, id, busy, onSave }) {
   const old = act === 'closing' && !lot.entry?.byLine && lot.entry?.kg !== undefined ? lot.entry : null; // a closing opened to correct it
-  const [v, setV] = useState(() => ({ lot: lot.unverifiedLot || '', time: nowLocalDateTime(), start: lot.batchStart || '', end: lot.batchEnd || '', on: lot.batchEnd?.slice(0, 10) || todayISO(), status: '', ...(old ? { status: old.status === 'Not done' ? old.factory || '' : old.status, kg: old.kg ?? '', on: old.on || '', lot: old.lots, note: old.remarks, release: old.release } : {}), ...(act === 'batch' && !lot.batchStart ? { start: nowLocalDateTime() } : {}) }));
+  const [v, setV] = useState(() => ({ lot: lot.checkedLot || lot.unverifiedLot || '', time: nowLocalDateTime(), start: lot.batchStart || '', end: lot.batchEnd || '', on: lot.batchEnd?.slice(0, 10) || todayISO(), status: '', ...(old ? { status: old.key, kg: old.kg ?? '', on: old.on || '', lot: old.lots, note: old.remarks, release: old.release } : {}), ...(act === 'batch' && !lot.batchStart ? { start: nowLocalDateTime() } : {}) }));
   const [machines, setMachines] = useState(null), set = (key, value) => setV(old => ({ ...old, [key]: value })), stage = STAGES.find(s => s.slug === STATION[act]);
   useEffect(() => {
     if (!['jet', 'batch'].includes(act)) return undefined;
@@ -60,8 +61,7 @@ export function LotActionForm({ lot, act, id, busy, onSave }) {
     if (act === 'labdip') return onSave(() => post('/api/stages/lab', { ...at, status: v.status, note: v.note || '' }));
     if (act === 'batch') return onSave(() => post('/api/mes/batch', { ...at, start: v.start, end: v.end, reason: v.reason || '' }));
     if (act === 'closing') {
-      const dyed = v.status === 'Done' || v.status === 'Part done';
-      return onSave(() => post('/api/closing/entry', { ...at, expectedAt: lot.entry?.at || 0, remarks: v.note || '', ...(dyed ? { status: v.status, kgDone: v.kg, dyedOn: v.on, lots: v.lot } : { status: 'Not done', factoryStatus: v.status, releaseOn: v.release || '' }) }));
+      return onSave(() => post('/api/closing/entry', { ...at, expectedAt: lot.entry?.at || 0, remarks: v.note || '', closingStatus: closingWord(v.status), ...(isDyed(v.status) ? { kgDone: v.kg, dyedOn: v.on, lots: v.lot } : { releaseOn: canWait(v.status) ? v.release || '' : '' }) }));
     }
     return onSave(async () => {
       const [when, machine] = stage.fields, result = await productionService.submitStage({ endpoint: stage.endpoint, payload: { jobcardno: lot.ref, lotRef: lot.ref, lotDay: lot.day, remarks: v.note || '', [when.name]: v.time, ...(machine ? { [machine.name]: v.machine } : {}) } });
@@ -70,15 +70,16 @@ export function LotActionForm({ lot, act, id, busy, onSave }) {
   };
   const note = (label, required) => <Field label={label} htmlFor={id + 'n'} required={required}><Textarea id={id + 'n'} rows={2} required={required} value={v.note || ''} onChange={e => set('note', e.target.value)}/></Field>;
   const lotNo = <Field label="Manual Lot No. (optional)" htmlFor={id + 'l'} hint="Leave it empty when it is not known. It is shown as N/A and may be entered later."><Input id={id + 'l'} autoComplete="off" value={v.lot} onChange={e => set('lot', e.target.value)}/></Field>;
-  const dyed = v.status === 'Done' || v.status === 'Part done';
+  const dyed = isDyed(v.status);
   return <form id={id} className="space-y-4" onSubmit={submit}><fieldset disabled={busy} className="space-y-4">
-    {act === 'lotmaking' && <><Choices value={v.status || 'MADE'} onChange={value => set('status', value)} options={[['MADE', 'Made'], ['SHORT', 'Greige short']]}/>{v.status === 'SHORT' ? <p className="text-sm text-muted-foreground">The lot is closed as not done and its orders wait for the greige.</p> : lotNo}</>}
+    {act === 'lotmaking' && <><Choices value={v.status || 'MADE'} onChange={value => set('status', value)} options={[['MADE', 'Made'], ['SHORT', 'Greige short']]}/>{v.status === 'SHORT' ? <p className="text-sm text-muted-foreground">The lot is closed as GREIGE NOT READY and its orders wait for the greige.</p> : lotNo}</>}
     {act === 'labdip' && <><Choices value={v.status} onChange={value => set('status', value)} options={[['OK', 'OK'], ['NOTOK', 'Not OK']]}/>{note('Note (optional)')}</>}
-    {act === 'closing' && <><Choices value={v.status} onChange={value => set('status', value)} options={CLOSINGS}/>
+    {act === 'closing' && <><Choices value={v.status} onChange={value => set('status', value)} options={LOT_CLOSING.map(({ key, word }) => [key, word])}/>
+      {v.status && <p className="text-sm text-muted-foreground">{closingEffect(v.status)}</p>}
       {dyed && <div className="grid gap-4 sm:grid-cols-2"><Field label="Actual dyed KG" htmlFor={id + 'k'} required hint={`Planned ${lot.kg} KG`}><Input id={id + 'k'} type="number" inputMode="decimal" step="any" min="0" required value={v.kg || ''} onChange={e => set('kg', e.target.value)}/></Field>
         <Field label="Dyeing date" htmlFor={id + 'd'} required><Input id={id + 'd'} type="date" max={todayISO()} required value={v.on} onChange={e => set('on', e.target.value)}/></Field>{lotNo}</div>}
-      {['GREIGE NOT READY', 'LAB DIP NOT OK', 'HOLD'].includes(v.status) && <Field label="Release date (optional)" htmlFor={id + 'r'} hint="Empty: the lot waits until somebody releases it."><Input id={id + 'r'} type="date" min={todayISO()} value={v.release || ''} onChange={e => set('release', e.target.value)}/></Field>}
-      {v.status && note('Remarks (optional)')}</>}
+      {canWait(v.status) && <Field label="Release date (optional)" htmlFor={id + 'r'} hint="Empty: the lot waits until somebody releases it."><Input id={id + 'r'} type="date" min={todayISO()} value={v.release || ''} onChange={e => set('release', e.target.value)}/></Field>}
+      {v.status && note(needsRemark(v.status) ? 'Remarks' : 'Remarks (optional)', needsRemark(v.status))}</>}
     {act === 'batch' && <><div className="grid gap-4 sm:grid-cols-2"><Field label="Batch start" htmlFor={id + 's'} required><Input id={id + 's'} type="datetime-local" required max={nowLocalDateTime()} value={v.start} onChange={e => set('start', e.target.value)}/></Field>
       <Field label="Batch end" htmlFor={id + 'e'} required={!!v.running} hint={v.running ? undefined : 'Leave it empty while the batch is running.'}><Input id={id + 'e'} type="datetime-local" required={!!v.running} min={v.start} max={nowLocalDateTime()} value={v.end} onChange={e => set('end', e.target.value)}/></Field></div></>}
     {stage && <><div className="grid gap-4 sm:grid-cols-2"><Field label={stage.fields[0].label} htmlFor={id + 't'} required><Input id={id + 't'} type="datetime-local" required max={nowLocalDateTime()} value={v.time} onChange={e => set('time', e.target.value)}/></Field>
@@ -99,7 +100,7 @@ export function useStepSave(lot, onSaved) {
       if (result.message) toast.info(result.message);
       if (result.planError) toast.error('Saved. The plan was not changed: ' + result.planError);
       const fresh = await plannerRequest('/api/lot?' + new URLSearchParams({ day: lot.day, ref: lot.ref }));
-      void qc.invalidateQueries({ predicate: item => ['work-queue', 'production-stages', 'tracker', 'records', 'dashboard-insights', 'production-live'].includes(item.queryKey[0]) });
+      void qc.invalidateQueries({ predicate: item => ['work-queue', 'production-stages', 'tracker', 'records', 'dashboard-insights', 'production-live', 'planning-overview', 'dashboard-overview', 'unified-orders'].includes(item.queryKey[0]) });
       onSaved?.(fresh.ok ? fresh.lot : null, result);
     } catch (problem) { setError(problem.response ? errorMessage(problem) : problem.message); } finally { working.current = false; setBusy(false); }
   }
@@ -128,7 +129,7 @@ export function StepButtons({ lot, steps, queue = '', onSaved, onAct, all = fals
   const look = main => 'inline-flex min-h-9 items-center rounded-lg px-3 text-sm font-medium ' + (main ? 'bg-primary text-white hover:opacity-90' : 'border border-border hover:border-primary');
   const one = (step, main) => hasForm(step.act, lot) ? <button key={step.act} type="button" title={step.text} className={look(main)} onClick={() => onAct ? onAct(lot, step.act) : setOpen(step.act)}>{BUTTON[step.act]}</button>
     : <ContextLink key={step.act} title={step.text} className={look(main)} to={stepHref(step.act, lot)}>{BUTTON[step.act]}</ContextLink>;
-  return <div className="flex flex-wrap items-center gap-2">{lead && one(lead, true)}{all ? rest.map(step => one(step, false)) : rest.length > 0 && <details className="relative"><summary className="inline-flex min-h-9 cursor-pointer list-none items-center rounded-lg border border-border px-2.5 text-sm hover:border-primary" aria-label={'Other steps of ' + lot.ref}>⋯</summary>
-    <div className="absolute right-0 z-20 mt-1 flex min-w-40 flex-col gap-1 rounded-lg border border-border bg-surface p-2 shadow-lg">{rest.map(step => one(step, false))}</div></details>}
+  return <div className="flex flex-wrap items-center gap-2">{lead && one(lead, true)}{all ? rest.map(step => one(step, false)) : rest.length > 0 && <Dropdown closeOnPick label="⋯" aria-label={'Other steps of ' + lot.ref} className="inline-flex min-h-9 items-center rounded-lg border border-border px-2.5 text-sm hover:border-primary"
+      panel="flex min-w-40 flex-col gap-1 rounded-lg border border-border bg-surface p-2 shadow-lg">{rest.map(step => one(step, false))}</Dropdown>}
     {open && <LotAction lot={lot} act={open} onSaved={onSaved} onClose={() => setOpen('')}/>}</div>;
 }

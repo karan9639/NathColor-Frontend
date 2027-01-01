@@ -1,16 +1,17 @@
+import { loadModule } from './lazy-page.js';
 import { nowLocalDateTime } from './plant-date.js';
 import { formatDate, downloadBlob } from './format.js';
 
 /** Download rows as a formatted Excel file. columns: [{key,label,numeric}] */
 export async function exportRowsToXlsx(rows, columns, name, title = name) {
-    const { buildWorkbook } = await import('./styled-xlsx.js');
+    const { buildWorkbook } = await loadModule(() => import('./styled-xlsx.js'));
     const [stamp, time] = nowLocalDateTime().split('T');
     const bytes = buildWorkbook({ title, sheetName: title, columns, rows,
         subtitle: `${rows.length.toLocaleString('en-IN')} rows · Exported ${formatDate(stamp)} ${time}` });
     downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${name.replace(/[\\/:*?"<>|]+/g, '_')}-${stamp}.xlsx`);
 }
 export async function readWorkbook(file, def) {
-    const reader = await import('./excel-report.worker.js');
+    const reader = await loadModule(() => import('./excel-report.worker.js'));
     return reader.readWorkbook(file, def);
 }
 /** Parse a tab-separated clipboard paste (as copied from Excel) into a 2D string array. */

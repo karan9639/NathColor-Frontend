@@ -9,7 +9,7 @@ import { compactIds } from './issue-plan.jsx';
 import { MoveButton } from './lot-slots.jsx';
 import LotTags from './lot-tags.jsx';
 import { FilterBox } from './filter-box.jsx';
-import { SortBy } from './sort-by.jsx';
+import { NEWEST, OLDEST, SortBy } from './sort-by.jsx';
 
 const SIZE = 100;
 const formatKg = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 });
@@ -53,7 +53,7 @@ export default function LotsView({ useRead, useSettled, canEdit, date, request, 
         <select className="input" aria-label="Shade" value={shade} onChange={event => change({ shade: event.target.value })}><option value="">All shades</option>
           {['WHITE', 'LIGHT', 'MEDIUM', 'DARK', 'BLACK'].map(value => <option key={value}>{value}</option>)}</select>
         {mc && <button type="button" className="chip-btn on" onClick={() => change({ mc: '' })} aria-label={'Remove machine filter ' + mc}>{mc} ×</button>}
-        <SortBy value={sort} keys={['date', 'mc', 'batch', 'cust', 'fabric', 'colour', 'priority', 'stock', 'kg', 'load', 'required']} onChange={value => change({ sort: value })}/>
+        <SortBy value={sort} dated={[OLDEST, NEWEST]} keys={['date', 'mc', 'batch', 'cust', 'fabric', 'colour', 'priority', 'stock', 'kg', 'load', 'required']} onChange={value => change({ sort: value })}/>
       </FilterBox>
       {canEdit && chosen.length > 0 && <div className="row wrap gap8 issue-reasons" role="status"><strong>{chosen.length} selected</strong>
         {approvable.length > 0 && data?.reviewToken && <button type="button" className="btn primary small" onClick={() => forms.onApprove(approvable)}>Approve {approvable.length} without stock</button>}

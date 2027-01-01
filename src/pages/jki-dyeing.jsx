@@ -9,15 +9,16 @@ import resultsStyles from '@/planner/production-results.css?url';
 import plannerStyles from '@/planner/views.css?url';
 import workspaceStyles from '@/planner/workspace.css?url';
 import exceptionStyles from '@/planner/exceptions.css?url';
+import floatingStyles from '@/components/ui/floating.css?url';
 import { Component } from 'react';
-import { isLoadError } from '@/utils/lazy-page';
+import { inspect } from '@/utils/lazy-page';
 
 class PlannerBoundary extends Component {
   state = {failed:false};
-  static getDerivedStateFromError(error){return {failed:true,stale:isLoadError(error)};}
+  static getDerivedStateFromError(){return {failed:true};}
   componentDidCatch(error,info){console.error('[planner]',this.props.path,error,info?.componentStack);}
   componentDidUpdate(prev){if(this.state.failed && prev.path!==this.props.path)this.setState({failed:false});}
-  render(){return this.state.failed?<div className="card pad" role="alert"><h2>Unable to display this planner section</h2><p>Your saved production data is unchanged.</p><button className="btn primary" onClick={()=>this.state.stale?window.location.reload():this.setState({failed:false})}>Retry</button></div>:this.props.children;}
+  render(){return this.state.failed?<div className="card pad" role="alert"><h2>Unable to display this planner section</h2><p>Your saved production data is unchanged.</p><button className="btn primary" onClick={()=>this.setState({failed:false})}>Retry</button></div>:this.props.children;}
 }
 
 /** React owns all planner views. Shadow DOM isolates the migrated stylesheet only;
@@ -40,10 +41,12 @@ export default function JkiDyeingPage({page,embedded=false}) {
     let root = shadow.querySelector('.planner-root');
     if (!root) {
       // Let the browser cache the shadow styles independently of the planner runtime.
-      const styles = [plannerStyles, workspaceStyles, exceptionStyles, resultsStyles].map(href=>{
+      const styles = [plannerStyles, workspaceStyles, exceptionStyles, resultsStyles, floatingStyles].map(href=>{
         const link=document.createElement('link');
         link.rel='stylesheet';
         link.href=href;
+        // Once more after a failure, with a fresh copy of the file.
+        link.onerror=()=>{link.onerror=null;setTimeout(()=>void inspect(link.href).then(()=>link.isConnected&&link.replaceWith(link.cloneNode())),1000);};
         return link;
       });
       root = document.createElement('div');

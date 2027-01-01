@@ -21,6 +21,12 @@ export function userFromLoginResponse(response) {
         permissions: Array.isArray(foundUser.permissions) ? foundUser.permissions : [],
         stations: Array.isArray(foundUser.stations) ? foundUser.stations : [],
         operator: !!foundUser.operator,
+        // Configurable roles: access is the whole list of a limited account, null for an account with department roles.
+        access: Array.isArray(foundUser.access) ? foundUser.access : null,
+        extra: Array.isArray(foundUser.extra) ? foundUser.extra : [],
+        corrects: Array.isArray(foundUser.corrects) ? foundUser.corrects : null,
+        customRoles: Array.isArray(foundUser.customRoles) ? foundUser.customRoles : [],
+        duties: Array.isArray(foundUser.duties) ? foundUser.duties : [],
         mustChangePassword: !!foundUser.mustChangePassword,
         requiresTrustedDevice: !!foundUser.requiresTrustedDevice,
         role: String(foundUser.role ?? '').trim().toLowerCase(),

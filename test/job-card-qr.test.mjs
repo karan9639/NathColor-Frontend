@@ -10,3 +10,9 @@ test('a scanned code gives its Job Card, lot or Manual Lot No.', () => {
 test('other text is not sent anywhere', () => {
   for (const raw of ['', 'hello', '2026/12/30', 'javascript:alert(1)', 'https://x.test/?q=150451', '{"a":1}', 'WIFI:S:shop;P:secret;;']) assert.equal(parseJobCardQr(raw), null, raw);
 });
+
+test('the rejected part of a lot keeps its own ref; text behind a ref is never part of it', () => {
+  assert.equal(parseJobCardQr('1812-J-1-B2-R'), '1812-J-1-B2-R');
+  assert.equal(parseJobCardQr('Lot 1812-J-1-B2-R2, re-dye'), '1812-J-1-B2-R2');
+  assert.equal(parseJobCardQr('Lot 1812-J-1-B2-RED'), '1812-J-1-B2');
+});

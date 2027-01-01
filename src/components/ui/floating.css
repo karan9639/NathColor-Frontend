@@ -1,0 +1,4 @@
+/* Every dropdown panel (utils/floating.js places it). Loaded by the pages and by the planner's shadow root. */
+.floating { position: fixed; inset: auto; z-index: 1000; margin: 0; box-sizing: border-box; color: inherit; max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; visibility: hidden; }
+.floating.is-placed { visibility: visible; }
+@media print { .floating { display: none; } }

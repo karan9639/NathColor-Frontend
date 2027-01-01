@@ -1,3 +1,4 @@
+import { loadModule } from './lazy-page.js';
 import { parseERPFile } from './erp-file-parser.js';
 import { readWorkbook } from './spreadsheet.js';
 
@@ -8,7 +9,7 @@ export async function parseExcelReport(file, def, signal) {
     if (typeof Worker === 'undefined') return local();
     let worker;
     try {
-        const { default: WorkbookWorker } = await import('./excel-report.worker.js?worker');
+        const { default: WorkbookWorker } = await loadModule(() => import('./excel-report.worker.js?worker'));
         signal.throwIfAborted();
         worker = new WorkbookWorker();
     } catch (error) {

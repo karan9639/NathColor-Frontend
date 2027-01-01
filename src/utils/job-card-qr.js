@@ -1,7 +1,7 @@
 // The production identities a scanned code can hold: a Job Card number, a lot ref of the planner or a Manual Lot No.
 // Only text of these forms is ever sent to the API; the server decides which lots it belongs to.
 const NUMBER = /^\d{1,20}$/;
-const LOT_REF = /\d{4}-[A-Z]{1,4}-?\d{1,3}-B\d{1,3}/i; // the planner's own lot, e.g. 1812-J-1-B2
+const LOT_REF = /\d{4}-[A-Z]{1,4}-?\d{1,3}-B\d{1,3}(?:-R\d{0,2}(?![A-Z\d]))?/i; // the planner's own lot, e.g. 1812-J-1-B2; -R = its rejected part, dyed again
 const MANUAL_LOT = /\b[A-Z]{0,4}\d{3,5}\s*[/\\]\s*(?:\d{1,6}(?:\s*\+\s*\d{1,3})*|[A-Z]{1,12})(?![\d/\\])(?:\s*\(\s*\d{1,3}\s*\))?/i; // e.g. 4409/5 (3), RP2026/0145
 const whole = (pattern) => new RegExp('^(?:' + pattern.source + ')$', 'i');
 const CARD_KEY = /^(?:job[\s_-]*card(?:[\s_-]*(?:no\.?|number|#))?|djc(?:[\s_-]*no\.?)?|jc(?:[\s_-]*no\.?)?|card(?:[\s_-]*no\.?)?)$/i;
@@ -46,5 +46,15 @@ export function qrIdentities(payload) {
   // Values without names: only a number that can be a Job Card number, never a date, weight or short count.
   for (const part of raw.split(/[|;,\n\r\t]+/)) if (/^\s*\d{5,8}\s*$/.test(part)) add(part);
   return found.slice(0, 6);
+}
+/** What a USB reader typed behind the text a field still held. */
+export function readBehind(raw, before) {
+  const own = before && raw.startsWith(before) ? raw.slice(before.length) : '';
+  return qrIdentities(own).length ? own : raw;
+}
+/** The order of an order label. Stations do not accept it: an order number must never be taken for a Job Card number. */
+export function orderOfQr(payload) {
+  const id = /^https?:\/\/[^/]+\/orders\/detail\/([^/?#]{1,120})$/i.exec(String(payload ?? '').trim())?.[1];
+  try { return id ? decodeURIComponent(id) : ''; } catch { return ''; }
 }
 export const parseJobCardQr = (payload) => qrIdentities(payload)[0] ?? null;

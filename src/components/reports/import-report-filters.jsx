@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { RefreshCw, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/field';
 import { importQueryParams } from '@/utils/import-read-models';
@@ -9,7 +9,7 @@ import { todayISO } from '@/utils/plant-date';
 const INITIAL = { mode: 'latest', date: '', fromDate: '', toDate: '', search: '' };
 
 /** Shared, responsive date/search controls for the existing import-backed views. */
-export function ImportReportFilters({ kind, onApply, onRefresh, loading = false, pageSize = 50 }) {
+export function ImportReportFilters({ kind, onApply, loading = false, pageSize = 50 }) {
     const max = kind === 'dyeing' ? undefined : todayISO();
     const [draft, setDraft] = useState(INITIAL);
     const [validation, setValidation] = useState('');
@@ -51,7 +51,6 @@ export function ImportReportFilters({ kind, onApply, onRefresh, loading = false,
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={loading}><Search aria-hidden="true"/> Apply</Button>
           <Button type="button" variant="outline" onClick={reset} disabled={loading}>Reset</Button>
-          <Button type="button" variant="outline" onClick={onRefresh} loading={loading}><RefreshCw aria-hidden="true"/> Refresh</Button>
         </div>
       </div>
       {validation && <p role="alert" className="mt-2 text-sm text-danger">{validation}</p>}

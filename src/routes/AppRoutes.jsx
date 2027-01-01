@@ -30,10 +30,9 @@ const Unit3POPlannerPage = lazy(() => import('@/pages/unit3/po-planner'));
 const RecordsPage = lazy(() => import('@/pages/production/records'));
 const ReportPages = lazy(() => import('@/pages/reports'));
 const ImportsRouter = lazy(() => import('@/pages/imports'));
-const GsmPage = lazy(() => import('@/pages/tools/gsm'));
+const ToolsPage = lazy(() => import('@/pages/tools/calculators'));
 const QrPage = lazy(() => import('@/pages/tools/qr'));
 const FabricMappingPage = lazy(() => import('@/pages/tools/fabric-mapping'));
-const RefreshCachePage = lazy(() => import('@/pages/tools/refresh-cache'));
 const UnifiedOrders = lazy(() => import('@/pages/unified-orders'));
 const JobCardDetail = lazy(() => import('@/pages/job-card-detail'));
 const ChangePassword = lazy(() => import('@/pages/change-password'));
@@ -122,7 +121,7 @@ export function App() {
           <Route path="dispatch" element={<Guard><SourceReport kind="dispatch" title="Dispatch"/></Guard>}/>
           <Route path="production" element={<RouteAlias to="/production/work"/>}/>
           <Route path="production/work" element={<Guard><WorkPage /></Guard>}/>
-          <Route path="tools" element={<RouteAlias to="/tools/gsm"/>}/>
+          <Route path="tools" element={<Guard><ToolsPage /></Guard>}/>
           <Route path="administration" element={<Guard><Administration /></Guard>}/>
           <Route path="reports" element={<Guard><ReportCatalogue /></Guard>}/>
           {['master-data','production/stages'].map(path => <Route key={path} path={path} element={<Guard><WorkspaceIndex /></Guard>}/>)}
@@ -163,10 +162,10 @@ export function App() {
           <Route path="imports/knitting-completion" element={<RouteAlias to="/imports/knitting-po-planning"/>}/>
           {['jobwork','colours'].map(kind => <Route key={kind} path={`imports/${kind}`} element={<Guard><PendencyUpload key={kind} kind={kind}/></Guard>}/>)}
           <Route path="imports/:kind" element={<Guard><ImportsRouter /></Guard>}/>
-          <Route path="tools/gsm" element={<Guard><GsmPage /></Guard>}/>
+          <Route path="tools/gsm" element={<RouteAlias to="/tools"/>}/>
           <Route path="tools/qr" element={<Guard><QrPage /></Guard>}/>
           <Route path="tools/fabric-mapping" element={<Guard><FabricMappingPage /></Guard>}/>
-          <Route path="tools/refresh-cache" element={<Guard><RefreshCachePage /></Guard>}/>
+          <Route path="tools/refresh-cache" element={<RouteAlias to="/tools"/>}/>
           <Route path="*" element={<EmptyState title="Page not found" description="The page you are looking for does not exist."/>}/>
         </Route>
       </Routes>

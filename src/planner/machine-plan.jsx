@@ -10,6 +10,7 @@ import { MACHINE_PANELS, plannerHref } from './navigation.js';
 import { MoreMenu } from './menu.jsx';
 import { MoveLot, Reasons } from './lot-slots.jsx';
 import LotTags from './lot-tags.jsx';
+import { LOT_CLOSING } from '@/constants/closing-status';
 import FillResult from './fill-result.jsx';
 import { WorkExcel } from './work-excel.jsx';
 import UndoIssue from './undo-issue.jsx';
@@ -18,7 +19,7 @@ const whole = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }), one 
 const kg = value => value == null ? '—' : one.format(value) + ' KG', percent = value => value == null ? '—' : Math.round(value * 100) + '%';
 export const PLAN_FILTERS = [['', 'All', 'scheduled'], ['ready', 'Ready', 'ready'], ['approved', 'Approved', 'approved'], ['action', 'Action required', 'action'], ['short', 'Stock short', 'short'], ['unmapped', 'Not in stock report', 'unmapped'], ['empty', 'Empty', 'empty'], ['held', 'Held', 'held']];
 const BY_STOCK = { short: 'short', unmapped: 'unlisted' };
-export const ISSUED_FILTERS = [['', 'All', 'scheduled'], ['done', 'Done', 'done'], ['part', 'Part Done', 'part'], ['notdone', 'Not Done', 'notdone'], ['hold', 'Hold', 'held'], ['blank', 'Blank', 'blank']];
+export const ISSUED_FILTERS = [['', 'All', 'scheduled'], ...LOT_CLOSING.map(({ key, word }) => [key, word, key]), ['blank', 'Blank', 'blank']];
 
 // Does one batch belong to the chosen status and search? Text matches any part of an order, lot, card, customer, fabric, colour or machine.
 export function batchMatches(cell, machine, { show = '', q = '' }) {
@@ -88,9 +89,9 @@ function Arrangement({ day, request, upload, date, onClose }) {
 }
 
 // The head of Machine Plan. `controls` = date navigation; `filter` = {show, q}
-export function MachineToolbar({ day, summary, issueDay, draftOnly, canEdit, canRelease, request, date, refresh, filter, setFilter, controls, more = [], openLot, notes, reports, panel, openPanel, upload, canAdd, planReport }) {
+export function MachineToolbar({ day, summary, issueDay, draftOnly, canEdit, canApprove = true, canRelease, request, date, refresh, filter, setFilter, controls, more = [], openLot, notes, reports, panel, openPanel, upload, canAdd, planReport }) {
   const [open, setOpen] = useState(''), [busy, setBusy] = useState(''), [fill, setFill] = useState(null), [error, setError] = useState(''), running = useRef(false);
-  const issued = summary?.issuedDay, filters = issued ? ISSUED_FILTERS : PLAN_FILTERS, editable = canEdit && !issued && !draftOnly, [text, setText] = useState(filter.q);
+  const issued = summary?.issuedDay, filters = issued ? ISSUED_FILTERS : PLAN_FILTERS, editable = canEdit && canApprove && !issued && !draftOnly, [text, setText] = useState(filter.q);
   useEffect(() => { setText(filter.q); }, [filter.q]);
   useEffect(() => { if (text === filter.q) return undefined; const timer = setTimeout(() => setFilter({ q: text }), 200); return () => clearTimeout(timer); }, [text]);
   useEffect(() => { setFill(null); setError(''); }, [day]);
@@ -121,8 +122,8 @@ export function MachineToolbar({ day, summary, issueDay, draftOnly, canEdit, can
         <div className="row wrap gap8">
           {editable && <button type="button" className="btn outline small" disabled={!!busy} onClick={refreshPlan}>{busy === 'plan' ? 'Refreshing…' : 'Refresh Plan'}</button>}
           {editable && <button type="button" className="btn outline small" disabled={!!busy} onClick={autoFill}>{busy === 'fill' ? 'Filling batches…' : 'Auto Fill Batches'}</button>}
-          {issued && canEdit && canAdd && summary.empty > 0 && <button type="button" className="btn outline small" aria-haspopup="dialog" onClick={() => setOpen('fill')}>Add lots</button>}
-          {issued && canEdit && <button type="button" className="btn outline small" aria-haspopup="dialog" onClick={() => setOpen('undo')}>Undo Issue</button>}
+          {issued && canEdit && canApprove && canAdd && summary.empty > 0 && <button type="button" className="btn outline small" aria-haspopup="dialog" onClick={() => setOpen('fill')}>Add lots</button>}
+          {issued && canEdit && canApprove && <button type="button" className="btn outline small" aria-haspopup="dialog" onClick={() => setOpen('undo')}>Undo Issue</button>}
           {issued && <ContextLink className="btn outline small" to={plannerHref('closings/' + day)}>Closing</ContextLink>}
           {!issued && <button type="button" className="btn outline small" aria-haspopup="dialog" onClick={() => setOpen('u3')}>U‑3 material</button>}
           {!draftOnly && !issued && (!panel || panel === 'calendar') && <WorkExcel kind="machineplan" dates from={new Date((day - 25569) * 864e5).toISOString().slice(0, 10)} report button="btn outline small" canEdit={canEdit && !!upload} upload={upload} onSaved={refresh}>{planReport && <div><a href="/api/export/plan.xlsx" download>Complete plan, all sheets</a></div>}</WorkExcel>}

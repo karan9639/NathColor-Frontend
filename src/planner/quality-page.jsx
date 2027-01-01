@@ -1,3 +1,4 @@
+import { ScanButton } from '@/components/production/scan-button';
 import { WorkExcel, sendWorkbook } from './work-excel.jsx';
 import { ProductionResults } from "./production-results.jsx";
 import { newRequestId } from '../utils/request-id.js';
@@ -71,6 +72,7 @@ export function QualityPage({ user }) {
       run(async () => { setReview(null); await load(order.trim()); });
     }}>
       <label>Order ID <input className="input" placeholder="Order, lot or Job Card" value={order} onChange={event => {setOrder(event.target.value);setReview(null);select(null);}} readOnly={busy} required maxLength={160}/></label>
+      <ScanButton className="btn outline" onScan={number => { setOrder(number); setReview(null); select(null); run(() => load(number)); }}/>
       <button type="submit" className="btn primary" disabled={busy}>Find order</button>
     </form>
     {!review && <ProductionResults query={order} scope="quality" onSelect={oid=>{

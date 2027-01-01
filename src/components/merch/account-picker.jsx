@@ -26,6 +26,7 @@ export default function AccountPicker({
   retry,
   disabled,
   onAdd,
+  manage,
   className,
 }) {
   const [open, setOpen] = useState(false);
@@ -271,6 +272,19 @@ export default function AccountPicker({
                 Clear all
               </Button>
             </div>
+          )}
+          {manage && (
+            <button
+              type="button"
+              className="mt-1 flex min-h-9 items-center gap-2 border-t border-border px-2 pt-1 text-left text-sm text-primary hover:underline"
+              onClick={() => {
+                toggle(false);
+                manage();
+              }}
+            >
+              <UserPlus aria-hidden className="size-4" />
+              Assign customers
+            </button>
           )}
         </Popover.Content>
       </Popover.Portal>

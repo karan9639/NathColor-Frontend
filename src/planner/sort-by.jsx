@@ -1,10 +1,12 @@
 // The sort order of a list. It is kept in the address, and the Excel of the list follows it.
+// dated: the orders by date that a list offers beside its usual one
+export const OLDEST = ['oldest', 'Oldest first'], NEWEST = ['newest', 'Newest first'];
 const NAMES = { date: 'Date', mc: 'Machine', batch: 'Batch', cust: 'Customer', fabric: 'Fabric', colour: 'Colour', lot: 'Manual Lot No.', order: 'Order ID', priority: 'Priority', stock: 'Stock readiness', kg: 'Planned KG', load: 'Machine load', dyed: 'Actual KG', dyedOn: 'Dyeing date', required: 'Delivery deadline', status: 'Status' };
 
-export function SortBy({ value = '', keys, onChange, names = {}, first = 'Usual order', className = 'input' }) {
+export function SortBy({ value = '', keys, onChange, names = {}, first = 'Usual order', dated = [], className = 'input' }) {
   const down = value.startsWith('-'), key = value.replace(/^-/, '');
-  return <span className="row gap4"><select className={className} aria-label="Sort by" value={key} onChange={event => onChange(event.target.value)}><option value="">{first}</option>{keys.map(name => <option key={name} value={name}>{'Sort: ' + (names[name] || NAMES[name])}</option>)}</select>
-    {key && <button type="button" className="btn outline small" aria-label={down ? 'Descending. Change to ascending' : 'Ascending. Change to descending'} title={down ? 'Descending' : 'Ascending'} onClick={() => onChange((down ? '' : '-') + key)}>{down ? '↓' : '↑'}</button>}</span>;
+  return <span className="row gap4"><select className={className} aria-label="Sort by" value={key} onChange={event => onChange(event.target.value)}><option value="">{first}</option>{dated.map(([name, text]) => <option key={name} value={name}>{text}</option>)}{keys.map(name => <option key={name} value={name}>{'Sort: ' + (names[name] || NAMES[name])}</option>)}</select>
+    {key && !dated.some(([name]) => name === key) && <button type="button" className="btn outline small" aria-label={down ? 'Descending. Change to ascending' : 'Ascending. Change to descending'} title={down ? 'Descending' : 'Ascending'} onClick={() => onChange((down ? '' : '-') + key)}>{down ? '↓' : '↑'}</button>}</span>;
 }
 
 // What a table cell shows, as a value to sort by: a date, a number or text.

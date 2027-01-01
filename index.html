@@ -10,7 +10,11 @@
     <link rel="apple-touch-icon" href="/brand/jasmine-mark.svg" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Shown only when the application itself could not be loaded. React replaces it. -->
+      <style>@keyframes start-help { to { visibility: visible } } .start-help { visibility: hidden; animation: start-help 0s 8s forwards; font: 16px/1.5 system-ui, sans-serif; max-width: 26rem; margin: 20vh auto 0; padding: 0 1rem; text-align: center }</style>
+      <p class="start-help">NathColor+ is still loading. Check the connection, then <a href="">load the page again</a>. You stay signed in.</p>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

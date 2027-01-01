@@ -48,13 +48,16 @@ test('a batch is found by its state and by any part of its identity', () => {
   assert.ok(found('63')); assert.ok(found('442')); assert.ok(found('moch white')); assert.ok(found('', 'action'));
   assert.ok(!found('', 'ready')); assert.ok(!found('ZZ'));
   assert.ok(found('', 'empty', { kind: 'free', state: 'empty' })); assert.ok(!found('1', '', { kind: 'free', state: 'empty' }));
-  assert.ok(found('', 'blank', { ...lot, state: 'issued', closing: 'blank' })); assert.ok(!found('', 'notdone', { ...lot, state: 'issued', closing: 'blank' }));
+  assert.ok(found('', 'blank', { ...lot, state: 'issued', closing: 'blank' })); assert.ok(!found('', 'hold', { ...lot, state: 'issued', closing: 'blank' }));
 });
 
-test('a closing that nobody recorded is blank, never Not Done', () => {
-  const state = (entry, more) => lists.closingStatus({ entry, ...more });
-  assert.equal(state(null), 'blank'); assert.equal(state({ status: 'Done' }), 'done'); assert.equal(state({ status: 'Part done' }), 'part');
-  assert.equal(state({ status: 'Not done', reason: 'Greige not ready' }), 'notdone'); assert.equal(state({ status: 'Not done', reason: 'Hold' }), 'hold'); assert.equal(state(null, { planningHold: 'x' }), 'hold');
+test('one list of closing statuses: no Not Done, CLOSED for one order only, blank when nobody recorded one', async () => {
+  const c = await vite.ssrLoadModule('/src/constants/closing-status.js');
+  assert.deepEqual(c.CLOSING.map(x => x.word), ['DONE', 'PART DONE', 'HOLD', 'GREIGE NOT READY', 'LAB DIP NOT OK', 'SHADE NOT OK – RE DYE', 'OTHER REASON', 'CLOSED']);
+  assert.ok(!c.LOT_CLOSING.some(x => x.key === 'closed')); assert.ok(c.CLOSING.every(x => x.effect));
+  assert.deepEqual([c.closingState({}), c.closingState({ planningHold: 'x' }), c.closingState({ closingKey: 'greige', planningHold: 'x' })], ['blank', 'blank', 'greige']);
+  assert.deepEqual([c.closingFilter('notdone'), c.closingFilter('shade')], ['', 'shade'], 'a link of an earlier version shows all lots');
+  assert.deepEqual(machine.ISSUED_FILTERS.map(x => x[0]), ['', ...c.LOT_CLOSING.map(x => x.key), 'blank']);
 });
 
 test('the dashboard periods are whole calendar days', () => {

@@ -2,6 +2,7 @@ import { ALL_NAV_ITEMS, IMPORT_SECTIONS, SOURCE_REPORTS, importHref, sourceHref,
 import { reportCatalogue } from './report-catalogue.js';
 import { JOBWORK_PATH, PLANNER_BASE, dyeingRequirementHref, plannerDestination, plannerHref } from '../planner/navigation.js';
 import { canAccess } from './permissions.js';
+import { mayOpen } from './access.js';
 
 const metadata = {
   '/': ['Factory dashboard','home overview kpi'],
@@ -24,7 +25,8 @@ const metadata = {
   [plannerHref('rules?tab=classes')]: ['Kind of work, dye colour and planning of every order','classification domestic brands customer market dye process white base printing swatch already dyed'],
   '/account/password': ['Change your password or PIN and set up another browser','password pin account profile browser setup'],
   '/account/contact': ['Manage email, mobile verification and communication preferences','profile contact phone mobile verification email sms whatsapp'],
-  '/tools/refresh-cache': ['Refresh operational data and cached reads','refresh cache'],
+  '/tools': ['Fabric, dyeing, yarn and costing calculators with unit conversions','gsm calculator converter kg to mtr metre sqm width roll weight liquor ratio dosage denier tex count shrinkage costing'],
+  '/tools/qr': ['QR labels for job cards, lots and orders, one or many','qr code label print sticker bulk'],
   [plannerHref('machines')]: ['Machine master, downtime and verified profiles','machine master jet stenter capacity profile'],
   [plannerHref('machine')]: ['When and where every lot is dyed','machine slot batch scheduling capacity'],
   [plannerHref('lots')]: ['Every planned lot with its stock state','pending lots unassigned held short future lots'],
@@ -52,7 +54,6 @@ const canonical = path => {
   if (path===PLANNER_BASE) return plannerHref('machine');
   if (path==='/production') return '/production/work';
   if (path==='/inventory') return '/stock/greige';
-  if (path==='/tools') return '/tools/gsm';
   if (path.startsWith(PLANNER_BASE+'/')) return plannerDestination(path.slice(PLANNER_BASE.length+1));
   return path;
 };
@@ -123,6 +124,6 @@ function rank(entry, query) {
 export function searchDestinations(term, user, entries=searchRegistry) {
   const query=searchText(term);
   if(!query) return [];
-  return entries.filter(entry=>!entry.access||canAccess(entry.access,user)).map(entry=>[entry,rank(entry,query)])
+  return entries.filter(entry=>mayOpen(entry.path,user)&&(!entry.access||canAccess(entry.access,user))).map(entry=>[entry,rank(entry,query)])
     .filter(([,score])=>score).sort(([a,x],[b,y])=>y-x||a.title.localeCompare(b.title)).map(([entry])=>entry);
 }

@@ -8,7 +8,7 @@ import { ContextLink } from '@/components/ui/workspace-navigation';
 import { orderHref, jobCardHref } from '@/constants/navigation';
 import { plannerRequest } from '@/services/http/http-errors';
 import { formatDate } from '@/utils/format';
-import { watchChanges } from '@/services/live-connection';
+import { watchSettled } from '@/services/live-connection';
 import { StepButtons } from './lot-action.jsx';
 import { Input } from '@/components/ui/field';
 
@@ -24,7 +24,7 @@ export function useLot(day, ref) {
     let live = true;
     const read = () => plannerRequest('/api/lot?' + new URLSearchParams({ day, ref })).then(result => { if (live) setState({ key, result }); });
     read();
-    const stop = watchChanges(read);
+    const stop = watchSettled(read);
     return () => { live = false; stop(); };
   }, [key, turn]);
   return state.key === key && state.result ? { ...state.result, reload: () => setTurn(n => n + 1) } : null;
@@ -59,11 +59,11 @@ export function LotRecord({ lot, onSaved }) {
       <Fact label="Planned / issued date">{formatDate(dates.plan)}</Fact><Fact label="Dyed on">{dates.dyed && formatDate(dates.dyed)}</Fact>
       <Fact label="Planned">{kg(quantity.planned)}</Fact><Fact label="Dyed">{kg(quantity.dyed)}</Fact><Fact label="Balance">{kg(quantity.balance)}</Fact>
       <Fact label="Finished">{[quantity.metres != null && number.format(quantity.metres) + ' m', dates.finished && formatDate(dates.finished)].filter(Boolean).join(' · ')}</Fact>
-      <Fact label="Closing">{[closing.label, closing.reason].filter(Boolean).join(' · ')}</Fact>{closing.remarks && <Fact label="Remarks">{closing.remarks}</Fact>}
+      <Fact label="Closing">{closing.label}</Fact>{closing.remarks && <Fact label="Remarks">{closing.remarks}</Fact>}
     </dl>
     <LotNumbers lot={lot} onSaved={onSaved}/>
     <div className="grid gap-4 sm:grid-cols-2">
-      <section><h3 className="font-semibold">Orders</h3><ul className="mt-1 space-y-1">{lot.orders.map((order, n) => <li key={order.orderId + n}><ContextLink className="text-primary hover:underline" to={orderHref(order.orderId)}>{order.orderId}</ContextLink>{order.kg > 0 && ' · ' + kg(order.kg)}</li>)}</ul>
+      <section><h3 className="font-semibold">Orders</h3><ul className="mt-1 space-y-1">{lot.orders.map((order, n) => <li key={order.orderId + n}><ContextLink className="text-primary hover:underline" to={orderHref(order.orderId)}>{order.orderId}</ContextLink>{order.kg > 0 && ' · ' + kg(order.kg)}{order.closing && ' · ' + order.closing}</li>)}</ul>
         {(lot.jobCards?.length > 0 || lot.manualCard) && <><h3 className="mt-3 font-semibold">Job Cards</h3><p className="flex flex-wrap gap-x-3">{lot.manualCard && <span>{lot.manualCard} <span className="text-muted-foreground">(manual)</span></span>}{lot.jobCards.map(card => <ContextLink key={card} className="text-primary hover:underline" to={jobCardHref(card)}>{card}</ContextLink>)}</p></>}</section>
       <section><h3 className="font-semibold">Timeline</h3>{lot.events.length ? <ol className="mt-1 space-y-1.5">{lot.events.map((event, n) => <li key={n}><span className="font-medium">{event.label || event.stage}</span>{event.machine && ' · ' + event.machine}{event.remarks && ' · ' + event.remarks}<span className="block text-xs text-muted-foreground">{event.at && formatDate(event.at, !event.dateOnly)}</span></li>)}</ol> : <p className="mt-1 text-muted-foreground">No event is recorded yet.</p>}</section>
     </div>

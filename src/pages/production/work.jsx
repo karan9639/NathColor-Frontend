@@ -1,5 +1,6 @@
 // Production starts here: what each department has to do now. A lot shows its state and its next step, and the step is
 // recorded in the same row. The department screens stay for the detailed work.
+import { ScanButton } from '@/components/production/scan-button';
 import { Fragment, useEffect, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
@@ -10,13 +11,12 @@ import { useUrlSearch } from '@/hooks/use-workspace-query';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/field';
 import { EmptyState, ErrorState, LoadingState, PageHeader, Panel } from '@/components/ui/panel';
-import { SortBy } from '@/planner/sort-by';
+import { NEWEST, OLDEST, SortBy } from '@/planner/sort-by';
 import { WorkExcel } from '@/planner/work-excel';
 import { LotAction, StepButtons } from '@/planner/lot-action';
 import { LotLink } from '@/planner/lot-detail';
 import { plannerHttp, errorMessage } from '@/services/http/client';
 import { plannerRequest } from '@/services/http/http-errors';
-import { watchChanges } from '@/services/live-connection';
 import { cn, formatDate, formatNumber, todayISO } from '@/utils/format';
 
 // Every department has its own workbook; All work downloads one for all of them.
@@ -55,7 +55,6 @@ export default function WorkPage() {
   const wanted = queue === 'every' ? '' : queue, key = filters + '|' + wanted;
   const read = useQuery({ queryKey: ['work-queue', key, page], placeholderData: keepPreviousData, staleTime: 15_000, refetchInterval: 60_000,
     queryFn: async ({ signal }) => (await plannerHttp.get('/work-queue?' + new URLSearchParams([...filters, ['queue', wanted], ['choices', '1'], ['limit', SIZE], ['offset', (page - 1) * SIZE]]), { signal })).data });
-  useEffect(() => watchChanges(() => void read.refetch()), [read.refetch]);
   useEffect(() => setPicked(new Map()), [key]);
   const data = read.data, pages = Math.max(1, Math.ceil((data?.total || 0) / SIZE)), choose = values => update({ page: null, ...values });
   const bulk = { lotmaking: ['made', 'Mark made'], labdip: ['labok', 'Mark lab dip OK'] }[wanted], canPick = PICK.has(wanted) && data?.rows.some(lot => lot.steps.some(step => step.queue === wanted && step.can));
@@ -73,12 +72,12 @@ export default function WorkPage() {
   if (wanted) excel.set('queue', wanted);
   if (picked.size) excel.set('lots', [...picked.keys()].join(','));
   return <>
-    <PageHeader title="Work to do" description="Every open lot with its next step. Record the step here, or open the lot for its full history."/>
+    <PageHeader title="Work to do"/>
     <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Department">{[['', 'All work'], ...(data?.queues || [])].map(([id, label]) => { const on = wanted === id; return <button key={id} type="button" aria-pressed={on} ref={on ? node => { if (node) node.parentNode.scrollLeft = node.offsetLeft - node.parentNode.offsetLeft - 60; } : undefined} onClick={() => choose({ queue: id || (own ? 'every' : null) })}
       className={cn('flex min-h-11 shrink-0 items-center gap-2 rounded-lg border px-3.5 text-sm font-medium', on ? 'border-primary bg-primary-soft text-primary' : 'border-border bg-surface hover:border-primary')}>{label}<span className="tabular-nums font-semibold">{data ? formatNumber(data.counts[id || 'all']) : '—'}</span></button>; })}</div>
     <Panel>
-      <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
-        <div className="relative min-w-52 flex-1"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true"/><Input type="search" className="pl-9" aria-label="Search the work" placeholder="Lot, order, Job Card, customer, fabric, colour" value={search.draft} onChange={event => search.setDraft(event.target.value)}/></div>
+      <div className="grid grid-cols-2 items-center gap-2 border-b border-border p-3 sm:flex sm:flex-wrap max-sm:[&>*]:w-full max-sm:[&>*]:max-w-none">
+        <div className="flex min-w-60 flex-1 gap-2 max-sm:col-span-2"><div className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true"/><Input type="search" className="pl-9" aria-label="Search the work" placeholder="Lot, order, Job Card, customer, fabric, colour" value={search.draft} onChange={event => search.setDraft(event.target.value)}/></div><ScanButton onScan={search.setDraft}/></div>
         <Select aria-label="Dates" className="w-auto" value={when} onChange={event => choose({ when: event.target.value === 'week' ? null : event.target.value, from: null, to: null })}>{DATES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</Select>
         {['date', 'range'].includes(when) && <Input type="date" className="w-auto" aria-label={when === 'date' ? 'Date' : 'From'} value={params.get('from') || ''} onChange={event => choose({ from: event.target.value })}/>}
         {when === 'range' && <Input type="date" className="w-auto" aria-label="To" value={params.get('to') || ''} onChange={event => choose({ to: event.target.value })}/>}
@@ -86,7 +85,7 @@ export default function WorkPage() {
         <Select aria-label="Customer" className="w-auto max-w-44" value={params.get('cust') || ''} onChange={event => choose({ cust: event.target.value })}><option value="">All customers</option>{(data?.choices?.customers || []).map(name => <option key={name}>{name}</option>)}</Select>
         <Select aria-label="Status" className="w-auto max-w-52" value={params.get('state') || ''} onChange={event => choose({ state: event.target.value })}><option value="">All statuses</option>
           <optgroup label="By date">{(data?.periods || []).map(({ id, label, n }) => <option key={id} value={id}>{label} ({n})</option>)}</optgroup><optgroup label="Production status">{(data?.statuses || []).map(({ id, label, n }) => <option key={id} value={id}>{label} ({n})</option>)}</optgroup></Select>
-        <SortBy className="h-10 rounded-lg border border-border bg-surface px-2 text-sm" value={params.get('sort') || ''} first="Oldest first" keys={['mc', 'cust', 'fabric', 'colour', 'kg', 'status']} names={{ kg: 'KG', status: 'Next step' }} onChange={sort => choose({ sort })}/>
+        <SortBy className="nc-control nc-select h-10 rounded-lg bg-surface px-3 pr-9 text-sm" value={params.get('sort') || ''} dated={[OLDEST, NEWEST]} keys={['mc', 'cust', 'fabric', 'colour', 'kg', 'status']} names={{ kg: 'KG', status: 'Next step' }} onChange={sort => choose({ sort })}/>
         {data?.excel && <WorkExcel canEdit button="inline-flex h-10 items-center whitespace-nowrap rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:border-primary" kind={KIND(wanted)} filters={excel} report upload={upload} onSaved={read.refetch} picked={picked.size}/>}
       </div>
       {picked.size > 0 && <div className="flex flex-wrap items-center gap-3 border-b border-border bg-primary-soft px-4 py-2 text-sm"><strong>{picked.size} selected</strong>{bulk && <Button size="sm" loading={busy} onClick={saveMany}>{bulk[1]}</Button>}<Button size="sm" variant="ghost" onClick={() => setPicked(new Map())}>Clear</Button></div>}

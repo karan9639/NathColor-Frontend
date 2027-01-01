@@ -1,3 +1,4 @@
+import { ScanButton } from '@/components/production/scan-button';
 import { useEntryRecord } from '@/hooks/use-entry-state';
 import {useOwners} from '@/components/merch/scope';
 import { useEffect, useMemo, useState } from 'react';
@@ -6,6 +7,7 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { DataTable } from '@/components/ui/data-table';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Dropdown } from '@/components/ui/dropdown';
 import { Input, Select } from '@/components/ui/field';
 import { EmptyState, ErrorState, PageHeader } from '@/components/ui/panel';
 import { useAuth } from '@/hooks/useAuth';
@@ -89,14 +91,11 @@ function SourceReport({kind,title}) {
     <PageHeader title={title || def.title} actions={<div className="flex flex-wrap items-center gap-2 text-sm">
       {!(kind==='dispatch'&&title) && <WorkspaceBack fallback="/imports"/>}
       {hasWorkbook && <Button variant="outline" onClick={()=>update({workbook:workbook?null:'1',page:null,snapshot:null,sort:null,record:null})}>{workbook?'Current ERP':'Workbook history'}</Button>}
-      {data?.canExport && data.pagination?.totalEntries>0 && <details className="relative">
-        <summary className="cursor-pointer rounded-lg border border-border px-3 py-2 font-medium hover:bg-muted">Export</summary>
-        <div className="absolute left-0 sm:left-auto sm:right-0 z-10 mt-1 min-w-max rounded-lg border border-border bg-surface p-1 shadow-lg">
+      {data?.canExport && data.pagination?.totalEntries>0 && <Dropdown closeOnPick label="Export ▾" className="rounded-lg border border-border px-3 py-2 font-medium hover:bg-muted" panel="w-max rounded-lg border border-border bg-surface p-1 text-sm shadow-lg">
           {[['all','Export all'],['filtered','Export filtered records'],['page','Export current page']].map(([scope,label])=>
             <Button key={scope} variant="ghost" className="flex w-full justify-start" disabled={download.isPending}
-              onClick={event=>{event.currentTarget.closest('details').open=false;download.mutate(scope);}}>{label}</Button>)}
-        </div>
-      </details>}
+              onClick={()=>download.mutate(scope)}>{label}</Button>)}
+      </Dropdown>}
       {can(def) && <ContextLink className="inline-flex min-h-9 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover" to={importHref(kind)}>Upload report</ContextLink>}
     </div>}/>
     {workbook && <p role="status">Workbook history only. These rows do not count as current stock or open commitments.</p>}
@@ -105,13 +104,14 @@ function SourceReport({kind,title}) {
       <span>Imported on {importStamp(selectedHistory || latest)}</span>
     </p>}
     <div className="flex flex-wrap items-center gap-2">
-      <Input aria-label={'Search ' + def.title} placeholder="Search records" value={draft} onChange={e => setDraft(e.target.value)} className="w-full sm:max-w-xs"/>
+      <Input aria-label={'Search ' + def.title} placeholder="Search records" type="search" value={draft} onChange={e => setDraft(e.target.value)} className="w-full min-w-40 flex-1 sm:max-w-xs"/>
+      {['dispatch','job-cards-opening','job-cards-closing'].includes(kind) && <ScanButton onScan={setDraft}/>}
       {record && <Button variant="outline" size="sm" onClick={()=>update({record:null,page:null})}>Clear record filter</Button>}
       {(data?.hasSnapshots || kind === 'pendency') && snapshots.length > 0 && <Select className="w-full sm:max-w-xs" aria-label="Report snapshot" value={snapshot} onChange={e => update({snapshot:e.target.value,page:null,record:null})}>
         <option value="">Current records</option>
         {snapshots.map(entry => <option key={entry._id || entry.id} value={entry.snapshotId || entry.id}>{entry.reportAsOf || entry.reportDate ? formatDate(entry.reportAsOf || entry.reportDate) : importStamp(entry)} • {entry.sourceFile || entry.name || 'Saved report'}</option>)}
       </Select>}
-      {kind==='dispatch' && ['from','to'].map(key => <label key={key} className="flex items-center gap-2 text-sm">
+      {kind==='dispatch' && ['from','to'].map(key => <label key={key} className="flex w-full items-center gap-2 text-sm sm:w-auto [&>span]:w-24 sm:[&>span]:w-auto">
         <span className="whitespace-nowrap">{key==='from' ? 'Invoice from' : 'Invoice to'}</span><Input type="date" max={key==='from' && dates.to ? dates.to : todayISO()} min={key==='to' ? dates.from || undefined : undefined} value={dates[key]} onChange={e => {if(e.target.validity.valid) update({[key]:e.target.value,page:null});}}/>
       </label>)}
       {orderId && <p className="text-sm">Order {orderId}</p>}

@@ -14,12 +14,12 @@ export function PanelHeader({ title, description, actions }) {
     </div>);
 }
 export function PageHeader({ title, description, actions }) {
-    return (<header className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-end sm:justify-between">
+    return (<header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div className="min-w-0">
-        <h1 className="text-balance text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">{title}</h1>
+        <h1 className="text-balance text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{title}</h1>
         {description && <p className="mt-1 text-pretty text-sm text-muted-foreground">{description}</p>}
       </div>
-      {actions && <div className="no-print flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="no-print flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div>}
     </header>);
 }
 export function Stat({ label, value, tone = 'default', hint }) {

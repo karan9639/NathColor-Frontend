@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { plannerRequest } from '../services/http/http-errors.js';
 import { productionService } from '../services/production.service.js';
-import { watchChanges } from '../services/live-connection.js';
+import { watchSettled } from '../services/live-connection.js';
 import { formatDate } from '../utils/format.js';
 
 const serialDate = day => day ? formatDate(new Date((day-25569)*86400000).toISOString().slice(0,10)) : '—';
@@ -24,7 +24,7 @@ export function ProductionResults({query,scope,mc='',brand='',status='',renderLo
   },[request]);
   useEffect(()=>{
     if (!term) return;
-    return watchChanges(()=>reload(n=>n+1));
+    return watchSettled(()=>reload(n=>n+1));
   },[!!term]);
   useEffect(()=>{
     if (!term) return;

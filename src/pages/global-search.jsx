@@ -1,3 +1,4 @@
+import { ScanButton } from '@/components/production/scan-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -100,13 +101,14 @@ export default function GlobalSearch() {
     <PageHeader title="Search NathColor"/>
     <Panel className="space-y-3 p-3 sm:p-4" onKeyDown={onKey}>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 grow basis-[13rem]">
+        <div className="relative min-w-0 grow basis-0">
           <Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" aria-hidden="true"/>
           <Input ref={searchInput} type="search" aria-label="Search NathColor records and pages" className="global-search-input pl-9 pr-11"
             placeholder="Search pages, orders, lots or fabrics" maxLength={100} value={draft} onChange={e=>setDraft(e.target.value)}/>
           {draft && <button type="button" className="absolute right-1 top-1 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
             onClick={()=>{setDraft('');update({q:null,page:null});searchInput.current?.focus();}} aria-label="Clear search"><X className="size-4" aria-hidden="true"/><span className="sr-only">Clear</span></button>}
         </div>
+        <ScanButton onScan={setDraft}/>
         <Select aria-label="Search category" className="w-full sm:w-auto" value={group} onChange={e=>update({group:e.target.value==='all'?null:e.target.value,page:null})}>
           {Object.entries(categories).map(([key,label])=><option key={key} value={key}>{label}</option>)}
         </Select>

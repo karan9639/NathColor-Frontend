@@ -8,6 +8,9 @@ import { Button } from '@/components/ui/button';
 import { greigeWorkbookSheets, mappingAdditions, masterIdOf } from '@/utils/greige-workbook';
 import { stockMatchKey } from '@/utils/planner-fabric-review';
 import { nowLocalDateTime } from '@/utils/plant-date';
+import { loadModule } from '@/utils/lazy-page';
+
+const loadXlsx = () => loadModule(() => import('xlsx'));
 
 async function allCommitments() {
   const rows = [];
@@ -33,7 +36,7 @@ export function GreigeWorkbook() {
     setBusy('Preparing workbook…'); setResult(null);
     try {
       const [mappings, erpRecords, commitments, XLSX] = await Promise.all([
-        inventoryService.fabricMappings(), inventoryService.erpGreigeNames(), allCommitments(), import('xlsx')]);
+        inventoryService.fabricMappings(), inventoryService.erpGreigeNames(), allCommitments(), loadXlsx()]);
       const sheets = greigeWorkbookSheets({ mappings, erpRecords: Array.isArray(erpRecords) ? erpRecords.filter(r => typeof r === 'object') : [], commitments });
       const book = XLSX.utils.book_new();
       for (const [name, rows] of Object.entries(sheets)) {
@@ -53,7 +56,7 @@ export function GreigeWorkbook() {
     if (!chosen) return;
     setResult(null); setBusy('Reading workbook…');
     try {
-      const XLSX = await import('xlsx');
+      const XLSX = await loadXlsx();
       const book = XLSX.read(await chosen.arrayBuffer());
       const sheet = book.Sheets['Fabric Mapping'];
       if (!sheet) throw new Error('The workbook has no "Fabric Mapping" sheet.');

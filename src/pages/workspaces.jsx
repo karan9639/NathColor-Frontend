@@ -5,7 +5,7 @@ import { ImportStatus } from "@/components/ui/import-status";
 import { PageHeader, Panel, ErrorState, LoadingState } from '@/components/ui/panel';
 import { useAuth } from '@/hooks/useAuth';
 import { ContextLink } from '@/components/ui/workspace-navigation';
-import { IMPORT_SECTIONS, SOURCE_REPORTS, importHref, sourceHref, workspaceSections, stageSections, routeAccess } from '@/constants/navigation';
+import { IMPORT_SECTIONS, SOURCE_REPORTS, importHref, sourceHref, workspaceSections, stageSections, opens } from '@/constants/navigation';
 import { formatDate, formatNumber } from '@/utils/format';
 import { http, errorMessage } from '@/services/http/client';
 
@@ -63,13 +63,13 @@ const pages = {
 
 export function WorkspaceIndex() {
   const {pathname} = useLocation();
-  const {can}=useAuth();
+  const {user}=useAuth();
   const page = pages[pathname];
   if (!page) return <Navigate to="/" replace />;
   return <>
     <PageHeader title={page.title}/>
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      {page.items.filter(([,path])=>!routeAccess[path]||can(routeAccess[path])).map(([label,path]) => <Link key={path} to={path} className="flex min-h-16 items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 font-medium hover:border-primary/50 hover:text-primary">
+      {page.items.filter(([,path])=>opens(path,user)).map(([label,path]) => <Link key={path} to={path} className="flex min-h-16 items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 font-medium hover:border-primary/50 hover:text-primary">
         {label}<ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>
       </Link>)}
     </div>
