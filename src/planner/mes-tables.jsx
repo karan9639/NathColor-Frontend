@@ -55,7 +55,7 @@ function Grid({columns,rows,empty,filter,remote}) {
 
 export function BatchTable({data,search,editSearch,showMatch,choose,selected,dye,busy}) {
   const [global,setGlobal]=useState(false), [stage,setStage]=useState('');
-  const lots=data.lots.filter(l=>(!stage||stage===l.stage) && matches([l.ref,l.lotNo,l.orders,l.mc,l.fabric,l.colour],search));
+  const lots=data.lots.filter(l=>(!stage||stage===l.stage) && matches([l.ref,l.lotNo,...(l.jobCards||[]),l.manualCard,l.orders,l.mc,l.fabric,l.colour],search));
   return <>
     <div className="mes-fields">
       <Search title={global?'Find a lot on any date':'Lot, order, machine, fabric or colour'} value={search} change={editSearch}/>
@@ -64,8 +64,8 @@ export function BatchTable({data,search,editSearch,showMatch,choose,selected,dye
     </div>
     {global && search.trim() ? <ProductionResults query={search} scope="mes" onSelect={showMatch} renderLot={()=>null}/> :
       <Grid filter={JSON.stringify([data.day,search,stage])} empty="No matching lots for this issued date."
-        columns={['Issued ref','Lot No.','Order ID','Machine','Fabric / colour','Planned KG','Actual start','Actual end','Dyed on','Stage',...(dye?['Action']:[])]}
-        rows={lots.map(l=>[l.ref,l.ref,l.lotNo,l.orders,l.mc,l.fabric+' · '+l.colour,formatNumber(l.kg),time(l.batch?.start),time(l.batch?.end),date(l.dyedOn),
+        columns={['Issued ref','Lot No.','Job Card','Order ID','Machine','Fabric / colour','Planned KG','Actual start','Actual end','Dyed on','Stage',...(dye?['Action']:[])]}
+        rows={lots.map(l=>[l.ref,l.ref,l.lotNo,[...(l.jobCards||[]),l.manualCard].filter(Boolean).join(', '),l.orders,l.mc,l.fabric+' · '+l.colour,formatNumber(l.kg),time(l.batch?.start),time(l.batch?.end),date(l.dyedOn),
           <span>{l.stage} {l.late && <span className="badge warn">Late</span>}</span>,
           ...(dye?[<button disabled={busy} className="btn outline small" aria-label={'Record times of '+l.ref} onClick={e=>{
             choose(l.ref);e.currentTarget.closest('.planner-content')?.scrollIntoView({block:'start'});

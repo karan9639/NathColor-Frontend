@@ -2991,18 +2991,27 @@ function Sp({
     }),
     [l, f] = Z(!1),
     [t, g] = Z(o || ""),
-    m = (J, e) => h((k) => ({ ...k, [J]: e })),
+    [options, setOptions] = Z(r),
+    lookup = Ki(0),
+    m = (J, e) => {
+      if (J === "oid") { lookup.current++; setOptions([]); g(""); }
+      h(k => J === "oid" ? {...k, oid:e, origLot:"", order:"", cust:"", brand:"", fabric:"", colour:""} : {...k,[J]:e});
+    },
     b = async () => {
       let J = String(d.oid || "").trim();
       if (!J) return;
+      const turn = ++lookup.current;
       let e = await L(
-          "/api/plan/lines?all=1&limit=20&q=" + encodeURIComponent(J),
+          "/api/plan/lines?all=1&limit=20&actionDetails=redye&q=" + encodeURIComponent(J),
         ),
         k =
           (e.rows || []).find(
             ($) => String($.oid).toUpperCase() === J.toUpperCase(),
           ) || (e.rows || []).find(($) => String($.order) === J);
+      if (turn !== lookup.current) return;
       if (!k) return g("Not in the current ERP pendency - type the details.");
+      const candidates = (k.redyeOptions || []).filter(x => !x.blocked).map(x => x.lot);
+      setOptions(candidates);
       h(($) => ({
         ...$,
         oid: k.oid || $.oid,
@@ -3012,7 +3021,7 @@ function Sp({
         fabric: k.fabric,
         colour: k.colour,
         uom: k.uom === "MTR" ? "MTR" : "KGS",
-        origLot: $.origLot || String(k.closedLots || "").split(", ")[0] || "",
+        origLot: $.origLot || (candidates.length === 1 ? candidates[0] : ""),
       })),
         g(
           `Found: ${k.cust} - ${k.colour}` +
@@ -3319,12 +3328,12 @@ function Sp({
                     void 0,
                     this,
                   ),
-                  r.length > 1 &&
+                  options.length > 0 &&
                     i(
                       "div",
                       {
                         class: "row wrap gap4 mt8",
-                        children: r.map((J) =>
+                        children: options.map((J) =>
                           i(
                             "button",
                             {
@@ -3712,8 +3721,8 @@ function ep({ line: p, user: a, onClose: o }) {
           brand: p.brand,
           fabric: p.fabric,
           colour: p.colour,
-          uom: "KGS",
-          origLot: l[0] || "",
+          uom: p.uom || "KGS",
+          origLot: l.length === 1 ? l[0] : "",
         },
         hint: `Dyed already: ${p.jobQty ? `${P(p.jobQty, 2)} ${p.uom}` : "-"}${t ? ` (about ${R(t)} kg)` : ""}${l.length ? " - lot " + l.join(", ") : ""}. Enter the kg to dye again.`,
       }),
@@ -6780,7 +6789,7 @@ function bo({ l: p, day: a, canEdit: o, canExempt, onSaved: r }) {
                 {
                   class: "bold",
                   children:
-                    p.manualLot ||
+                    [p.manualLot, ...(p.jobCards || []), p.manualCard].filter(Boolean).join(" · ") ||
                     i(
                       "span",
                       { class: "muted", children: "not made yet" },
@@ -6999,197 +7008,8 @@ function Ea({ user: p, route }) {
     canEdit&&i(DepartmentFileBack,{kind:"finishing",reload}),
     r.review?.length?i(ClosingReview,{rows:r.review}):null,
     i(FinishingReport,{data:r,finished:actionOf=>i(FinishedList,{useRead:B,date:I,actionOf,Download:x}),today:ii(),Modal:Xi,Shade:ri,Button:U,Tabs:pi,Table:j,Excel:x,canEdit,find,onFind:setFind,tab,onTab:setTab,onByOrder:setOpen,onTakeBack:takeBack,formatDate:I,request:L,notify:toast,reload:async()=>{await reload();C();}}),
-    open&&i(FinishLotDialog,{x:open,tol:r.shortTol,onClose:()=>setOpen(null),onSaved:()=>{setOpen(null);reload();}})
+    open&&i(FinishOrderLines,{x:open,tol:r.shortTol,onClose:()=>setOpen(null),onSaved:()=>{setOpen(null);reload();}})
   ]});
-}
-function fo({ x: p, tol: a, onClose: o, onSaved: r, onByOrder }) {
-  let n = u(),
-    [v, c] = Z(I(ii(), "iso")),
-    [d, h] = Z(p.plannedMtr ? String(p.plannedMtr) : ""),
-    [l, f] = Z(""),
-    [t, g] = Z(!1),
-    m = Number(d),
-    b = p.plannedMtr > 0 && d !== "" && m < p.plannedMtr * (1 - a),
-    w = b ? Math.round((p.plannedMtr - m) * 10) / 10 : 0,
-    J = async () => {
-      g(!0);
-      let e = await L("/api/finishing/set", {
-        day: p.day,
-        ref: p.ref,
-        finishedOn: li(v),
-        mtr: d,
-        note: l,
-      });
-      if ((g(!1), e.ok))
-        n(
-          e.short
-            ? `Finished. ${P(e.short.mtr, 1)} m short - a re-dye of ${R(e.short.kg)} kg is planned first.`
-            : e.coverageReview ? "Finished with metres short. Planning decides the re-dye on the Re-dye page." : "Finished.",
-          "ok",
-          8000,
-        ),
-          C(),
-          r();
-      else n(e.error, "err");
-    };
-  return i(
-    Xi,
-    {
-      title: `Finished - lot ${p.manualLot || p.ref}`,
-      onClose: o,
-      footer: i(
-        X,
-        {
-          children: [
-            i(U, { onClick: o, children: "Cancel" }, void 0, !1, void 0, this),
-            i(
-              U,
-              {
-                kind: "primary",
-                onClick: J,
-                disabled: t,
-                children: t ? "Saving…" : "Save",
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-      children: i(
-        "div",
-        {
-          class: "col gap12",
-          children: [
-            i(
-              "div",
-              {
-                class: "ink2",
-                children: [
-                  p.colour,
-                  " - ",
-                  p.fabric,
-                  " - ",
-                  R(p.kg),
-                  " kg dyed ",
-                  I(p.day, "ddd dd-mmm"),
-                ],
-              },
-              void 0,
-              !0,
-              void 0,
-              this,
-            ),
-            i(
-              N,
-              {
-                label: "Finished on",
-                children: i(
-                  "input",
-                  {
-                    class: "input",
-                    type: "date",
-                    max: todayISO(),
-                    value: v,
-                    onInput: (e) => c(e.target.value),
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            i(
-              N,
-              {
-                label: p.plannedMtr
-                  ? `Metres got (planned ${P(p.plannedMtr, 1)} m)`
-                  : "Metres got (optional - kg order)",
-                children: i(
-                  "input",
-                  {
-                    class: "input",
-                    inputMode: "decimal",
-                    value: d,
-                    onInput: (e) => h(e.target.value.replace(/[^\d.]/g, "")),
-                    autoFocus: !0,
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            b &&
-              i(
-                V,
-                {
-                  kind: "warn",
-                  children: [
-                    P(w, 1),
-                    " m short (",
-                    Math.round((w / p.plannedMtr) * 1000) / 10,
-                    "%). Only this shortfall is re-dyed: it goes on the re-dye list and is planned first.",
-                  ],
-                },
-                void 0,
-                !0,
-                void 0,
-                this,
-              ),
-            i(
-              N,
-              {
-                label: "Note (optional)",
-                children: i(
-                  "input",
-                  {
-                    class: "input",
-                    value: l,
-                    onInput: (e) => f(e.target.value),
-                    placeholder: "e.g. heavy quality, shrinkage",
-                  },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              },
-              void 0,
-              !1,
-              void 0,
-              this,
-            ),
-            onByOrder&&i(U,{size:"sm",kind:"ghost",onClick:onByOrder,children:"Hold, Closed, Re-process or per order? Finish order by order"}),
-          ],
-        },
-        void 0,
-        !0,
-        void 0,
-        this,
-      ),
-    },
-    void 0,
-    !1,
-    void 0,
-    this,
-  );
 }
 var xp = {
     made: ["good", "Lot made"],
@@ -7325,7 +7145,7 @@ function mo({ day: p, user: a, status="", focus="" }) {
         (!status || (status === "lab" ? O.labdip === "NEEDED" : closingState(O) === status)) &&
         (!brand || brandsOf(O).includes(brand)) &&
         (!A ||
-          [O.ref, O.ids, O.colour, O.cust, O.fabric, O.openLots,O.entry?.lots,...(O.jobCards||[]),
+          [O.ref, O.ids, O.colour, O.cust, O.fabric, O.openLots,O.manualLot,O.manualCard,O.unverifiedLot,O.entry?.lots,...(O.jobCards||[]),
             ...(O.orderDetails||[]).flatMap(order=>[order.oid,order.brand,order.gsm,order.uom,order.refPo])]
             .join(" ")
             .toUpperCase()
@@ -17985,12 +17805,6 @@ function DepartmentFileBack({kind,day=0,reload}) {
     error&&i(V,{kind:"warn",children:error}),message&&i("span",{role:"status",class:"small",children:message})]});
 }
 
-function FinishLotDialog(props) {
-  const lines=props.x.lines||[];
-  const [byOrder,setByOrder]=Z(!!props.x.byLine||lines.length>1||lines.some(l=>!(l.plannedMtr>0)));
-  if(!byOrder||!lines.length)return i(fo,{...props,onByOrder:lines.length?()=>setByOrder(true):null});
-  return i(FinishOrderLines,props);
-}
 function FinishOrderLines({x,tol,onClose,onSaved}) {
   const toast=u(),today=I(ii(),"iso"),lines=x.lines||[];
   const [rows,setRows]=Z(()=>Object.fromEntries(lines.map(l=>[l.id,{status:l.finStatus||"",on:l.finOn?I(l.finOn,"iso"):"",mtr:l.finMtr==null?"":String(l.finMtr),kg:l.finKg==null?"":String(l.finKg),note:l.finNote||""}])));

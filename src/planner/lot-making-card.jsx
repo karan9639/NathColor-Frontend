@@ -1,3 +1,4 @@
+import { onlyMatch } from './lot-defaults.js';
 import ShadeRecords from './shade-records.jsx';
 import { rollNumbers } from './mes-roll-handoffs.jsx';
 import { todayISO } from '../utils/plant-date.js';
@@ -19,11 +20,7 @@ const lotSources = {
   entered: 'Recorded in Lot Making', jobcard: 'Matched to a Job Card', 'open lot': 'From the Open Job Cards report',
   erp: 'Made in the ERP for this lot', 'party lot': 'Party lot number',
 };
-// The one lot the ERP can mean: same order, customer, fabric, colour and Job Card. Several are left to the operator.
-export const onlyMatch = lot => {
-  const [option,...others]=lot.manualLotOptions || [];
-  return !lot.greige && option && !others.length && lot.manualSrc!=='entered' && (!lot.manualLot || lot.manualLot===option.lot) ? option : null;
-};
+export { onlyMatch };
 
 function labStatus(lot) {
   if (lot.lab === 'NOTOK') return ['Lab Dip rejected','crit'];

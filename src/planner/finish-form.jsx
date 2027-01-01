@@ -24,7 +24,7 @@ export function FinishForm({ lot: { day, ref }, id, busy, onSave, onState, onByO
     plannerRequest('/api/finishing?' + new URLSearchParams({ day, ref })).then(result => { if (!live) return;
       const found = result.ok ? result.lot : null, orders = !found?.waiting && (!!found?.byLine || !!found?.finishedOn && !found.remark);
       setRemarks(result.remarks || []); setProblem(!result.ok ? result.error : !found ? result.reason || 'waiting' : orders ? 'orders' : ''); setLot(found);
-      if (found) setV({ on: iso(found.finishedOn) || todayISO(), recd: found.recd ?? '', remark: found.remark || (found.plannedMtr > 0 || found.recd != null ? '' : 'CLOSED'), note: found.finNote || '', orders: Object.fromEntries((found.lines || []).map(line => [line.id, line.finMtr ?? ''])) });
+      if (found) setV({ on: iso(found.receivedOn || found.finishedOn) || (iso(day) === todayISO() ? todayISO() : ''), recd: found.recd ?? '', remark: found.remark || (found.plannedMtr > 0 || found.recd != null ? '' : 'CLOSED'), note: found.finNote || '', orders: Object.fromEntries((found.lines || []).map(line => [line.id, line.finMtr ?? ''])) });
       onState?.({ ready: !!found && !orders, missing: result.ok && !found, lot: found });
     });
     return () => { live = false; }; }, [day, ref]);

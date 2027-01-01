@@ -55,8 +55,10 @@ export function LotRecord({ lot, onSaved }) {
     <ol className="flex flex-wrap gap-x-5 gap-y-1" aria-label="Stages">{lot.stages.map(stage => <li key={stage.label} className={tone[stage.state]}><span aria-hidden="true">{stage.state === 'done' ? '● ' : '○ '}</span>{stage.label}<span className={stage.state === 'not recorded' ? '' : 'sr-only'}> {stage.state}</span></li>)}</ol>
     <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
       <Fact label="Customer">{lot.customer}</Fact><Fact label="Brand">{lot.brand}</Fact><Fact label="Fabric">{lot.fabric}</Fact><Fact label="Colour">{lot.colour}</Fact>
+      <Fact label="GSM">{lot.facts?.gsm}</Fact><Fact label="UOM">{lot.facts?.uom}</Fact>
       <Fact label="Machine">{lot.machine && lot.machine + (lot.batch ? ' · batch ' + lot.batch : '')}</Fact><Fact label="Manual Lot No.">{lot.manualLot || 'N/A'}</Fact>
       <Fact label="Planned / issued date">{formatDate(dates.plan)}</Fact><Fact label="Dyed on">{dates.dyed && formatDate(dates.dyed)}</Fact>
+      {lot.reportedKg > 0 && <Fact label="Reported">{kg(lot.reportedKg)}</Fact>}
       <Fact label="Planned">{kg(quantity.planned)}</Fact><Fact label="Dyed">{kg(quantity.dyed)}</Fact><Fact label="Balance">{kg(quantity.balance)}</Fact>
       <Fact label="Finished">{[quantity.metres != null && number.format(quantity.metres) + ' m', dates.finished && formatDate(dates.finished)].filter(Boolean).join(' · ')}</Fact>
       <Fact label="Closing">{closing.label}</Fact>{closing.remarks && <Fact label="Remarks">{closing.remarks}</Fact>}

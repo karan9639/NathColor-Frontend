@@ -92,7 +92,7 @@ function LotDetails({ lot, operator }) {
     return <>
       <Facts items={[
         ['Colour', lot.colour], ['Fabric', lot.fabric], ...(operator ? [] : [['Customer', lot.customer]]), ['Manual Lot No.', lot.manualLot],
-        ['Job Card', [...lot.jobCards, lot.manualCard].filter(Boolean).join(', ')], ...(operator ? [] : [['Brand', lot.brand]]), ['GSM', lot.gsm],
+        ['Job Card', [...lot.jobCards, lot.manualCard].filter(Boolean).join(', ')], ...(operator ? [] : [['Brand', lot.brand]]), ['GSM', lot.gsm], ['UOM', lot.uom], ['Reported KG', lot.reportedKg],
         ['Planned jet', lot.plannedMachine && `${lot.plannedMachine}${lot.planBatch ? ` · Batch ${lot.planBatch}` : ''}`],
         ['Loaded in', lot.loadedMachine || 'Not loaded'],
         ['Lot Making', GREIGE[lot.greige] || 'Pending'],
@@ -145,17 +145,24 @@ export default function StageEntryPage({ stage }) {
     const last = lot?.events.filter((e) => e.stage === stageKey).at(-1) || null;
     const jets = stageKey === 'jet' && lot ? lot.machines : null;
     const clear = () => { setFound(null); setLotKey(''); setCorrect(false); setAnother(false); };
-    const valuesFor = (l) => {
+    const correctionOf = l => l && mayCorrect(user, stageKey) && !REPEATS.has(stageKey)
+        ? l.events.findLast(event => event.stage === stageKey) : null;
+    const valuesFor = (l, event = correctionOf(l)) => {
         const next = initialValues(stage);
         const planned = stageKey === 'jet' && l?.machines.find((m) => m.planned && m.free);
         if (planned) next.jetno = planned.name;
+        if (event && stage.fields.length) {
+            next[stage.fields[0].name] = event.at.slice(0,16);
+            if (event.machine && stage.fields[1]) next[stage.fields[1].name] = event.machine;
+        }
         return next;
     };
     function chooseLot(l) {
         setLotKey(l ? keyOf(l) : '');
-        setCorrect(!!l && !REPEATS.has(stageKey) && l.events.some((e) => e.stage === stageKey));
+        setCorrect(!!correctionOf(l));
         setValues(valuesFor(l));
-        setRemarks('');
+        setRemarks(correctionOf(l)?.remarks || '');
+        setAnother(false);
         setSaveError('');
     }
     const [values, setValues] = useState(() => initialValues(stage));
@@ -169,8 +176,8 @@ export default function StageEntryPage({ stage }) {
     if (shownStage !== stage.slug) {
         setShownStage(stage.slug);
         setValues(valuesFor(lot));
-        setCorrect(!!lot && !REPEATS.has(stageKey) && lot.events.some((e) => e.stage === stageKey));
-        setRemarks(''); setSaveError(''); setPendingOverwrite(null); setFeedback(null);
+        setCorrect(!!correctionOf(lot));
+        setRemarks(correctionOf(lot)?.remarks || ''); setSaveError(''); setPendingOverwrite(null); setFeedback(null);
     }
     function done(number, message) {
         setFeedback({text:message});
@@ -318,7 +325,11 @@ export default function StageEntryPage({ stage }) {
                 {canUpdate && finishing && lot && <FinishStation onBusy={setFormBusy} key={keyOf(lot)} lot={lot} canClose={mine.some((s) => s.act === 'closing')} onCancel={() => { clear(); inputRef.current?.focus(); }} onSaved={(result) => result?.unchanged ? unchanged(result.message) : done(currentLookup.current?.number || lot.ref, result?.message || 'Finishing saved.')}/>}
                 {canUpdate && !ownForm && (lot || !lots.length && !moved.length) && <form className="flex flex-col gap-3 border-t border-border pt-3" onSubmit={saveEntry}>
                   {last && mayCorrect(user, stageKey) && <label className="flex items-start gap-2 text-sm">
-                    <input type="checkbox" className="mt-0.5 size-5 shrink-0" checked={correct} disabled={stageKey === 'dyes' || submit.isPending} onChange={(e) => setCorrect(e.target.checked)}/>
+                    <input type="checkbox" className="mt-0.5 size-5 shrink-0" checked={correct} disabled={stageKey === 'dyes' || submit.isPending} onChange={(e) => {
+                      const prior = e.target.checked ? last : null;
+                      setCorrect(!!prior); setAnother(false);
+                      setValues(valuesFor(lot, prior)); setRemarks(prior?.remarks || '');
+                    }}/>
                     <span>Correct the entry of {formatDate(last.at, true)}{last.machine ? ` (${last.machine})` : ''}{REPEATS.has(stageKey) ? '. Leave clear to record another pass.' : stageKey === 'jet' ? '. Leave clear if the lot was moved to another jet.' : '.'}</span>
                   </label>}
                   {last && REPEATS.has(stageKey) && !correct && minutesBetween(values[stage.fields[0].name], last.at) < AGAIN_MINUTES && <label className="flex items-start gap-2 rounded-lg bg-accent-soft p-3 text-sm">

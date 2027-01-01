@@ -39,6 +39,7 @@ export function QualityPage({ user }) {
 
   async function load(oid) {
     const { quality } = await request('quality?oid=' + encodeURIComponent(oid));
+    setOrder(quality.oid);
     setReview(quality);
     setNet(Object.fromEntries(quality.components.map(item => [key(item), item.netQty ?? ''])));
     setConfirmed(false);
@@ -97,7 +98,7 @@ export function QualityPage({ user }) {
           <td>{item.measuredQty ?? '—'} {item.uom}</td><td>{formatDate(item.measuredOn)}</td>
           <td className="quality-state">{item.decision || (item.priorDecision ? 'Measurement changed' : 'Pending')}
             {(user.role === 'quality' || user.plannerRoles?.includes('quality')) && item.measurement && <button type="button" className="btn outline"
-              onClick={() => { select(item); setDecision('accepted'); setQuantity(String(item.measuredQty)); setDate(''); setEvidence(''); }}
+              onClick={() => { select(item); setDecision(item.decision || 'accepted'); setQuantity(String(item.decision === 'partial' ? item.acceptedQty : item.measuredQty)); setDate(isoDate(item.acceptedOn)); setEvidence(''); }}
               disabled={busy}>Review</button>}</td>
         </tr>)}</tbody>
       </table></div>}

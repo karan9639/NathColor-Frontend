@@ -1,3 +1,5 @@
+import { closingDraft, lotNumber, onlyMatch } from './lot-defaults.js';
+import { ClosingFields } from './closing-fields.jsx';
 // Records the next step of one lot, wherever the lot is shown. The forms ask only for what the system cannot know; every save
 // goes to the same address as the department's own screen, so the same rules apply.
 import { useEffect, useId, useRef, useState } from 'react';
@@ -13,8 +15,8 @@ import { plannerRequest } from '@/services/http/http-errors';
 import { productionService } from '@/services/production.service';
 import { errorMessage } from '@/services/http/client';
 import { STAGES } from '@/constants/production-stages';
-import { LOT_CLOSING, canWait, closingEffect, closingWord, isDyed, needsRemark } from '@/constants/closing-status';
-import { nowLocalDateTime, todayISO } from '@/utils/format';
+import { canWait, closingWord, isDyed } from '@/constants/closing-status';
+import { nowLocalDateTime } from '@/utils/format';
 import { plannerHref } from './navigation.js';
 import { FinishForm } from './finish-form.jsx';
 
@@ -38,8 +40,12 @@ const Choices = ({ value, onChange, options, disabled }) => <div className="flex
   className={'min-h-10 rounded-lg border px-3 text-sm font-medium ' + (value === key ? 'border-primary bg-primary-soft text-primary' : 'border-border hover:border-primary')}>{label}</button>)}</div>;
 
 export function LotActionForm({ lot, act, id, busy, onSave }) {
-  const old = act === 'closing' && !lot.entry?.byLine && lot.entry?.kg !== undefined ? lot.entry : null; // a closing opened to correct it
-  const [v, setV] = useState(() => ({ lot: lot.checkedLot || lot.unverifiedLot || '', time: nowLocalDateTime(), start: lot.batchStart || '', end: lot.batchEnd || '', on: lot.batchEnd?.slice(0, 10) || todayISO(), status: '', ...(old ? { status: old.key, kg: old.kg ?? '', on: old.on || '', lot: old.lots, note: old.remarks, release: old.release } : {}), ...(act === 'batch' && !lot.batchStart ? { start: nowLocalDateTime() } : {}) }));
+  const match = act === 'lotmaking' && onlyMatch(lot);
+  const [v, setV] = useState(() => act === 'closing' ? closingDraft(lot) : {
+    lot: lotNumber(lot) || match?.lot || '', time: nowLocalDateTime(), start: lot.batchStart || (act === 'batch' ? nowLocalDateTime() : ''),
+    end: lot.batchEnd || '', running: !!lot.batchStart, status: act === 'lotmaking' ? lot.greige || 'MADE' : act === 'labdip' && ['OK','NOTOK'].includes(lot.lab) ? lot.lab : '',
+    note: act === 'labdip' ? lot.labNote || '' : '',
+  });
   const [machines, setMachines] = useState(null), set = (key, value) => setV(old => ({ ...old, [key]: value })), stage = STAGES.find(s => s.slug === STATION[act]);
   useEffect(() => {
     if (!['jet', 'batch'].includes(act)) return undefined;
@@ -57,11 +63,12 @@ export function LotActionForm({ lot, act, id, busy, onSave }) {
     event.preventDefault();
     const at = { day: lot.day, ref: lot.ref };
     if (['labdip', 'closing'].includes(act) && !v.status) return onSave(() => { throw new Error('Select the result of this lot first.'); });
-    if (act === 'lotmaking') return onSave(() => post('/api/stages/greige', { ...at, status: v.status || 'MADE', manualLot: v.lot }));
+    if (act === 'lotmaking') return onSave(() => post('/api/stages/greige', { ...at, status: v.status || 'MADE', manualLot: v.lot, expectedGreige: lot.greige || '',
+      ...(v.status !== 'SHORT' && match && match.lot === v.lot ? {jobCards:match.jobCards} : {}) }));
     if (act === 'labdip') return onSave(() => post('/api/stages/lab', { ...at, status: v.status, note: v.note || '' }));
     if (act === 'batch') return onSave(() => post('/api/mes/batch', { ...at, start: v.start, end: v.end, reason: v.reason || '' }));
     if (act === 'closing') {
-      return onSave(() => post('/api/closing/entry', { ...at, expectedAt: lot.entry?.at || 0, remarks: v.note || '', closingStatus: closingWord(v.status), ...(isDyed(v.status) ? { kgDone: v.kg, dyedOn: v.on, lots: v.lot } : { releaseOn: canWait(v.status) ? v.release || '' : '' }) }));
+      return onSave(() => post('/api/closing/entry', { ...at, expectedAt: lot.entry?.at || 0, remarks: v.remarks, lots: v.lots, closingStatus: closingWord(v.status), ...(isDyed(v.status) ? { kgDone: v.kg, dyedOn: v.dyedOn } : { releaseOn: canWait(v.status) ? v.releaseOn || '' : '' }) }));
     }
     return onSave(async () => {
       const [when, machine] = stage.fields, result = await productionService.submitStage({ endpoint: stage.endpoint, payload: { jobcardno: lot.ref, lotRef: lot.ref, lotDay: lot.day, remarks: v.note || '', [when.name]: v.time, ...(machine ? { [machine.name]: v.machine } : {}) } });
@@ -69,17 +76,11 @@ export function LotActionForm({ lot, act, id, busy, onSave }) {
     });
   };
   const note = (label, required) => <Field label={label} htmlFor={id + 'n'} required={required}><Textarea id={id + 'n'} rows={2} required={required} value={v.note || ''} onChange={e => set('note', e.target.value)}/></Field>;
-  const lotNo = <Field label="Manual Lot No. (optional)" htmlFor={id + 'l'} hint="Leave it empty when it is not known. It is shown as N/A and may be entered later."><Input id={id + 'l'} autoComplete="off" value={v.lot} onChange={e => set('lot', e.target.value)}/></Field>;
-  const dyed = isDyed(v.status);
+  const lotNo = <Field label="Manual Lot No. (optional)" htmlFor={id + 'l'} hint={match && match.lot === v.lot ? 'ERP Job Card ' + match.jobCards.join(', ') : undefined}><Input id={id + 'l'} autoComplete="off" value={v.lot} onChange={e => set('lot', e.target.value)}/></Field>;
   return <form id={id} className="space-y-4" onSubmit={submit}><fieldset disabled={busy} className="space-y-4">
     {act === 'lotmaking' && <><Choices value={v.status || 'MADE'} onChange={value => set('status', value)} options={[['MADE', 'Made'], ['SHORT', 'Greige short']]}/>{v.status === 'SHORT' ? <p className="text-sm text-muted-foreground">The lot is closed as GREIGE NOT READY and its orders wait for the greige.</p> : lotNo}</>}
     {act === 'labdip' && <><Choices value={v.status} onChange={value => set('status', value)} options={[['OK', 'OK'], ['NOTOK', 'Not OK']]}/>{note('Note (optional)')}</>}
-    {act === 'closing' && <><Choices value={v.status} onChange={value => set('status', value)} options={LOT_CLOSING.map(({ key, word }) => [key, word])}/>
-      {v.status && <p className="text-sm text-muted-foreground">{closingEffect(v.status)}</p>}
-      {dyed && <div className="grid gap-4 sm:grid-cols-2"><Field label="Actual dyed KG" htmlFor={id + 'k'} required hint={`Planned ${lot.kg} KG`}><Input id={id + 'k'} type="number" inputMode="decimal" step="any" min="0" required value={v.kg || ''} onChange={e => set('kg', e.target.value)}/></Field>
-        <Field label="Dyeing date" htmlFor={id + 'd'} required><Input id={id + 'd'} type="date" max={todayISO()} required value={v.on} onChange={e => set('on', e.target.value)}/></Field>{lotNo}</div>}
-      {canWait(v.status) && <Field label="Release date (optional)" htmlFor={id + 'r'} hint="Empty: the lot waits until somebody releases it."><Input id={id + 'r'} type="date" min={todayISO()} value={v.release || ''} onChange={e => set('release', e.target.value)}/></Field>}
-      {v.status && note(needsRemark(v.status) ? 'Remarks' : 'Remarks (optional)', needsRemark(v.status))}</>}
+    {act === 'closing' && <div className="grid gap-3 sm:grid-cols-2"><ClosingFields lot={lot} draft={v} change={set}/></div>}
     {act === 'batch' && <><div className="grid gap-4 sm:grid-cols-2"><Field label="Batch start" htmlFor={id + 's'} required><Input id={id + 's'} type="datetime-local" required max={nowLocalDateTime()} value={v.start} onChange={e => set('start', e.target.value)}/></Field>
       <Field label="Batch end" htmlFor={id + 'e'} required={!!v.running} hint={v.running ? undefined : 'Leave it empty while the batch is running.'}><Input id={id + 'e'} type="datetime-local" required={!!v.running} min={v.start} max={nowLocalDateTime()} value={v.end} onChange={e => set('end', e.target.value)}/></Field></div></>}
     {stage && <><div className="grid gap-4 sm:grid-cols-2"><Field label={stage.fields[0].label} htmlFor={id + 't'} required><Input id={id + 't'} type="datetime-local" required max={nowLocalDateTime()} value={v.time} onChange={e => set('time', e.target.value)}/></Field>
@@ -108,15 +109,16 @@ export function useStepSave(lot, onSaved) {
 }
 
 // One dialog: the lot, the form, and after saving what comes next.
-export function LotAction({ lot, act: first, onClose, onSaved, onByOrder }) {
+export function LotAction({ lot: initialLot, act: first, onClose, onSaved, onByOrder }) {
+  const [lot, setLot] = useState(initialLot);
   const [act, setAct] = useState(first), [saved, setSaved] = useState(null), [form, setForm] = useState({ ready: first !== 'finishing' }), id = useId(), may = useMayRecord();
   const { busy, error, save } = useStepSave(lot, (fresh, result) => { setSaved(fresh || { steps: [] }); onSaved?.(fresh, result); });
   const next = saved?.steps?.find(step => step.act !== act && may(step)) || null;
   return <Dialog open title={TITLE[act]} description={[lot.ref, lot.colour, lot.fabric, lot.kg && lot.kg + ' KG'].filter(Boolean).join(' · ')} closeDisabled={busy} onOpenChange={open => !open && !busy && onClose()}
-    footer={saved ? <><Button variant="outline" onClick={onClose}>Close</Button>{next && (hasForm(next.act, saved) ? <Button onClick={() => { setSaved(null); setAct(next.act); }}>{next.text}</Button> : <ContextLink className="inline-flex h-10 items-center rounded-lg bg-primary px-4 text-sm font-medium text-white" to={stepHref(next.act, lot)}>{next.text}</ContextLink>)}</>
+    footer={saved ? <><Button variant="outline" onClick={onClose}>Close</Button>{next && (hasForm(next.act, saved) ? <Button onClick={() => { setLot(saved); setSaved(null); setAct(next.act); }}>{next.text}</Button> : <ContextLink className="inline-flex h-10 items-center rounded-lg bg-primary px-4 text-sm font-medium text-white" to={stepHref(next.act, lot)}>{next.text}</ContextLink>)}</>
       : <><Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>{(act !== 'finishing' || form.ready) && <Button type="submit" form={id} loading={busy}>Save</Button>}{act === 'finishing' && form.missing && <Button onClick={() => setAct('closing')}>Record closing</Button>}</>}>
     {saved ? <div role="status" className="space-y-1 text-sm"><p className="font-medium text-success">Saved.</p><p>This lot is now: <strong>{saved.status?.label || 'updated'}</strong></p>{next && <p className="text-muted-foreground">Next: {next.text}</p>}</div>
-      : <>{act === 'finishing' ? <FinishForm lot={lot} id={id} busy={busy} onSave={save} onState={setForm} onByOrder={onByOrder}/> : <LotActionForm key={act} lot={saved || lot} act={act} id={id} busy={busy} onSave={save}/>}{error && <p role="alert" className="mt-4 rounded-lg bg-danger-soft p-3 text-sm text-danger">{error}</p>}
+      : <>{act === 'finishing' ? <FinishForm lot={lot} id={id} busy={busy} onSave={save} onState={setForm} onByOrder={onByOrder}/> : <LotActionForm key={act} lot={lot} act={act} id={id} busy={busy} onSave={save}/>}{error && <p role="alert" className="mt-4 rounded-lg bg-danger-soft p-3 text-sm text-danger">{error}</p>}
         <p className="mt-4 text-sm"><ContextLink className="text-primary hover:underline" to={stepHref(act, lot)}>Open the full {TITLE[act]} screen</ContextLink></p></>}
   </Dialog>;
 }

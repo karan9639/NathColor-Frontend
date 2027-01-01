@@ -102,3 +102,18 @@ test('Lot Making fills in a Job Card only when the ERP leaves one choice', async
   assert.equal(onlyMatch({ manualLotOptions: [a], manualLot: a.lot, manualSrc: 'entered' }), null);
   assert.equal(onlyMatch({ manualLotOptions: [a], greige: 'MADE' }), null);
 });
+
+test('closing fields show reported weight as an explicit choice and hide actuals on hold', async () => {
+  const { ClosingFields } = await vite.ssrLoadModule('/src/planner/closing-fields.jsx');
+  const { closingDraft } = await vite.ssrLoadModule('/src/planner/lot-defaults.js');
+  const lot = {manualLot:'4758/7', jobCards:['151688'], ids:'194844', kg:29, reportedKg:35};
+  const render = patch => renderToString(h(ClosingFields, {lot,draft:{...closingDraft(lot),...patch},change(){}}));
+  const html=render({});
+  assert.match(html,/value="done" selected=""/);
+  assert.match(html,/4758\/7/);
+  assert.match(html,/151688/);
+  assert.match(html,/194844/);
+  assert.match(html,/35 KG reported/);
+  assert.doesNotMatch(html,/value="(?:29|35)"/);
+  assert.doesNotMatch(render({status:'hold'}),/Actual dyed KG|Dyeing date/);
+});
