@@ -1,4 +1,4 @@
-import { lotFilter } from '../../../nath-backend/src/jki-dyeing/app/src/engine/closing-filter.js';
+import { lotFilter } from '../shared/engine/closing-filter.js';
 import { StatusFilter } from './status-filter.jsx';
 import { ProductionResults } from "./production-results.jsx";
 import { LotHold, LotHoldDialog, HeldLots } from './lot-hold.jsx';

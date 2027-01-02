@@ -1,4 +1,4 @@
-import {belowFinishTolerance} from '../../../nath-backend/src/jki-dyeing/app/src/engine/formula-runtime.js';
+import {belowFinishTolerance} from '../shared/engine/formula-runtime.js';
 import { ProductionResults } from "./production-results.jsx";
 import { useState, useEffect } from 'react';
 import { LotAction } from './lot-action.jsx';

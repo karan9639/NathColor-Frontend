@@ -1,4 +1,4 @@
-import {closingKey} from '../../../nath-backend/src/jki-dyeing/app/src/engine/closing-status.js';
+import {closingKey} from '../shared/engine/closing-status.js';
 import { isCalendarDate, todayISO } from '../utils/plant-date.js';
 import { LOT_CLOSING } from '../constants/closing-status.js';
 

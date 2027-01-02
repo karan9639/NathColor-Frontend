@@ -1,4 +1,4 @@
-import { formula } from '../../../nath-backend/src/jki-dyeing/app/src/engine/formula-runtime.js';
+import { formula } from '../shared/engine/formula-runtime.js';
 // The calculators of the Tools page. Each one is data: its fields and one pure function from the entered values to results.
 // Values arrive in base units (m, KG, L, g/m², hours). They inform only; nothing here writes to production or planning.
 import { COUNTS, TEMPERATURES, UNITS, countsOf, fromBase, temperature, texOf } from './units.js';
