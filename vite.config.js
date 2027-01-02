@@ -9,17 +9,13 @@ import { defineConfig, loadEnv, searchForWorkspaceRoot } from "vite";
 
 import { resolveApiRouting } from "./src/config/api-url.js";
 
-// ---------------------------------------------------------
-// Project paths
-// ---------------------------------------------------------
+// =========================================================
+// PROJECT PATHS
+// =========================================================
 
 const frontendRoot = fileURLToPath(new URL("./", import.meta.url));
 
-const frontendPolicy = fileURLToPath(new URL("./src/auth", import.meta.url));
-
-const backendPolicy = fileURLToPath(
-  new URL("../nath-backend/src/auth", import.meta.url),
-);
+const sharedPolicy = resolve(frontendRoot, "src/auth");
 
 const requiredPolicyFiles = [
   "credential-policy.js",
@@ -27,31 +23,70 @@ const requiredPolicyFiles = [
   "login-id.js",
 ];
 
-function hasPolicyFiles(directory) {
-  return requiredPolicyFiles.every((file) =>
-    existsSync(resolve(directory, file)),
-  );
+function validateSharedPolicy() {
+  for (const file of requiredPolicyFiles) {
+    const filePath = resolve(sharedPolicy, file);
+
+    if (!existsSync(filePath)) {
+      throw new Error(
+        `[NathColor] Required authentication policy missing: ${filePath}`,
+      );
+    }
+  }
 }
 
-function resolveSharedPolicy() {
-  // Prefer the frontend copy for standalone Vercel builds.
-  if (hasPolicyFiles(frontendPolicy)) {
-    return frontendPolicy;
+// =========================================================
+// AUTOMATIC BACKEND SELECTION
+// Uses the respective project's vercel.json.
+// Development = Vercel backend.
+// Production = Railway backend.
+// =========================================================
+
+function resolveBackendOrigin() {
+  const configPath = resolve(frontendRoot, "vercel.json");
+
+  if (!existsSync(configPath)) {
+    throw new Error("[NathColor] vercel.json is missing.");
   }
 
-  // Support the shared backend policy in monorepo builds.
-  if (hasPolicyFiles(backendPolicy)) {
-    return backendPolicy;
-  }
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
 
-  throw new Error(
-    "[NathColor] Required authentication policy files are missing.",
+  const apiRewrite = config.rewrites?.find(
+    (rule) => rule.source === "/api/:path*",
   );
+
+  if (!apiRewrite?.destination) {
+    throw new Error(
+      "[NathColor] API backend rewrite is missing in vercel.json.",
+    );
+  }
+
+  let target;
+
+  try {
+    target = new URL(apiRewrite.destination);
+  } catch {
+    throw new Error("[NathColor] Invalid backend URL in vercel.json.");
+  }
+
+  if (
+    !["http:", "https:"].includes(target.protocol) ||
+    target.username ||
+    target.password ||
+    target.search ||
+    target.hash
+  ) {
+    throw new Error(
+      "[NathColor] Backend URL must be a valid HTTP or HTTPS URL.",
+    );
+  }
+
+  return target.origin;
 }
 
-// ---------------------------------------------------------
-// Approved public assets
-// ---------------------------------------------------------
+// =========================================================
+// APPROVED PUBLIC ASSETS
+// =========================================================
 
 const publicFiles = [
   "brand/LICENSE-Inter.txt",
@@ -64,7 +99,6 @@ const publicFiles = [
   "jki-dyeing/redirect.js",
   "jki-dyeing/colour-master-template.csv",
 
-  // Retain legacy planner bookmark assets.
   "jki-dyeing/manifest.webmanifest",
   "jki-dyeing/icon.svg",
   "jki-dyeing/icon-180.png",
@@ -82,8 +116,8 @@ function approvedPublicFiles() {
     buildStart() {
       const files = [
         ...publicFiles,
-        ...optionalPublicFiles.filter((fileName) =>
-          existsSync(resolve(frontendRoot, "public", fileName)),
+        ...optionalPublicFiles.filter((file) =>
+          existsSync(resolve(frontendRoot, "public", file)),
         ),
       ];
 
@@ -115,9 +149,9 @@ function approvedPublicFiles() {
   };
 }
 
-// ---------------------------------------------------------
-// Isolated Vite dependency caches
-// ---------------------------------------------------------
+// =========================================================
+// DEVELOPMENT AND TEST CACHE ISOLATION
+// =========================================================
 
 function isTestProcess(mode) {
   return Boolean(
@@ -134,7 +168,6 @@ function resolveCacheDirectory(mode) {
     return resolve(frontendRoot, "node_modules/.vite");
   }
 
-  // Tests must never invalidate the active development cache.
   const directory = resolve(
     frontendRoot,
     "node_modules/.vite-test",
@@ -148,26 +181,87 @@ function resolveCacheDirectory(mode) {
         force: true,
       });
     } catch {
-      // Cache cleanup must not cause test failures.
+      // Cache cleanup must not interrupt tests.
     }
   });
 
   return directory;
 }
 
-// ---------------------------------------------------------
-// Vite configuration
-// ---------------------------------------------------------
+// =========================================================
+// DEVELOPMENT DEPENDENCY RECOVERY
+// =========================================================
+
+function keepPreparedPackages() {
+  let lastRestart = 0;
+  let restarting = false;
+
+  return {
+    name: "nathcolor-prepared-packages",
+
+    apply: "serve",
+
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const name = /\/\.vite\/deps\/([^?]+\.js)(?:\?|$)/.exec(
+          req.url || "",
+        )?.[1];
+
+        const optimized =
+          server.environments?.client?.depsOptimizer?.metadata?.optimized || {};
+
+        const prepared = name
+          ? Object.values(optimized).find((item) =>
+              item.file?.endsWith("/" + name),
+            )
+          : undefined;
+
+        if (
+          !prepared ||
+          existsSync(prepared.file) ||
+          restarting ||
+          Date.now() - lastRestart < 30_000
+        ) {
+          return next();
+        }
+
+        restarting = true;
+        lastRestart = Date.now();
+
+        server.config.logger.warn(
+          "[NathColor] Prepared dependencies are missing. Restarting dependency optimization.",
+        );
+
+        void server
+          .restart(true)
+          .catch((error) => {
+            server.config.logger.error(
+              `[NathColor] Dependency recovery failed: ${error.message}`,
+            );
+          })
+          .finally(() => {
+            restarting = false;
+          });
+
+        next();
+      });
+    },
+  };
+}
+
+// =========================================================
+// MAIN VITE CONFIGURATION
+// =========================================================
 
 export default defineConfig(({ command, mode }) => {
-  const env = loadEnv(mode, frontendRoot, "");
+  validateSharedPolicy();
 
-  const sharedPolicy = resolveSharedPolicy();
+  const env = loadEnv(mode, frontendRoot, "");
 
   const isDevServer = command === "serve" && !mode.startsWith("production");
 
   // -------------------------------------------------------
-  // API routing
+  // API ROUTING
   // -------------------------------------------------------
 
   const { apiBase, legacyBase } = resolveApiRouting({
@@ -180,7 +274,7 @@ export default defineConfig(({ command, mode }) => {
   });
 
   // -------------------------------------------------------
-  // Development server settings
+  // FRONTEND PORT
   // -------------------------------------------------------
 
   const port = Number(
@@ -191,69 +285,88 @@ export default defineConfig(({ command, mode }) => {
     throw new Error("DEV_SERVER_PORT must be a valid TCP port.");
   }
 
-  const proxyTarget =
-    process.env.DEV_API_PROXY_TARGET ||
-    env.DEV_API_PROXY_TARGET ||
-    "http://127.0.0.1:5000";
+  // -------------------------------------------------------
+  // AUTOMATIC BACKEND ORIGIN
+  // -------------------------------------------------------
 
-  let target;
-
-  try {
-    target = new URL(proxyTarget);
-  } catch {
-    throw new Error("DEV_API_PROXY_TARGET must be an absolute http(s) origin.");
-  }
-
-  if (
-    !["http:", "https:"].includes(target.protocol) ||
-    target.username ||
-    target.password ||
-    target.pathname !== "/" ||
-    target.search ||
-    target.hash
-  ) {
-    throw new Error(
-      "DEV_API_PROXY_TARGET must be an http(s) origin without path or credentials.",
-    );
-  }
+  const backendOrigin = resolveBackendOrigin();
 
   if (command === "serve") {
-    console.info(`[NathColor] API proxy: /api -> ${target.origin}`);
+    console.info(`[NathColor] Backend: ${backendOrigin}`);
+
+    console.info(`[NathColor] API proxy: /api -> ${backendOrigin}`);
   }
 
   // -------------------------------------------------------
-  // API proxy error handling
+  // API PROXY ERROR HANDLING
   // -------------------------------------------------------
 
   let lastProxyErrorAt = 0;
 
   const proxyOptions = {
-    target: target.origin,
+    target: backendOrigin,
 
     changeOrigin: true,
 
+    secure: true,
+
     configure(proxy) {
-      proxy.on("error", (error) => {
+      proxy.on("error", (error, req, res) => {
+        const method = String(req?.method || "").toUpperCase();
+
+        const isReadRequest = ["GET", "HEAD", "OPTIONS"].includes(method);
+
+        const outcomeUnknown = !isReadRequest && error.code !== "ECONNREFUSED";
+
+        const code = outcomeUnknown
+          ? "DATABASE_OUTCOME_UNKNOWN"
+          : "BACKEND_UNAVAILABLE";
+
+        const message = outcomeUnknown
+          ? "The connection was interrupted. Verify whether the action was saved before retrying."
+          : "The NathColor backend is temporarily unavailable. Please try again shortly.";
+
         if (
-          error.code !== "ECONNREFUSED" ||
-          Date.now() - lastProxyErrorAt < 60_000
+          res &&
+          typeof res.writeHead === "function" &&
+          !res.headersSent &&
+          !res.writableEnded
         ) {
-          return;
+          res.writeHead(503, {
+            "Content-Type": "application/json; charset=utf-8",
+
+            "Cache-Control": "no-store",
+
+            "Retry-After": "3",
+          });
+
+          res.end(
+            JSON.stringify({
+              ok: false,
+              success: false,
+              statusCode: 503,
+              code,
+              message,
+              error: message,
+              errors: [],
+            }),
+          );
         }
 
-        lastProxyErrorAt = Date.now();
+        if (Date.now() - lastProxyErrorAt >= 60_000) {
+          lastProxyErrorAt = Date.now();
 
-        console.error(
-          `[NathColor] The backend is not running at ${target.origin}. ` +
-            "Start it in another terminal: cd nath-backend && npm run dev",
-        );
+          console.error(
+            `[NathColor] Backend proxy error at ${backendOrigin}: ${error.code || error.message}`,
+          );
+        }
       });
     },
   };
 
-  // -------------------------------------------------------
-  // Final configuration
-  // -------------------------------------------------------
+  // =======================================================
+  // FINAL CONFIGURATION
+  // =======================================================
 
   return {
     root: frontendRoot,
@@ -264,29 +377,24 @@ export default defineConfig(({ command, mode }) => {
       "import.meta.env.VITE_LEGACY_API_BASE_URL": JSON.stringify(legacyBase),
     },
 
-    plugins: [react(), tailwindcss(), approvedPublicFiles()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      approvedPublicFiles(),
+      keepPreparedPackages(),
+    ],
 
-    // Keep test and development dependency caches separate.
     cacheDir: resolveCacheDirectory(mode),
 
-    // Prepare lazy-loaded dependencies before users open
-    // QR scanners, charts or Excel-related screens.
     optimizeDeps: {
       include: ["jsqr", "recharts", "xlsx", "fflate"],
     },
 
-    // -----------------------------------------------------
-    // Production build
-    // -----------------------------------------------------
-
     build: {
-      // Only approved public files may enter the build.
+      outDir: "dist",
+
       copyPublicDir: false,
     },
-
-    // -----------------------------------------------------
-    // Module resolution
-    // -----------------------------------------------------
 
     resolve: {
       dedupe: ["react", "react-dom", "libphonenumber-js"],
@@ -301,10 +409,6 @@ export default defineConfig(({ command, mode }) => {
         "@login-id": resolve(sharedPolicy, "login-id.js"),
       },
     },
-
-    // -----------------------------------------------------
-    // Local development server
-    // -----------------------------------------------------
 
     server:
       command === "serve"
