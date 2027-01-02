@@ -417,6 +417,19 @@ export default defineConfig(({ command, mode }) => {
       outDir: "dist",
 
       copyPublicDir: false,
+
+      // Stable vendor chunks stay cached across app deploys and download in parallel.
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: "vendor-react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 30 },
+              { name: "vendor-router", test: /node_modules[\\/](react-router|react-router-dom|@remix-run)[\\/]/, priority: 25 },
+              { name: "vendor-data", test: /node_modules[\\/](@tanstack|axios|@reduxjs|redux|react-redux|immer|reselect)[\\/]/, priority: 20 },
+            ],
+          },
+        },
+      },
     },
 
     resolve: {

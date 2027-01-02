@@ -66,7 +66,8 @@ export async function readPlannerResponse(response, context = {}) {
 }
 
 // A restart, a busy moment or a lost connection passes within seconds: a read tries again by itself. A write never does.
-const TEMPORARY = new Set([408,429,502,503,504]);
+// 429 is left out: the limit lasts up to a minute, so retrying within seconds only adds load.
+const TEMPORARY = new Set([408,502,503,504]);
 export const RETRY_DELAYS = [600,1800];
 export function retryRead(count, error) {
     if (error?.status) return TEMPORARY.has(error.status) && error.code!=='INVALID_API_RESPONSE' && count < RETRY_DELAYS.length;
