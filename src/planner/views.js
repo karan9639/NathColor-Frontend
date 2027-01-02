@@ -4224,7 +4224,7 @@ function SavedMachinePage({ user: p, route: a }) {
   if(n)return i(T,{});
   if(!r)return i("section",{class:"card bd machine-workspace col gap12",children:[i("h3",{children:"Unable to load machine plan"}),i("div",{class:"small muted",children:v||"Try again."}),i("div",{class:"row wrap gap8",children:[i(U,{kind:"outline",onClick:retry,children:"Retry"}),typeof o==="string"&&i(U,{kind:"outline",onClick:()=>goDay(1),children:"Next date to issue"}),i("a",{class:"btn outline",href:"#/nath",children:"Plan status"})]})]});
   if (r.noSavedPlan && panel) return panelView;
-  if (r.noSavedPlan && r.hasPendency===false) return i("section",{class:"card bd col gap12",children:[i("h3",{children:"No machine plan yet"}),i(PlannerMachineStatus,{physical:r.physical}),i("a",{class:"btn primary",href:"#/nath",children:"Open Plan status"})]}); if (r.noSavedPlan && nathSession && p.role === "planner") return i(DraftMachinePage,{});
+  if (r.noSavedPlan && r.hasPendency===false) return i("section",{class:"card bd col gap12",children:[i("h3",{children:"No machine plan yet"}),i(PlannerMachineStatus,{physical:r.physical}),i("div",{class:"row wrap gap8",children:[i("a",{class:"btn primary",href:"#/nath",children:"Open Plan status"}),openPanel&&i(U,{kind:"outline",onClick:()=>openPanel("preplan"),children:"Open Pre-plan"})]})]}); if (r.noSavedPlan && nathSession && p.role === "planner") return i(DraftMachinePage,{});
   let f = r.day;
   const held=p.role==="planner" && i(HeldLots,{plan:r,date:I,...actions});
   if (!f) return i("div",{class:"col gap12",children:[
