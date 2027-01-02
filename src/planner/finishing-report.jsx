@@ -1,6 +1,6 @@
 import {belowFinishTolerance} from '../shared/engine/formula-runtime.js';
 import { ProductionResults } from "./production-results.jsx";
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { LotAction } from './lot-action.jsx';
 
 const number = value => value == null || value === '' ? '' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 4 });
@@ -8,6 +8,14 @@ const signed = value => value == null ? '' : (value > 0 ? '+' : '') + number(val
 const round1 = value => Math.round(value * 10) / 10;
 
 const lotKey = lot => lot.day + '|' + lot.ref;
+function indexLots(rows) {
+  const lots = new Map();
+  for (const row of rows) {
+    const key = lotKey(row);
+    if (!lots.has(key)) lots.set(key, row);
+  }
+  return lots;
+}
 const kg = rows => number(round1(rows.reduce((sum, lot) => sum + lot.kg, 0)));
 function EarlierReceipt({hit,request,action}) {
   const [result,setResult]=useState(null);
@@ -33,7 +41,11 @@ export default function FinishingReport(props) {
   const term = find.trim().toUpperCase(), done = tab === 'done';
   const [limit, setLimit] = useState(100), [editing, setEditing] = useState(null);
   const rows = done ? data.done : data.ready;
-  const visible = rows.slice(0, limit);
+  const visible = done || term ? [] : rows.slice(0, limit);
+  const searching = !done && !!term;
+  const readyByLot = useMemo(() => searching && indexLots(data.ready), [searching, data.ready]);
+  const completed = done || searching;
+  const doneByLot = useMemo(() => completed && indexLots(data.done), [completed, data.done]);
   const [explicitTab,setExplicitTab]=useState(false);
   const late = data.ready.filter(lot => lot.late).length;
   const finished = data.done.filter(lot => lot.finishedOn === today && lot.remark !== 'SHADE NOT OK-REDYE');
@@ -46,7 +58,7 @@ export default function FinishingReport(props) {
     return <Button kind={lot.finishedOn ? '' : 'primary'} size="sm" icon={lot.finishedOn ? undefined : 'check'} onClick={() => setEditing(lot)}>{lot.finishedOn ? 'Edit' : 'Finished'}</Button>;
   };
   // The list of all dates has the finished lots only as they are; an earlier lot is read again before it is changed.
-  const finishedAction = row => { const item = data.done.find(lot => lotKey(lot) === lotKey(row)); return item ? action(item) : canEdit && <EarlierEdit row={row} {...props} action={action}/>; };
+  const finishedAction = row => { const item = doneByLot.get(lotKey(row)); return item ? action(item) : canEdit && <EarlierEdit row={row} {...props} action={action}/>; };
   const date = day => formatDate(day, 'dd-mmm');
   const target = lot => <span className={lot.late ? 'badge crit' : ''}>{date(lot.target)}</span>;
   const lotNo = lot => <><b>{lot.checkedLot || lot.unverifiedLot || lot.manualLot || 'N/A'}</b>{lot.unverifiedLot && <span className="small muted"> unverified</span>}<div className="small muted">{lot.ref}</div></>;
@@ -84,7 +96,7 @@ export default function FinishingReport(props) {
       {!done && <input className="input" type="search" style={{width:'220px'}} aria-label="Find a lot" placeholder="Find lot no. / colour / fabric" value={find} onChange={event=>onFind(event.target.value)}/>}
     </div>
     {done ? finishedList(finishedAction) : term ? <ProductionResults scope="finishing" query={find} status={explicitTab||done?tab:"all"} renderLot={hit=>{
-      const item=data.ready.find(x=>lotKey(x)===lotKey(hit)) || data.done.find(x=>lotKey(x)===lotKey(hit));
+      const item=readyByLot.get(lotKey(hit)) || doneByLot.get(lotKey(hit));
       if (item) return action(item);
       return canEdit && ['Done','Part done'].includes(hit.closing)
         ? <EarlierReceipt hit={hit} request={props.request} action={action}/> : null;

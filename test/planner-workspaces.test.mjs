@@ -51,10 +51,10 @@ test('a batch is found by its state and by any part of its identity', () => {
   assert.ok(found('', 'blank', { ...lot, state: 'issued', closing: 'blank' })); assert.ok(!found('', 'hold', { ...lot, state: 'issued', closing: 'blank' }));
 });
 
-test('one list of closing statuses: no Not Done, CLOSED for one order only, blank when nobody recorded one', async () => {
+test('one list of closing statuses: no Not Done, CLOSED also supports a whole lot, blank when nobody recorded one', async () => {
   const c = await vite.ssrLoadModule('/src/constants/closing-status.js');
   assert.deepEqual(c.CLOSING.map(x => x.word), ['DONE', 'PART DONE', 'HOLD', 'GREIGE NOT READY', 'LAB DIP NOT OK', 'SHADE NOT OK – RE DYE', 'OTHER REASON', 'CLOSED']);
-  assert.ok(!c.LOT_CLOSING.some(x => x.key === 'closed')); assert.ok(c.CLOSING.every(x => x.effect));
+  assert.deepEqual(c.LOT_CLOSING.map(x=>x.key), c.CLOSING.map(x=>x.key)); assert.ok(c.CLOSING.every(x => x.effect));
   assert.deepEqual([c.closingState({}), c.closingState({ planningHold: 'x' }), c.closingState({ closingKey: 'greige', planningHold: 'x' })], ['blank', 'blank', 'greige']);
   assert.deepEqual([c.closingFilter('notdone'), c.closingFilter('shade')], ['', 'shade'], 'a link of an earlier version shows all lots');
   assert.deepEqual(machine.ISSUED_FILTERS.map(x => x[0]), ['', ...c.LOT_CLOSING.map(x => x.key), 'blank']);

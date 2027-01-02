@@ -24,14 +24,15 @@ function Report({params}) {
   return <a className="btn outline" href={'/api/mes?'+new URLSearchParams(params)} download>Download Excel</a>;
 }
 
-function Grid({columns,rows,empty,filter,remote}) {
+function Grid({columns,rows,empty,filter,remote,renderRow}) {
   const [cursor,setCursor]=useState({});
   const total=remote?.count ?? rows.length;
   const pages=Math.ceil(total/size);
   const page=remote?.page || (filter===cursor.filter ? Math.min(pages,cursor.page) : 1);
   const turn=n=>remote ? remote.turn(n) : setCursor({page:n,filter});
   if (!rows.length) return <p className="muted">{empty}</p>;
-  const visible=remote ? rows : rows.slice((page-1)*size,page*size);
+  const pageRows=remote ? rows : rows.slice((page-1)*size,page*size);
+  const visible=renderRow ? pageRows.map(renderRow) : pageRows;
   return <>
     <div className="row wrap gap8 small">
       <span className="grow">{(page-1)*size+1}–{Math.min(page*size,total)} of {total}</span>
@@ -55,7 +56,7 @@ function Grid({columns,rows,empty,filter,remote}) {
 
 export function BatchTable({data,search,editSearch,showMatch,choose,selected,dye,busy}) {
   const [global,setGlobal]=useState(false), [stage,setStage]=useState('');
-  const lots=data.lots.filter(l=>(!stage||stage===l.stage) && matches([l.ref,l.lotNo,...(l.jobCards||[]),l.manualCard,l.orders,l.mc,l.fabric,l.colour],search));
+  const lots=!stage && !search.trim() ? data.lots : data.lots.filter(l=>(!stage||stage===l.stage) && matches([l.ref,l.lotNo,...(l.jobCards||[]),l.manualCard,l.orders,l.mc,l.fabric,l.colour],search));
   return <>
     <div className="mes-fields">
       <Search title={global?'Find a lot on any date':'Lot, order, machine, fabric or colour'} value={search} change={editSearch}/>
@@ -65,11 +66,11 @@ export function BatchTable({data,search,editSearch,showMatch,choose,selected,dye
     {global && search.trim() ? <ProductionResults query={search} scope="mes" onSelect={showMatch} renderLot={()=>null}/> :
       <Grid filter={JSON.stringify([data.day,search,stage])} empty="No matching lots for this issued date."
         columns={['Issued ref','Lot No.','Job Card','Order ID','Machine','Fabric / colour','Planned KG','Actual start','Actual end','Dyed on','Stage',...(dye?['Action']:[])]}
-        rows={lots.map(l=>[l.ref,l.ref,l.lotNo,[...(l.jobCards||[]),l.manualCard].filter(Boolean).join(', '),l.orders,l.mc,l.fabric+' · '+l.colour,formatNumber(l.kg),time(l.batch?.start),time(l.batch?.end),date(l.dyedOn),
+        rows={lots} renderRow={l=>[l.ref,l.ref,l.lotNo,[...(l.jobCards||[]),l.manualCard].filter(Boolean).join(', '),l.orders,l.mc,l.fabric+' · '+l.colour,formatNumber(l.kg),time(l.batch?.start),time(l.batch?.end),date(l.dyedOn),
           <span>{l.stage} {l.late && <span className="badge warn">Late</span>}</span>,
           ...(dye?[<button disabled={busy} className="btn outline small" aria-label={'Record times of '+l.ref} onClick={e=>{
             choose(l.ref);e.currentTarget.closest('.planner-content')?.scrollIntoView({block:'start'});
-          }}>{selected===l.ref?'Selected':'Times'}</button>]:[])])}/>}
+          }}>{selected===l.ref?'Selected':'Times'}</button>]:[])]}/>}
   </>;
 }
 
@@ -110,10 +111,10 @@ export function Machines({data,dye,busy,save}) {
     </div>
     <Grid filter={JSON.stringify([search,state])} empty="No matching machines."
       columns={['Machine','Type','Capacity KG','Current status','Lot / evidence',...(dye?['Action']:[])]}
-      rows={visible.map(m=>[m.position,m.name,m.type,formatNumber(m.capacity),<Status state={m.state}/>,
-        [m.activeRef,m.reason,m.availabilityEvidence,m.availableSince&&time(m.availableSince)].filter(Boolean).join(' · '),...(dye?[controls(m)]:[])])}/>
+      rows={visible} renderRow={m=>[m.position,m.name,m.type,formatNumber(m.capacity),<Status state={m.state}/>,
+        [m.activeRef,m.reason,m.availabilityEvidence,m.availableSince&&time(m.availableSince)].filter(Boolean).join(' · '),...(dye?[controls(m)]:[])]}/>
     {data.jets.length>0 && <details><summary>Downtime history · all dates</summary>
-      <Grid columns={['Machine','Down from','Up at','Reason','Operator']} rows={data.jets.map(j=>[j.id,j.mc,time(j.start),j.end?time(j.end):'Still down',j.reason,j.actor])}/>
+      <Grid columns={['Machine','Down from','Up at','Reason','Operator']} rows={data.jets} renderRow={j=>[j.id,j.mc,time(j.start),j.end?time(j.end):'Still down',j.reason,j.actor]}/>
     </details>}
   </>;
 }

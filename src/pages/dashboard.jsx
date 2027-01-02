@@ -131,7 +131,7 @@ function MerchDashboard(){
 function FactoryDashboard() {
   const overview=useQuery({queryKey:['dashboard-overview'],staleTime:15_000,refetchInterval:30_000,
     queryFn:({signal})=>dashboardService.overview({signal})});
-  const jobCards=useQuery({queryKey:['dashboard-job-card-counts'],staleTime:30_000,enabled:overview.isSuccess,
+  const jobCards=useQuery({queryKey:['dashboard-job-card-counts'],staleTime:30_000,
     queryFn:({signal})=>dashboardService.jobCardCounts({signal})});
   const cardCount=status=>jobCards.data?.[status] ?? (jobCards.isPending?'Loading…':'Unavailable');
   const {production,stock}=overview.data?.operations||{}, stages=production?.stages;

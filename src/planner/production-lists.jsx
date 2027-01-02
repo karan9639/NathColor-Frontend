@@ -13,12 +13,12 @@ import { BLANK, closingFilter, closingTone, closingWord } from '@/constants/clos
 
 const SIZE = 100, number = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 });
 const kg = value => value == null ? '—' : number.format(value);
-function useList(path, keys, useRead) {
+function useList(path, keys, useRead, enabled = true) {
   const [params, update] = useWorkspaceQuery(), page = Math.max(0, Math.trunc(Number(params.get('page')) || 1) - 1), q = params.get('q') || '', [text, setText] = useState(q);
   useEffect(() => { setText(old => old.trim() === q ? old : q); }, [q]);
-  useEffect(() => { if (text.trim() === q) return undefined; const timer = setTimeout(() => update({ q: text.trim(), page: '' }), 250); return () => clearTimeout(timer); }, [text, q]);
+  useEffect(() => { if (!enabled || text.trim() === q) return undefined; const timer = setTimeout(() => update({ q: text.trim(), page: '' }), 250); return () => clearTimeout(timer); }, [enabled, text, q]);
   const filters = new URLSearchParams(keys.map(key => [key, params.get(key)]).filter(([, value]) => value));
-  const read = useRead(path + (path.includes('?') ? '&' : '?') + filters + (filters.size ? '&' : '') + 'choices=1&limit=' + SIZE + '&offset=' + page * SIZE, [], { keep: true });
+  const read = useRead(!enabled ? null : path + (path.includes('?') ? '&' : '?') + filters + (filters.size ? '&' : '') + 'choices=1&limit=' + SIZE + '&offset=' + page * SIZE, [], { keep: true });
   return { params, active: [...filters.keys()].filter(key => !['q', 'sort', 'status'].includes(key)).length, update: values => update({ page: '', ...values }), page, text, setText, filters, ...read };
 }
 const Choice = ({ label, name, list, options, all }) => <select className="input" aria-label={label} value={list.params.get(name) || ''} onChange={event => list.update({ [name]: event.target.value })}>
@@ -33,8 +33,12 @@ function Pages({ list, total, note, unit='lots' }) {
 const State = ({ list, empty }) => list.error ? <p role="alert" className="clean-alert"><span>{list.error}</span><button type="button" className="btn small" onClick={list.reload}>Try again</button></p>
   : !list.data ? <p role="status" className="issue-empty">Loading…</p> : !list.data.rows.length ? <p className="issue-empty">{empty}</p> : null;
 
-export function ClosingList({ useRead, date, upload, canEdit, request, notify, refresh }) {
-  const list = useList('/api/closing/list', ['status', 'from', 'to', 'by', 'flow', 'mc', 'cust', 'brand', 'q', 'sort'], useRead), { data, params, update } = list, status = closingFilter(params.get('status') || '');
+// Start the page and its issued-date selector together on an all-dates route.
+export function useClosingList(useRead, enabled) {
+  return useList('/api/closing/list', ['status', 'from', 'to', 'by', 'flow', 'mc', 'cust', 'brand', 'q', 'sort'], useRead, enabled);
+}
+export function ClosingList({ list, date, upload, canEdit, request, notify, refresh }) {
+  const { data, params, update } = list, status = closingFilter(params.get('status') || '');
   // Selected lots stay selected while the page, the filters or the dates change.
   const [picked, setPicked] = useState(() => new Map()), [sheet, setSheet] = useState(null), [sending, setSending] = useState(false);
   const keyOf = lot => lot.day + '|' + lot.ref, rows = data?.rows || [], editableRows = rows.filter(lot => !lot.byLine), here = editableRows.length > 0 && editableRows.every(lot => picked.has(keyOf(lot)));
@@ -102,8 +106,14 @@ export function FinishedList({ useRead, date, actionOf, Download }) {
 
 // The visible page and both downloads use the same parameters. Pagination is
 // deliberately excluded from Excel, including when the current page changes.
-export function StationList({kind,useRead,date,upload,canEdit,refresh}){
-  const list=useList('/api/stages?list='+kind,['status','from','to','mc','cust','brand','q'],useRead);
+export function useStationList(kind, useRead, enabled = true) {
+  return useList('/api/stages?list='+kind,['status','from','to','mc','cust','brand','q'],useRead,enabled);
+}
+export function StationList({kind,useRead,...props}){
+  const list=useStationList(kind,useRead);
+  return <StationPage kind={kind} list={list} {...props}/>;
+}
+export function StationPage({kind,list,date,upload,canEdit,refresh}){
   const {data,params,update}=list,labels=Object.fromEntries(data?.statuses||[]);
   const basis=kind==='quality'?'Measurement date':kind==='redye'?'Request date':kind==='finishing'?'Dyeing date':'Issued date';
   const save=async()=>{await list.reload();refresh?.();};

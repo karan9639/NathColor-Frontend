@@ -9,7 +9,7 @@ import { sortRows } from './sort-by.jsx';
 import { WorkExcel } from './work-excel.jsx';
 import { Help } from './help.jsx';
 import { ScanButton } from '@/components/production/scan-button';
-import { ClosingList, FinishedList, StationList } from './production-lists.jsx';
+import { ClosingList, FinishedList, StationList, StationPage, useClosingList, useStationList } from './production-lists.jsx';
 import { LotLink } from './lot-detail.jsx';
 import { CLOSING, CLOSING_FILTERS, LOT_CLOSING, closingState } from '@/constants/closing-status';
 import { OrderHold, holdResult } from '@/components/planning/hold-dialog';
@@ -324,8 +324,10 @@ function B(p, a = [], { live: o = true, keep = false } = {}) {
     return result;
   },[p,owners]);
   const reload=Ua(()=>load(true),[load]);
+  // C clears pre-save reads. Both the caller and the revision effect can await the same fresh request.
+  const refreshAll=Ua(()=>{C();return load(false);},[load]);
   s(()=>{load(false);return ()=>{sequence.current++;};},[p,owners,o?revision:0,...a]);
-  return {...(state.requestKey===p?state:{data:keep&&p?state.data:null,loading:!!p&&!(keep&&state.data),refreshing:!!(keep&&state.data),error:"",requestKey:p}),reload};
+  return {...(state.requestKey===p?state:{data:keep&&p?state.data:null,loading:!!p&&!(keep&&state.data),refreshing:!!(keep&&state.data),error:"",requestKey:p}),reload,refreshAll};
 }
 function Ra() { return Lp(PlannerRoute); }
 var ci = (path) => navigatePlanner(path),
@@ -4213,7 +4215,7 @@ function SavedMachinePage({ user: p, route: a }) {
   const openPanel=nathSession&&["planner","director"].includes(p.role)?key=>{const go=()=>ci(key?"/"+key:"/machine/"+machineDay);let ready;try{ready=key&&plannerPart(key)}catch{ready=null}Promise.resolve(ready).catch(()=>{}).then(go)}:null;
   const panelView=panel&&i(MachinePanel,{panel,user:p,route:a});
   let o = machineDay,
-    { data: r, loading: n, error: v, reload: retry, refreshing: turning } = B("/api/plan/machine?"+(typeof o==="string"?"date="+o.slice(1):"day="+o), [], {keep:true}),
+    { data: r, loading: n, error: v, reload: retry, refreshAll, refreshing: turning } = B("/api/plan/machine?"+(typeof o==="string"?"date="+o.slice(1):"day="+o), [], {keep:true}),
     [c, d] = Z(null),
     [h, l] = Z(!1);
   const actions=useMachineActions(retry);
@@ -4263,7 +4265,7 @@ function SavedMachinePage({ user: p, route: a }) {
           }),
         }),
         i(MachineToolbar,{upload:zi,day:f.date,summary:r.summary,issueDay:r.issueDay,draftOnly:r.draftOnly,canEdit:p.role==="planner",canApprove:p.mayApprove!==false,canRelease:nathSession&&p.role==="planner"&&p.mayApprove!==false&&!r.issued&&f.date===r.issueDay,canAdd:r.canAdd,
-          request:L,date:I,refresh:async()=>{C();await retry();},filter,setFilter:q=>panel?ci("/machine/"+machineDay+"?"+new URLSearchParams(Object.entries(q).filter(([,value])=>value))):setQuery(q),openLot:d,panel,openPanel,
+          request:L,date:I,refresh:refreshAll,filter,setFilter:q=>panel?ci("/machine/"+machineDay+"?"+new URLSearchParams(Object.entries(q).filter(([,value])=>value))):setQuery(q),openLot:d,panel,openPanel,
           reports:r.reportDays&&[["Pendency",r.reportDays.pendency],["Job Cards",r.reportDays.opening]].filter(([,day])=>day>0).map(([name,day])=>[name,I(day,"dd-mmm")]),
           controls:i("div",{class:"machine-date-controls",children:[i(U,{kind:"outline","aria-label":"Previous date",disabled:!earlier&&f.day<=1,onClick:()=>earlier?goDay("d"+earlier):goDay(f.day-1),children:"\u2039"}),
             i("input",{type:"date",class:"input machine-date-pick","aria-label":"Machine plan date",value:isoDay(f.date),onChange:e=>{
@@ -4278,7 +4280,7 @@ function SavedMachinePage({ user: p, route: a }) {
             ],planReport:p.role==="planner"||p.role==="director",
           notes:[i("div",{children:[i("dt",{children:"Shades W \u00b7 L \u00b7 M \u00b7 D \u00b7 B"}),i("dd",{children:f.mix.join(" \u00b7 ")})]},"mix"),
             f.ded.length>0&&i("div",{children:[i("dt",{children:"Dedicated machines"}),i("dd",{children:f.ded.map(g=>g.pool+" "+g.lots).join(" \u00b7 ")})]},"ded")]}),
-        filter.q.trim().length>1&&i(FindLot,{term:filter.q.trim(),open:!f.rows.some(row=>row.cells.some(cell=>cell.kind==="lot"&&batchMatches(cell,row.mc,{q:filter.q}))),request:L,date:I,refresh:async()=>{C();await retry();},canEdit:p.role==="planner"&&!r.draftOnly,openLot:lot=>d(lot.ref)}),
+        filter.q.trim().length>1&&i(FindLot,{term:filter.q.trim(),open:!f.rows.some(row=>row.cells.some(cell=>cell.kind==="lot"&&batchMatches(cell,row.mc,{q:filter.q}))),request:L,date:I,refresh:refreshAll,canEdit:p.role==="planner"&&!r.draftOnly,openLot:lot=>d(lot.ref)}),
         panelView,
         panel!=="issue"&&i(PartBoundary,{name:"Planning exceptions",children:i(Suspense,{fallback:null,children:i(MachineExceptions,{onResolved:retry})})}),
         held,p.role==="planner"&&!r.issued&&!r.draftOnly&&i(ManualSlots,{useRead:B,request:L,date:I,refresh:C}),
@@ -4292,7 +4294,7 @@ function SavedMachinePage({ user: p, route: a }) {
           this,
         ),
         i(PlannerMachineStatus,{physical:r.physical,capacity:r.capacity}),
-        slot && i(SuggestLots,{slot,request:L,date:I,refresh:async()=>{C();await retry();},canEdit:p.role==="planner",onClose:()=>setSlot(null)}),
+        slot && i(SuggestLots,{slot,request:L,date:I,refresh:refreshAll,canEdit:p.role==="planner",onClose:()=>setSlot(null)}),
         c && ((cell=>r.issued&&cell ? i(IssuedLot,{day:f.date,cell,canHold:p.role==="planner",canUndo:p.role==="planner"&&p.mayApprove!==false,date:I,actions,onClose:()=>d(null)})
           : i(Bi,{lotRef:c,user:p,onClose:()=>d(null)}))(f.rows?.flatMap(m=>m.cells||[]).find(x=>x.kind==="lot"&&x.ref===c))),
       ],
@@ -4937,6 +4939,7 @@ function Da({ user: p, route: a }) {
   );
 }
 function no({ user: p, want: a, focus="" }) {
+  const list=useStationList("lotmaking",B,a==="all");
   let { data: o, error: readError, reload: readAgain } = B("/api/stages");
   if (!o) return i(T, { read: { error: readError, reload: readAgain } }, void 0, !1, void 0, this);
   let r = [...o.days].sort((c, d) => c.day - d.day);
@@ -4975,7 +4978,7 @@ function no({ user: p, want: a, focus="" }) {
           void 0,
           this,
         ),
-        v==="all"?stationList("lotmaking",p.role==="planner"||p.role==="greige"):v ? i(vo, { day: v, user: p, focus }, v+":"+focus, !1, void 0, this) : null,
+        v==="all"?i(StationPage,{kind:"lotmaking",list,date:I,upload:zi,canEdit:p.role==="planner"||p.role==="greige",refresh:C}):v ? i(vo, { day: v, user: p, focus }, v+":"+focus, !1, void 0, this) : null,
       ],
     },
     void 0,
@@ -6971,7 +6974,7 @@ function Ea({ user: p, route }) {
     if(!(await ask({title:`Take back finishing of ${lot.ref}?`,yes:"Take back",text:"The lot goes back to the waiting list. A metres-short re-dye made from it is removed if it is not issued yet."})))return;
     const result=await L("/api/finishing/set",{day:lot.day,ref:lot.ref,clear:true});
     toast(result.ok?"Taken back":result.error,result.ok?"ok":"err");
-    await reload();C();
+    C();
   };
   return i("div",{children:[
     canEdit&&i(DepartmentFileBack,{kind:"finishing",reload}),
@@ -7037,6 +7040,7 @@ function pr({ user: p, route: a }) {
     n = Number(a.args[0]) || 0;
   const notify=u();
   const everyDate=a.args[0]==="all"||a.q.get("view")==="list", [,setQuery]=useWorkspaceQuery(), status=a.q.get("status")||"";
+  const list=useClosingList(B,everyDate);
   if (!n && r && r.length) {
     let v = ii(),
       c = r.filter((h) => h.day <= v);
@@ -7076,7 +7080,7 @@ function pr({ user: p, route: a }) {
             ...r.map(day=>i("option",{value:String(day.day),children:I(day.day,"dddd dd-mmm-yyyy")+(day.openLots>0?" · "+day.openLots+" lots open":"")},day.day))]})]}),
           !everyDate&&i(StatusFilter,{value:status,onChange:status=>setQuery({status})}),
           !everyDate&&i("button",{class:"btn small outline","aria-pressed":status==="lab",onClick:()=>setQuery({status:status==="lab"?"":"lab"}),children:status==="lab"?"Clear Lab Dip filter":"Lab Dip needed"})]}),
-        everyDate ? i(ClosingList,{useRead:B,date:I,upload:zi,request:L,notify,refresh:C,canEdit:p.role==="planner"||p.role==="dyehouse"}) : n
+        everyDate ? i(ClosingList,{list,date:I,upload:zi,request:L,notify,refresh:C,canEdit:p.role==="planner"||p.role==="dyehouse"}) : n
           ? i(mo, { day: n, user: p, status, focus:a.q?.get("q")||"" }, n+":"+(a.q?.get("q")||""), !1, void 0, this)
           : null,
       ],
