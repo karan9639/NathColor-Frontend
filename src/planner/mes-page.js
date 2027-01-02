@@ -81,7 +81,7 @@ export function MesPage({user,route,confirm}){
    setBusy(true);setError('');setNote('');
    try {
      const result=await request(path,body);
-     if(!result.ok){if(path==='/jet')await refresh();setError(result.error);return;}
+     if(!result.ok){if(path==='/jet'||path==='/batch')await refresh();setError(result.error);return;}
      setNote(result.message||(result.unchanged?'Already saved.':'Saved.'));
      after?.();
      await refresh();
@@ -118,7 +118,8 @@ export function MesPage({user,route,confirm}){
  }
  const options=[['','Select issued lot'],...(data?.lots||[]).map(l=>[l.ref,l.ref+' · '+l.fabric+' · '+l.colour])];
  const selected=data?.lots.find(x=>x.ref===ref);
- const choose=v=>{if(saving.current)return;setRef(v);const l=data?.lots.find(x=>x.ref===v);setStart(l?.batch?.start||'');setEnd(l?.batch?.end||'');setReason(l?.batch?.reason||'');setCleanTime('');setCleanEvidence('');};
+ const expectedBatch=useRef({});
+ const choose=v=>{if(saving.current)return;setRef(v);const l=data?.lots.find(x=>x.ref===v);expectedBatch.current={start:l?.batch?.start||'',end:l?.batch?.end||'',reason:l?.batch?.reason||''};setStart(l?.batch?.start||'');setEnd(l?.batch?.end||'');setReason(l?.batch?.reason||'');setCleanTime('');setCleanEvidence('');};
  const card=(title,...children)=>el('section',{className:'card pad col gap12',style:{marginBottom:16}},el('h2',null,title),...children);
  const fields=(...children)=>el('div',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%, 190px),1fr))',gap:12}},...children);
  const tabs=receiptsOnly?['Greige receipts']:['Batch times','Machines',...(view?['MES events']:[])];
@@ -139,7 +140,7 @@ export function MesPage({user,route,confirm}){
      el('div',{className:'row wrap gap8 mt8'},el('span',{className:'small'},'Record the greige receipts and check the lots already made before you turn it on.'),btn('Turn on',enableTrace,busy,'outline')))),
  tabs.length>1&&el('div',{className:'tabs-row',role:'group','aria-label':'Batch times and machines'},...tabs.map(x=>el('button',{type:'button',key:x,'aria-pressed':x===tab,className:'tab-btn'+(x===tab?' on':''),disabled:busy,onClick:()=>{setNote('');setTab(x);}},x))),
  changingDay&&el('p',{role:'status'},'Loading issued lots…'),
- !changingDay&&tab==='Batch times'&&dye&&selected&&card('Batch start / end',fields(select('Issued lot',ref,choose,options),input('Batch start',start,setStart,'datetime-local'),input('Batch end',end,setEnd,'datetime-local'),input('Exception / correction reason',reason,setReason)),actions(btn(busy?'Saving batch times…':'Save batch times',()=>save('/batch',{day:data.day,ref,start,end,reason}),busy||!ref))),
+ !changingDay&&tab==='Batch times'&&dye&&selected&&card('Batch start / end',fields(select('Issued lot',ref,choose,options),input('Batch start',start,setStart,'datetime-local'),input('Batch end',end,setEnd,'datetime-local'),input('Exception / correction reason',reason,setReason)),actions(btn(busy?'Saving batch times…':(selected.batch?.start?'Update batch times':'Save batch times'),()=>save('/batch',{day:data.day,ref,start,end,reason,expectedBatch:expectedBatch.current},()=>{expectedBatch.current={start,end,reason:reason.trim()||expectedBatch.current.reason};}),busy||!ref))),
  !changingDay&&tab==='Batch times'&&dye&&selected?.batch?.end&&card('Machine cleaning',
    selected.batch.cleaned_at ? el('p',null,`Completed ${formatDate(selected.batch.cleaned_at,true)} · ${selected.batch.cleaning_evidence}`) :
      fields(input('Cleaning completed at',cleanTime,setCleanTime,'datetime-local'),input('Cleaning record reference',cleanEvidence,setCleanEvidence)),

@@ -1,3 +1,4 @@
+import {closingKey} from '../../../nath-backend/src/jki-dyeing/app/src/engine/closing-status.js';
 import { isCalendarDate, todayISO } from '../utils/plant-date.js';
 import { LOT_CLOSING } from '../constants/closing-status.js';
 
@@ -31,7 +32,7 @@ export function closingDraft(lot, bulk = false) {
   const entry = lot.entry || {};
   const key = entry.key || lot.closingKey || lot.closing?.state || lot.state;
   const saved = LOT_CLOSING.find(s => s.key === key) ||
-    LOT_CLOSING.find(s => s.word === String(entry.status || lot.status).toUpperCase());
+    LOT_CLOSING.find(s => s.key === closingKey(entry.status || lot.status,entry.reason || lot.reason));
   const today = todayISO();
   const on = [entry.dyed_on, entry.on, lot.dyedOn, lot.dates?.dyed, lot.batchEnd, lot.erpLot?.closedOn, lot.knownOn]
     .map(iso).find(d => isCalendarDate(d) && d <= today);
@@ -43,4 +44,15 @@ export function closingDraft(lot, bulk = false) {
     remarks: entry.remarks || lot.remarks || lot.closingNote || '',
     releaseOn: iso(entry.release_on || entry.release || lot.releaseOn),
   };
+}
+
+// An event is a correction only when explicitly supplied by the caller.
+// Repeated passes must never inherit another pass's time or machine.
+export function stationDraft(stage,lot,event,now) {
+  const values=Object.fromEntries(stage.fields.map(f=>[f.name,f.type==='datetime'?now:'']));
+  const [when,machine]=stage.fields;
+  const planned=stage.act==='jet' && lot?.machines?.find(m=>m.planned&&m.free);
+  if(machine) values[machine.name]=event?.machine||planned?.name||'';
+  if(when&&event?.at)values[when.name]=event.at.slice(0,16);
+  return values;
 }

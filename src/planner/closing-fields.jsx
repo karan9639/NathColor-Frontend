@@ -22,7 +22,7 @@ export function ClosingFields({lot, draft, change, sharedKg, bulk = false}) {
   const suggested = lot.reportedKg || plan;
   const cards = [...new Set([...(lot.jobCards || []), lot.manualCard].filter(Boolean))];
   const facts = lot.facts || lot;
-  const info = [lot.cust || lot.customer, cards.length && 'Job Card ' + cards.join(', '), lot.ids && 'Order ' + lot.ids, facts.gsm && facts.gsm + ' GSM', facts.uom].filter(Boolean);
+  const info = [lot.cust || lot.customer, cards.length && 'Job Card ' + cards.join(', '), lot.ids && 'Order ' + lot.ids, (lot.poNumber || facts.refPo) && 'PO ' + (lot.poNumber || facts.refPo), facts.gsm && facts.gsm + ' GSM', facts.uom].filter(Boolean);
   return <>
     {info.length > 0 && <p className="col-span-full break-words text-sm text-muted-foreground">{info.join(' · ')}</p>}
     <Field label="Closing Status" required={!bulk} hint={blockedOutput(lot) ? 'Resolve the greige shortage or failed lab dip before recording output.' : closingEffect(status)}>

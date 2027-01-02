@@ -117,3 +117,28 @@ test('closing fields show reported weight as an explicit choice and hide actuals
   assert.doesNotMatch(html,/value="(?:29|35)"/);
   assert.doesNotMatch(render({status:'hold'}),/Actual dyed KG|Dyeing date/);
 });
+
+test('All Dates station screens apply the displayed filters to both downloads and respect account rights',async()=>{
+  const {StationList}=await vite.ssrLoadModule('/src/planner/production-lists.jsx');
+  const {AuthContext}=await vite.ssrLoadModule('/src/context/AuthContext.jsx');
+  for(const kind of ['lotmaking','labdip','finishing','quality','redye','jet','chemicals','processing']){
+    let path;
+    const useRead=url=>{path=url;return {data:{rows:[],total:0,counts:{all:2,pending:1,ok:1},statuses:[['pending','Pending'],['ok','OK']]}}};
+    const render=canEdit=>renderToString(h(MemoryRouter,{initialEntries:['/?from=2026-12-01&to=2026-12-31&mc=J-1&brand=ABC&cust=Test&q=4758&status=pending,ok']},
+      h(AuthContext.Provider,{value:{user:{roles:['admin']}}},h(StationList,{kind,useRead,canEdit}))));
+    const html=render(true);
+    assert.match(html,/Select All/);assert.match(html,/Clear Selection/);
+    assert.match(html,/Download Editable Workbook/);assert.match(html,/File Back/);
+    const links=[...html.matchAll(/href="([^"]*work-file[^"]*)"/g)].map(m=>new URL(m[1].replaceAll('&amp;','&'),'http://test'));
+    assert.equal(links.length,2);
+    assert.equal(links[0].searchParams.get('report'),'1');
+    for(const link of links){
+      assert.equal(link.pathname,'/api/work-file/'+kind+'.xlsx');
+      for(const key of ['from','to','mc','cust','brand','q','status'])assert.equal(link.searchParams.get(key),new URL(path,'http://test').searchParams.get(key));
+      assert.equal(link.searchParams.has('limit'),false);
+    }
+    const readonly=render(false);
+    assert.match(readonly,/Download Report/);
+    assert.doesNotMatch(readonly,/Download Editable Workbook|File Back/);
+  }
+});

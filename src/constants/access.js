@@ -27,6 +27,7 @@ export function pageOf(address) {
   return HOST_PAGES.find(([pattern]) => pattern.test(path))?.[1] || '';
 }
 export function mayOpen(address, account) {
+  if (/^\/tools(?:[/?#]|$)/i.test(address)) return (Array.isArray(account?.roles) ? account.roles : [String(account?.role||'').trim().toLowerCase()]).includes('admin');
   if (!limited(account)) return true;
   const path = address.split(/[?#]/)[0].replace(/\/+$/,'') || '/', access = account.access;
   if (/^\/account(\/|$)/.test(path)) return true;

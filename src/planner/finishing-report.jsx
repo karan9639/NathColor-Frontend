@@ -1,3 +1,4 @@
+import {belowFinishTolerance} from '../../../nath-backend/src/jki-dyeing/app/src/engine/formula-runtime.js';
 import { ProductionResults } from "./production-results.jsx";
 import { useState, useEffect } from 'react';
 import { LotAction } from './lot-action.jsx';
@@ -36,7 +37,7 @@ export default function FinishingReport(props) {
   const [explicitTab,setExplicitTab]=useState(false);
   const late = data.ready.filter(lot => lot.late).length;
   const finished = data.done.filter(lot => lot.finishedOn === today && lot.remark !== 'SHADE NOT OK-REDYE');
-  const short = data.done.filter(lot => (!lot.remark || lot.remark === 'SHORT QUANTITY') && lot.plannedMtr > 0 && lot.recd != null && lot.recd < lot.plannedMtr * (1 - data.shortTol));
+  const short = data.done.filter(lot => (!lot.remark || lot.remark === 'SHORT QUANTITY') && lot.plannedMtr > 0 && lot.recd != null && belowFinishTolerance(lot.plannedMtr,lot.recd,data.shortTol));
   const empty = term ? 'No matching lots.' : done ? 'Nothing finished in the last 14 days.' : 'No lots waiting for finishing.';
   const action = lot => {
     if (!canEdit) return null;

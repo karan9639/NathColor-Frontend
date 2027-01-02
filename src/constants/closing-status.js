@@ -22,7 +22,7 @@ export const needsRemark = key => key === 'other';
 export const BLANK = 'Blank / Not Recorded';
 export const CLOSING_FILTERS = [['', 'All'], ...LOT_CLOSING.map(status => [status.key, status.word]), ['blank', BLANK]];
 // "Not Done" of an earlier link is no status any more; such a link shows all lots.
-export const closingFilter = value => CLOSING_FILTERS.some(([key]) => key === value) ? value : '';
+export const closingFilter = value => [...new Set(String(value || '').split(',').filter(k=>k && CLOSING_FILTERS.some(([key])=>key === k)))].join(',');
 // The status of an issued lot as the server read it. Blank means that nobody recorded one,
 // also when a planning hold keeps the lot waiting: that is shown beside the status.
 export const closingState = lot => lot.closingKey || 'blank';

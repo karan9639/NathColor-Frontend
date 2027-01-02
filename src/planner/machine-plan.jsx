@@ -65,10 +65,20 @@ function FillDay({ day, issued, request, date, refresh, onClose }) {
 
 // What has to come from U-3 for the date, one row per fabric. A status here is a follow-up note: stock counts when U-2 reports it.
 function Arrangement({ day, request, upload, date, onClose }) {
-  const [scope, setScope] = useState('day'), [search, setSearch] = useState(''), [saving, setSaving] = useState('');
+  const [scope, setScope] = useState('day'), [search, setSearch] = useState(''), [saving, setSaving] = useState(new Set());
   const query = new URLSearchParams({ ...(scope === 'day' ? { day } : {}), ...(search.trim() ? { q: search.trim() } : {}) }).toString();
   const [data, reload] = useRequest('/api/plan/arrangement?' + query, request), excelButton = 'inline-flex h-9 items-center rounded-lg border border-border px-3 text-sm font-medium hover:bg-muted';
-  const save = async (row, change) => { setSaving(row.key); const result = await request('/api/plan/arrangement', { fabric: row.fabric, status: row.status, note: row.note, ...change }); setSaving(''); if (!result.ok) toast.error(result.error); else reload(); };
+  const pending=useRef(new Set());
+  const save = async (row, change) => {
+    if(pending.current.has(row.key)) return;
+    pending.current.add(row.key);setSaving(new Set(pending.current));
+    try {
+      const result=await request('/api/plan/arrangement',{fabric:row.fabric,status:row.status,note:row.note,revision:row.revision,...change});
+      if(!result.ok) toast.error(result.error);
+      else toast.success(result.unchanged?'Already saved.':change.undo?'Previous arrangement restored.':'Arrangement updated.');
+    }catch{toast.error('Could not verify the arrangement. Check the refreshed figures.');}
+    finally{pending.current.delete(row.key);setSaving(new Set(pending.current));reload();}
+  };
   return <Dialog open className="max-w-6xl" title="U‑3 material arrangement" description={data?.ok ? `U‑2 stock of ${data.report?.report_date || 'no report'} · U‑3 stock of ${data.u3Date || 'no report'}, for information only` : ''} onOpenChange={next => !next && onClose()}
     footer={<><Button variant="outline" onClick={onClose}>Close</Button></>}>
     <div className="space-y-3 text-sm">
@@ -81,9 +91,9 @@ function Arrangement({ day, request, upload, date, onClose }) {
           <tbody className="divide-y divide-border tabular-nums">{data.rows.map(row => <tr key={row.key} className="align-top"><th scope="row" className="px-2 py-2 text-left text-sm font-medium">{row.fabric}<span className="block text-xs font-normal text-muted-foreground">{[row.gsm && row.gsm + ' GSM', row.mapped].filter(Boolean).join(' · ')}</span></th>
             <td className="px-2 py-2 text-right">{one.format(row.required)}</td><td className="px-2 py-2 text-right">{row.reported == null ? '—' : one.format(row.reported)}</td><td className="px-2 py-2 text-right">{row.reserved == null ? '—' : one.format(row.reserved)}</td><td className="px-2 py-2 text-right">{one.format(row.available)}</td><td className="px-2 py-2 text-right font-semibold">{one.format(row.arrange)}</td>
             <td className={'px-2 py-2 text-right ' + (row.covered ? 'text-success' : '')}>{row.u3 == null ? '—' : one.format(row.u3)}</td>
-            <td className="px-2 py-2 text-right">{data.canEdit ? <Input key={row.arrangedKg} type="number" min="0" step="any" className="h-8 w-24 text-right text-xs" aria-label={'Arranged KG of ' + row.fabric} disabled={saving === row.key} defaultValue={row.arrangedKg || ''} onBlur={event => Number(event.target.value || 0) !== row.arrangedKg && save(row, { kg: event.target.value || 0, ...(row.status === data.states[0] && Number(event.target.value) > 0 ? { status: data.states[1] } : {}) })}/> : one.format(row.arrangedKg)}{row.arrangedKg > 0 && row.toArrange > 0 && <span className="block text-muted-foreground">{one.format(row.toArrange)} left</span>}</td><td className="px-2 py-2">{row.first ? date(row.first, 'dd-mmm') : 'No date'}</td>
+            <td className="px-2 py-2 text-right">{data.canEdit ? <Input key={row.arrangedKg} type="number" min="0" step="any" className="h-8 w-24 text-right text-xs" aria-label={'Arranged KG of ' + row.fabric} disabled={saving.has(row.key)} defaultValue={row.arrangedKg || ''} onBlur={event => { if(!event.target.value){event.target.value=row.arrangedKg||"";return;} if(Number(event.target.value)!==row.arrangedKg)save(row,{kg:event.target.value, ...(row.status === data.states[0] && Number(event.target.value) > 0 ? { status: data.states[1] } : {}) });}}/> : one.format(row.arrangedKg)}{row.arrangedKg > 0 && row.toArrange > 0 && <span className="block text-muted-foreground">{one.format(row.toArrange)} left</span>}</td><td className="px-2 py-2">{row.first ? date(row.first, 'dd-mmm') : 'No date'}</td>
             <td className="px-2 py-2" title={row.lots.map(lot => lot.ref).join(', ')}>{row.lots.length}</td>
-            <td className="px-2 py-2">{data.canEdit ? <Select aria-label={'Arrangement status of ' + row.fabric} className="h-8 min-w-36 text-xs" disabled={saving === row.key} value={row.status} onChange={event => save(row, { status: event.target.value })}>{data.states.map(state => <option key={state}>{state}</option>)}</Select> : row.status}</td></tr>)}</tbody></table></div></>}
+            <td className="px-2 py-2">{data.canEdit ? <Select aria-label={'Arrangement status of ' + row.fabric} className="h-8 min-w-36 text-xs" disabled={saving.has(row.key)} value={row.status} onChange={event => save(row, { status: event.target.value })}>{data.states.map(state => <option key={state}>{state}</option>)}</Select> : row.status}{saving.has(row.key)?<span role="status"> Saving…</span>:data.canEdit&&row.canUndo&&<Button size="sm" variant="ghost" onClick={()=>save(row,{undo:true})}>Undo</Button>}</td></tr>)}</tbody></table></div></>}
     </div>
   </Dialog>;
 }

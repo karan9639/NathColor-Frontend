@@ -45,7 +45,7 @@ export const reportCatalogue=[
     ['Yarn stock','/stock/yarn','Yarn balances by item and period'],
     ['Knitting PO planner','/unit3/po-planner','PO lines and completion status'],
     ['Reservations and shortages','/stock/greige?panel=commitments','Current greige availability and reserved material'],
-    ['Unmatched fabrics','/tools/fabric-mapping?scope=issue','Fabrics requiring mapping for the issue day'],
+    ['Unmatched fabrics','/master-data/fabric-mapping?scope=issue','Fabrics requiring mapping for the issue day'],
   ]],
   ['Finishing and quality',[
     ['Finishing',plannerHref('finishing'),'Ready work, finishing actuals and work already finished'],

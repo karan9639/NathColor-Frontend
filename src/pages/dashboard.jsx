@@ -143,7 +143,7 @@ function FactoryDashboard() {
       ['Open Job Cards',cardCount('open'),'/job-cards/open'],
       ['Closed Job Cards',cardCount('closed'),'/job-cards/closed'],
       ['Job Cards to review',cardCount('review'),'/job-cards/review'],
-      ['Fabrics to map',stock?.unmatched??'—','/tools/fabric-mapping?scope=plan'],
+      ['Fabrics to map',stock?.unmatched??'—','/master-data/fabric-mapping?scope=plan'],
       ['Quality exceptions today',production.qualityExceptions??'—',plannerHref('quality')],
     ]}/>
   </Panel>;

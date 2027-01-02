@@ -1,4 +1,4 @@
-import { closingDraft, lotNumber, onlyMatch } from './lot-defaults.js';
+import { closingDraft, lotNumber, onlyMatch, stationDraft } from './lot-defaults.js';
 import { ClosingFields } from './closing-fields.jsx';
 // Records the next step of one lot, wherever the lot is shown. The forms ask only for what the system cannot know; every save
 // goes to the same address as the department's own screen, so the same rules apply.
@@ -41,6 +41,10 @@ const Choices = ({ value, onChange, options, disabled }) => <div className="flex
 
 export function LotActionForm({ lot, act, id, busy, onSave }) {
   const match = act === 'lotmaking' && onlyMatch(lot);
+  // Live reads can update props while a draft is open. Compare against the
+  // evidence the user started editing, including an originally blank entry.
+  const original=useRef({day:lot.day,ref:lot.ref,greige:lot.greige||'',at:lot.entry?.at||0,
+    lab:{status:lot.lab||'',note:lot.labNote||''},batch:{start:lot.batchStart||'',end:lot.batchEnd||''}}).current;
   const [v, setV] = useState(() => act === 'closing' ? closingDraft(lot) : {
     lot: lotNumber(lot) || match?.lot || '', time: nowLocalDateTime(), start: lot.batchStart || (act === 'batch' ? nowLocalDateTime() : ''),
     end: lot.batchEnd || '', running: !!lot.batchStart, status: act === 'lotmaking' ? lot.greige || 'MADE' : act === 'labdip' && ['OK','NOTOK'].includes(lot.lab) ? lot.lab : '',
@@ -54,21 +58,24 @@ export function LotActionForm({ lot, act, id, busy, onSave }) {
       const found = lots.find(l => l.ref === lot.ref && l.day === lot.day);
       if (!live) return;
       setMachines(found?.machines || []);
-      const planned = found?.machines.find(m => m.planned && m.free);
-      setV(old => ({ ...old, machine: old.machine || planned?.name || '', ...(found?.batchStart ? { start: found.batchStart, end: old.end || found.batchEnd || '', running: true } : {}) }));
+      const initializeRun=found?.batchStart&&!original.batch.start;
+      if(initializeRun)original.batch={start:found.batchStart,end:found.batchEnd||''};
+      const planned = stage && stationDraft(stage,found,null,'')[stage.fields[1]?.name];
+      setV(old => ({ ...old, machine: old.machine || planned || '', ...(initializeRun ? { start: found.batchStart, end: old.end || found.batchEnd || '', running: true } : {}) }));
     }).catch(() => live && setMachines([]));
     return () => { live = false; };
   }, [act, lot.ref, lot.day]);
   const submit = event => {
     event.preventDefault();
+    if(original.ref!==lot.ref||original.day!==lot.day)return onSave(()=>{throw Error('The selected lot changed. Open it again.');});
     const at = { day: lot.day, ref: lot.ref };
     if (['labdip', 'closing'].includes(act) && !v.status) return onSave(() => { throw new Error('Select the result of this lot first.'); });
-    if (act === 'lotmaking') return onSave(() => post('/api/stages/greige', { ...at, status: v.status || 'MADE', manualLot: v.lot, expectedGreige: lot.greige || '',
+    if (act === 'lotmaking') return onSave(() => post('/api/stages/greige', { ...at, status: v.status || 'MADE', manualLot: v.lot, expectedGreige: original.greige,
       ...(v.status !== 'SHORT' && match && match.lot === v.lot ? {jobCards:match.jobCards} : {}) }));
-    if (act === 'labdip') return onSave(() => post('/api/stages/lab', { ...at, status: v.status, note: v.note || '' }));
-    if (act === 'batch') return onSave(() => post('/api/mes/batch', { ...at, start: v.start, end: v.end, reason: v.reason || '' }));
+    if (act === 'labdip') return onSave(() => post('/api/stages/lab', { ...at, expectedLab:original.lab, status: v.status, note: v.note || '' }));
+    if (act === 'batch') return onSave(() => post('/api/mes/batch', { ...at, expectedBatch:original.batch, start: v.start, end: v.end, reason: v.reason || '' }));
     if (act === 'closing') {
-      return onSave(() => post('/api/closing/entry', { ...at, expectedAt: lot.entry?.at || 0, remarks: v.remarks, lots: v.lots, closingStatus: closingWord(v.status), ...(isDyed(v.status) ? { kgDone: v.kg, dyedOn: v.dyedOn } : { releaseOn: canWait(v.status) ? v.releaseOn || '' : '' }) }));
+      return onSave(() => post('/api/closing/entry', { ...at, expectedAt: original.at, remarks: v.remarks, lots: v.lots, closingStatus: closingWord(v.status), ...(isDyed(v.status) ? { kgDone: v.kg, dyedOn: v.dyedOn } : { releaseOn: canWait(v.status) ? v.releaseOn || '' : '' }) }));
     }
     return onSave(async () => {
       const [when, machine] = stage.fields, result = await productionService.submitStage({ endpoint: stage.endpoint, payload: { jobcardno: lot.ref, lotRef: lot.ref, lotDay: lot.day, remarks: v.note || '', [when.name]: v.time, ...(machine ? { [machine.name]: v.machine } : {}) } });
@@ -102,7 +109,9 @@ export function useStepSave(lot, onSaved) {
       if (result.planError) toast.error('Saved. The plan was not changed: ' + result.planError);
       const fresh = await plannerRequest('/api/lot?' + new URLSearchParams({ day: lot.day, ref: lot.ref }));
       void qc.invalidateQueries({ predicate: item => ['work-queue', 'production-stages', 'tracker', 'records', 'dashboard-insights', 'production-live', 'planning-overview', 'dashboard-overview', 'unified-orders'].includes(item.queryKey[0]) });
-      onSaved?.(fresh.ok ? fresh.lot : null, result);
+      if(!fresh.ok) toast.warning('Saved. The latest lot could not be loaded. Refresh to see it.');
+      try {onSaved?.(fresh.ok ? fresh.lot : null, result);}
+      catch {toast.warning('Saved. Refresh to see the latest list.');}
     } catch (problem) { setError(problem.response ? errorMessage(problem) : problem.message); } finally { working.current = false; setBusy(false); }
   }
   return { busy, error, save };

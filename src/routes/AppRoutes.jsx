@@ -31,6 +31,7 @@ const RecordsPage = lazy(() => import('@/pages/production/records'));
 const ReportPages = lazy(() => import('@/pages/reports'));
 const ImportsRouter = lazy(() => import('@/pages/imports'));
 const ToolsPage = lazy(() => import('@/pages/tools/calculators'));
+const FormulaPage = lazy(() => import('@/pages/tools/formulas'));
 const QrPage = lazy(() => import('@/pages/tools/qr'));
 const FabricMappingPage = lazy(() => import('@/pages/tools/fabric-mapping'));
 const UnifiedOrders = lazy(() => import('@/pages/unified-orders'));
@@ -163,6 +164,8 @@ export function App() {
           {['jobwork','colours'].map(kind => <Route key={kind} path={`imports/${kind}`} element={<Guard><PendencyUpload key={kind} kind={kind}/></Guard>}/>)}
           <Route path="imports/:kind" element={<Guard><ImportsRouter /></Guard>}/>
           <Route path="tools/gsm" element={<RouteAlias to="/tools"/>}/>
+          <Route path="tools/formulas" element={<Guard><FormulaPage /></Guard>}/>
+          <Route path="master-data/fabric-mapping" element={<Guard><FabricMappingPage /></Guard>}/>
           <Route path="tools/qr" element={<Guard><QrPage /></Guard>}/>
           <Route path="tools/fabric-mapping" element={<Guard><FabricMappingPage /></Guard>}/>
           <Route path="tools/refresh-cache" element={<RouteAlias to="/tools"/>}/>

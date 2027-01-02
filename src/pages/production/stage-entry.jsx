@@ -15,6 +15,7 @@ import { CheckCircle2 } from 'lucide-react';
 import { JobCardQrScanner, prepareScanner } from '@/components/production/job-card-qr-scanner';
 import { productionService } from '@/services/production.service';
 import { errorMessage } from '@/services/http/client';
+import {stationDraft} from '@/planner/lot-defaults';
 import { formatDate, formatNumber, nowLocalDateTime, pickString } from '@/utils/format';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -113,7 +114,7 @@ function LotDetails({ lot, operator }) {
     </>;
 }
 function initialValues(stage) {
-    return Object.fromEntries(stage.fields.map((f) => [f.name, f.type === 'datetime' ? nowLocalDateTime() : '']));
+    return stationDraft(stage,null,null,nowLocalDateTime());
 }
 export default function StageEntryPage({ stage }) {
     const { user } = useAuth(), operator = !!user?.operator, finishing = stage.act === 'finishing', ownForm = !stage.endpoint;
@@ -147,16 +148,7 @@ export default function StageEntryPage({ stage }) {
     const clear = () => { setFound(null); setLotKey(''); setCorrect(false); setAnother(false); };
     const correctionOf = l => l && mayCorrect(user, stageKey) && !REPEATS.has(stageKey)
         ? l.events.findLast(event => event.stage === stageKey) : null;
-    const valuesFor = (l, event = correctionOf(l)) => {
-        const next = initialValues(stage);
-        const planned = stageKey === 'jet' && l?.machines.find((m) => m.planned && m.free);
-        if (planned) next.jetno = planned.name;
-        if (event && stage.fields.length) {
-            next[stage.fields[0].name] = event.at.slice(0,16);
-            if (event.machine && stage.fields[1]) next[stage.fields[1].name] = event.machine;
-        }
-        return next;
-    };
+    const valuesFor = (l,event=correctionOf(l))=>stationDraft(stage,l,event,nowLocalDateTime());
     function chooseLot(l) {
         setLotKey(l ? keyOf(l) : '');
         setCorrect(!!correctionOf(l));

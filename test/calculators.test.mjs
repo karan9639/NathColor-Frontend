@@ -74,3 +74,47 @@ test('every calculator opens with a complete example, and is found', () => {
   for (const [term, id] of [['liquor', 'liquor'], ['denier', 'count'], ['backer', 'upper-backer'], ['shrink', 'shrinkage'], ['celsius', 'temperature'], ['g/l', 'dosage']]) assert.ok(findCalculators(term).some(calc => calc.id === id), term);
   assert.equal(resultText({ value: 1234567.891, unit: 'KG', digits: 2 }), '12,34,567.89 KG'); assert.equal(resultText({ value: 0.000001, unit: 't', digits: 6 }), '0.000001 t'); assert.equal(resultText({ value: 95, unit: '%', digits: 2 }), '95%');
 });
+
+test('active formulas apply to every linked calculator while inactive versions fall back', async()=>{
+  const {defaults}=await import('../../nath-backend/src/jki-dyeing/app/src/engine/formula-runtime.js');
+  const calc=CALCULATORS.find(c=>c.id==='greige-needed'),entry=startValues(calc);
+  const active={beforeLoss:{...defaults.beforeLoss,version:2,expression:'finished * 1.1'}};
+  const changed=calculate(calc,entry,active);
+  assert.deepEqual(changed.applied,['beforeLoss']);
+  assert.equal(changed.results[0].value,Number(entry.finished.value)*1.1*1.1);
+  assert.notEqual(calculate(calc,entry).results[0].value,changed.results[0].value);
+});
+
+test('only active custom formulas become calculators with named inputs and output units',async()=>{
+  const {customCalculators}=await import('../src/tools/calculators.js');
+  const {defaults}=await import('../../nath-backend/src/jki-dyeing/app/src/engine/formula-runtime.js');
+  const active={...defaults,cutting:{...defaults.consumption,custom:true,version:3}};
+  const tools=customCalculators(active);
+  assert.equal(tools.length,1);
+  const result=calculate(tools[0],startValues(tools[0]),active);
+  assert.equal(result.results[0].value,1236);
+  assert.equal(result.results[0].unit,'MTR');
+});
+
+test('the dependency register matches the Tools calculators and cost changes propagate to all output units',async()=>{
+  const {dependencies}=await import('../../nath-backend/src/jki-dyeing/app/src/server/formula-dependencies.js');
+  const {defaults}=await import('../../nath-backend/src/jki-dyeing/app/src/engine/formula-runtime.js');
+  const active=Object.fromEntries(Object.entries(defaults).map(([key,spec])=>[key,{...spec,version:2}]));
+  for(const [key,spec] of Object.entries(active))for(const id of dependencies(key,spec).calculators){
+    const calc=CALCULATORS.find(c=>c.id===id);
+    assert.ok(calc,id);
+    const choices=calc.fields.find(field=>field.key==='mode')?.options||[[null]];
+    assert.ok(choices.some(([mode])=>{
+      const values=startValues(calc);
+      if(mode) values.mode.value=mode;
+      if(id==="dosage") values.stock.value="100";
+      if(id==="shrinkage") values.gsm.value="180";
+      return calculate(calc,values,active).applied?.includes(key);
+    }),key+' / '+id);
+  }
+  const calc=CALCULATORS.find(c=>c.id==='cost-build'),values=startValues(calc);
+  const current=calculate(calc,values).results;
+  const updated=calculate(calc,values,{...active,cost:{...active.cost,expression:'greige + dyeing + finishing'}}).results;
+  assert.equal(updated[0].value,355);
+  assert.ok(updated.every((r,i)=>r.value<current[i].value));
+});

@@ -20,7 +20,6 @@ const numberObject = json => {
   catch { return {}; }
 };
 
-// Ref PO No. is shown in Batch details and exported to Excel; the cards do not repeat it.
 const CARD_FACTS = [['Brand','brand'],['GSM','gsm'],['UOM','uom']];
 const FACTS = [...CARD_FACTS,['Ref PO No.','refPo']];
 const factText = text => text || 'Not available';
@@ -283,7 +282,7 @@ export default function ClosingBatch({ lot, day, canEdit, canHold, formatDate, .
       <span>{lot.fabric}</span>
       <span className="small muted">{lot.cust}</span>
       <dl className="closing-batch-order">
-        {[['Job Card No.',[...new Set([...(lot.jobCards||[]),lot.manualCard].filter(Boolean))].join(', ')],['Order ID',lot.ids]].map(([label,text])=><div key={label} title={text||undefined}><dt>{label}</dt><dd className={text?'':'muted'}>{text?compactIds(text):'Not available'}</dd></div>)}
+        {[['Job Card No.',[...new Set([...(lot.jobCards||[]),lot.manualCard].filter(Boolean))].join(', ')],['Order ID',lot.ids],['PO Number',lot.facts?.refPo || lot.refPo]].map(([label,text])=><div key={label} title={text||undefined}><dt>{label}</dt><dd className={text?'':'muted'}>{text?compactIds(text):'Not available'}</dd></div>)}
         {CARD_FACTS.map(([label,key])=><div key={key}><dt>{label}</dt><dd className={lot.facts?.[key]?'':'muted'}>{factText(lot.facts?.[key])}</dd></div>)}</dl>
       <div className="row wrap small"><strong>{value(lot.kg)} KG planned</strong>{lot.loadedMachine&&lot.loadedMachine!==lot.mc&&<span>Loaded in {lot.loadedMachine}</span>}{entry?.kg_done!=null&&<span>{value(entry.kg_done)} KG dyed</span>}
         {lot.kgBal>0&&entry?.status!=='Done'&&<span>{value(lot.kgBal)} KG remaining</span>}</div>

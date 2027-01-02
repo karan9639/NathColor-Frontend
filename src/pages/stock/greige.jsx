@@ -56,7 +56,7 @@ export default function GreigeStockPage() {
   const commitments=params.get('panel')==='commitments';
   const back=<WorkspaceBack fallback="/stock/greige" label="Back"/>;
   return <div className="flex min-w-0 flex-col gap-4">
-    <PageHeader title="Greige Stock" actions={<>{commitments&&back}<ContextLink className="text-sm font-medium text-primary hover:underline" to="/tools/fabric-mapping">Fabric Mapping</ContextLink></>}/>
+    <PageHeader title="Greige Stock" actions={<>{commitments&&back}<ContextLink className="text-sm font-medium text-primary hover:underline" to="/master-data/fabric-mapping">Fabric Mapping</ContextLink></>}/>
     <nav aria-label="Greige views" className="flex flex-wrap gap-3 border-b border-border pb-2 text-sm">
       <ContextLink className="text-primary" to="/imports/data/greige-stock-u2?workbook=1">Workbook history</ContextLink>
       <ContextLink aria-current={!commitments?'page':undefined} className={!commitments?'font-semibold text-primary':'text-muted-foreground'} to="/stock/greige">Reported stock</ContextLink>

@@ -35,3 +35,18 @@ test('saved corrections outrank MES and ERP across daily, all dates and scan res
   assert.equal(closingDraft({batchEnd:'2099-01-01T12:00'}).dyedOn,'');
   assert.equal(closingDraft({closingKey:'hold',entry:{status:'Not done'}}).status,'hold');
 });
+
+test('station corrections reuse verified machine and time, new passes respect available machines',async()=>{
+  const {stationDraft}=await import('../src/planner/lot-defaults.js');
+  const stage={act:'jet',fields:[{name:'time',type:'datetime'},{name:'jetno'}]};
+  const lot={machines:[{name:'J-1',planned:true,free:false},{name:'J-2',planned:true,free:true}]};
+  assert.deepEqual(stationDraft(stage,lot,{machine:'J-9',at:'2026-12-12T10:20:00'},'now'),{jetno:'J-9',time:'2026-12-12T10:20'});
+  assert.deepEqual(stationDraft(stage,lot,null,'now'),{jetno:'J-2',time:'now'});
+  assert.equal(stationDraft(stage,{machines:lot.machines.slice(0,1)},null,'now').jetno,'');
+});
+
+test('legacy status and reason pairs initialize like the server even without a mapped key',()=>{
+  for(const [reason,key] of [['Hold','hold'],['Greige not ready','greige'],['Lab dip not OK','labdip'],['Shade not OK - re-dye','shade'],['Machine breakdown','other']])
+    assert.equal(closingDraft({entry:{status:'Not done',reason}}).status,key);
+  assert.equal(closingDraft({status:'Partly done'}).status,'part');
+});

@@ -40,9 +40,9 @@ const sections = {
     ['Finishing',plannerHref('finishing')],['Quality & Re-dye',plannerHref('quality')],['History','/production/tracker']],
   '/inventory': [['Greige stock','/stock/greige'],['Yarn stock','/stock/yarn'],['PO planner','/unit3/po-planner']],
   '/job-cards': [['All Job Cards','/job-cards'],['Open','/job-cards/open'],['Partially Closed','/job-cards/partial'],['Closed','/job-cards/closed'],['Needs Review','/job-cards/review']],
-  '/master-data': [['Master data','/master-data'],['Fabric mapping','/tools/fabric-mapping'],['Recipes','/recipes'],
+  '/master-data': [['Master data','/master-data'],['Fabric mapping','/master-data/fabric-mapping'],['Recipes','/recipes'],
     ['Machines',plannerHref('machines')],['Colours',plannerHref('colours')],['Planning rules',plannerHref('rules')],['Customer assignments',plannerHref('merch')],['Settings',plannerHref('settings')]],
-  '/tools': [['Calculators','/tools'],['QR labels','/tools/qr']],
+  '/tools': [['Calculators','/tools'],['Formulas','/tools/formulas'],['QR labels','/tools/qr']],
 };
 export const stageSections = SCAN_STATIONS.map(stage => [stage.title,stationPath(stage)]);
 // The second row of a workspace: the views of one department. The first link is the view it opens with.
@@ -92,7 +92,7 @@ export const NAV_GROUPS = [
   {label:'Data and settings',items:[
     {title:'Data Imports',path:'/imports',icon:FileUp},
     {title:'Master Data',path:'/master-data',icon:Palette},
-    {title:'Tools',path:'/tools',icon:Wrench},
+    {title:'Tools',path:'/tools',icon:Wrench,allowedRoles:['admin']},
     {title:'Administration',path:'/administration',icon:Settings,allowedRoles:['admin']},
   ]},
 ];

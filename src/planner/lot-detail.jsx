@@ -1,5 +1,6 @@
 // The record of one lot. Every screen opens the same one, so its status, quantities and history never differ.
-import { useEffect, useState } from 'react';
+import {LotCorrections} from './lot-corrections.jsx';
+import { useEffect, useRef, useState } from 'react';
 import { LotHoldDialog } from './lot-hold.jsx';
 import UndoIssue from './undo-issue.jsx';
 import { Dialog } from '@/components/ui/dialog';
@@ -8,8 +9,8 @@ import { ContextLink } from '@/components/ui/workspace-navigation';
 import { orderHref, jobCardHref } from '@/constants/navigation';
 import { plannerRequest } from '@/services/http/http-errors';
 import { formatDate } from '@/utils/format';
-import { watchSettled } from '@/services/live-connection';
-import { StepButtons } from './lot-action.jsx';
+import { watchSettled, refreshNow } from '@/services/live-connection';
+import { StepButtons, stepHref } from './lot-action.jsx';
 import { Input } from '@/components/ui/field';
 
 const number = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 });
@@ -21,8 +22,8 @@ export function useLot(day, ref) {
   const [state, setState] = useState({}), [turn, setTurn] = useState(0);
   const key = day + '|' + ref;
   useEffect(() => {
-    let live = true;
-    const read = () => plannerRequest('/api/lot?' + new URLSearchParams({ day, ref })).then(result => { if (live) setState({ key, result }); });
+    let live = true, serial=0;
+    const read = () => { const current=++serial; return plannerRequest('/api/lot?' + new URLSearchParams({ day, ref })).then(result => { if (live && serial===current) setState({ key, result }); }); };
     read();
     const stop = watchSettled(read);
     return () => { live = false; stop(); };
@@ -33,16 +34,18 @@ export function useLot(day, ref) {
 // The paper numbers of a lot. They may come after the work: the Lot ID stays the identity.
 export function LotNumbers({ lot, onSaved }) {
   const [open, setOpen] = useState(false), [draft, setDraft] = useState({}), [busy, setBusy] = useState(false), [note, setNote] = useState('');
+  const lock=useRef(false);
   const shown = String(lot.manualLot || '').replace(/ \(unverified\)$/, '');
   async function save(event) {
-    event.preventDefault(); setBusy(true);
-    const result = await plannerRequest('/api/lot/reference', { method: 'POST', headers: { 'x-jki': '1', 'content-type': 'application/json' }, body: JSON.stringify({ day: lot.day, ref: lot.ref, lot: draft.lot, jobCard: draft.card }) });
-    setBusy(false); setNote(result.ok ? result.warnings?.[0] || 'Saved.' : result.error);
-    if (result.ok) { setOpen(false); onSaved?.(); }
+    event.preventDefault(); if(lock.current)return;
+    lock.current=true; setBusy(true);
+    const result = await plannerRequest('/api/lot/reference', { method: 'POST', headers: { 'x-jki': '1', 'content-type': 'application/json' }, body: JSON.stringify({ day: draft.day, ref: draft.ref, revision: draft.revision, lot: draft.lot===draft.initialLot?undefined:draft.lot, jobCard: draft.card===draft.initialCard?undefined:draft.card }) });
+    lock.current=false; setBusy(false); setNote(result.ok ? result.warnings?.[0] || 'Saved.' : result.error);
+    if (result.ok) { setOpen(false); refreshNow(); onSaved?.(); }
   }
-  if (!open) return <p className="flex flex-wrap items-center gap-x-3">{lot.canEditNumbers && <button type="button" className="text-primary hover:underline" onClick={() => { setDraft({ lot: shown, card: lot.manualCard || '' }); setNote(''); setOpen(true); }}>{shown ? 'Correct' : 'Enter'} Manual Lot No. or Job Card</button>}{note && <span role="status" className="text-muted-foreground">{note}</span>}</p>;
+  if (!open) return <p className="flex flex-wrap items-center gap-x-3">{lot.canEditNumbers && <button type="button" className="text-primary hover:underline" onClick={() => { setDraft({ day: lot.day, ref: lot.ref, revision: lot.referenceRevision, initialLot: shown, initialCard: lot.manualCard || '', lot: shown, card: lot.manualCard || '' }); setNote(''); setOpen(true); }}>{shown ? 'Correct' : 'Enter'} Manual Lot No. or Job Card</button>}{note && <span role="status" className="text-muted-foreground">{note}</span>}</p>;
   return <form className="flex flex-wrap items-end gap-3" onSubmit={save}><label className="text-xs text-muted-foreground">Manual Lot No.<Input className="mt-1 w-44" value={draft.lot} disabled={busy} onChange={event => setDraft({ ...draft, lot: event.target.value })}/></label><label className="text-xs text-muted-foreground">Manual Job Card<Input className="mt-1 w-44" value={draft.card} disabled={busy} onChange={event => setDraft({ ...draft, card: event.target.value })}/></label>
-    <Button type="submit" size="sm" loading={busy}>Save</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>{note && <span role="alert" className="text-danger">{note}</span>}</form>;
+    <Button type="submit" size="sm" disabled={draft.day!==lot.day || draft.ref!==lot.ref || (draft.card===draft.initialCard && draft.lot===draft.initialLot)} loading={busy}>Save</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>{note && <span role="alert" className="text-danger">{note}</span>}</form>;
 }
 
 export function LotRecord({ lot, onSaved }) {
@@ -52,10 +55,11 @@ export function LotRecord({ lot, onSaved }) {
       {lot.movedTo > 0 && <span className="text-muted-foreground">Carried to a later day</span>}
 </div>
     {lot.steps?.length > 0 && <div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/50 px-3 py-2.5"><span className="grow"><span className="text-muted-foreground">Next: </span><strong className="font-medium">{lot.steps[0].text}</strong></span><StepButtons lot={{ ...lot, kg: quantity.planned }} steps={lot.steps} onSaved={onSaved} all/></div>}
+    <LotCorrections lot={lot} href={stepHref} onSaved={onSaved}/>
     <ol className="flex flex-wrap gap-x-5 gap-y-1" aria-label="Stages">{lot.stages.map(stage => <li key={stage.label} className={tone[stage.state]}><span aria-hidden="true">{stage.state === 'done' ? '● ' : '○ '}</span>{stage.label}<span className={stage.state === 'not recorded' ? '' : 'sr-only'}> {stage.state}</span></li>)}</ol>
     <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
       <Fact label="Customer">{lot.customer}</Fact><Fact label="Brand">{lot.brand}</Fact><Fact label="Fabric">{lot.fabric}</Fact><Fact label="Colour">{lot.colour}</Fact>
-      <Fact label="GSM">{lot.facts?.gsm}</Fact><Fact label="UOM">{lot.facts?.uom}</Fact>
+      {lot.poNumber && <Fact label="PO Number">{lot.poNumber}</Fact>}<Fact label="GSM">{lot.facts?.gsm}</Fact><Fact label="UOM">{lot.facts?.uom}</Fact>
       <Fact label="Machine">{lot.machine && lot.machine + (lot.batch ? ' · batch ' + lot.batch : '')}</Fact><Fact label="Manual Lot No.">{lot.manualLot || 'N/A'}</Fact>
       <Fact label="Planned / issued date">{formatDate(dates.plan)}</Fact><Fact label="Dyed on">{dates.dyed && formatDate(dates.dyed)}</Fact>
       {lot.reportedKg > 0 && <Fact label="Reported">{kg(lot.reportedKg)}</Fact>}

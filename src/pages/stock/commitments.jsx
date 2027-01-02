@@ -46,7 +46,7 @@ export default function StockCommitments() {
         <h2 className="font-semibold">Fabrics to match</h2>
         <ul className="flex flex-wrap gap-3 text-sm">{data.unmatched.map((row,i)=>{
           const fabric=typeof row==='string'?row:row.fabric;
-          return <li key={i}><ContextLink className="text-primary hover:underline" to={'/tools/fabric-mapping?'+new URLSearchParams({scope:'plan',q:fabric})}>{fabric}</ContextLink></li>;
+          return <li key={i}><ContextLink className="text-primary hover:underline" to={'/master-data/fabric-mapping?'+new URLSearchParams({scope:'plan',q:fabric})}>{fabric}</ContextLink></li>;
         })}</ul>
       </Panel>}
       {data.shortages.length>0&&status!=='reserved'&&<DataTable title="Affected planned lots" searchable={false} rows={data.shortages}

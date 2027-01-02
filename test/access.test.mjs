@@ -42,3 +42,13 @@ test('a reader that types behind an older number is read on its own', () => {
   assert.equal(readBehind('150451', ''), '150451');
   assert.equal(readBehind('2612-J-1-B3', '2612-J-'), '2612-J-1-B3');
 });
+
+test('Tools and nested links require real admin membership, even with legacy grants',()=>{
+  for(const path of ['/tools','/tools/qr','/tools/formulas?key=allowance','/Tools/','/tools/fabric-mapping']){
+    for(const role of ['planner','ppc','dyeing','operator','merch','viewer','stock','lab','quality']){
+      assert.equal(mayOpen(path,{role}),false);
+      assert.equal(mayOpen(path,{roles:[role],duties:['admin'],access:['tools:view','master:view']}),false);
+    }
+    assert.equal(mayOpen(path,{roles:['admin']}),true);
+  }
+});

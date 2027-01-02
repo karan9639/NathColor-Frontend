@@ -1,3 +1,5 @@
+import { lotFilter } from '../../../nath-backend/src/jki-dyeing/app/src/engine/closing-filter.js';
+import { StatusFilter } from './status-filter.jsx';
 import { ProductionResults } from "./production-results.jsx";
 import { LotHold, LotHoldDialog, HeldLots } from './lot-hold.jsx';
 import LotSlotActions, { ManualSlots, SuggestLots } from './lot-slots.jsx';
@@ -7,7 +9,7 @@ import { sortRows } from './sort-by.jsx';
 import { WorkExcel } from './work-excel.jsx';
 import { Help } from './help.jsx';
 import { ScanButton } from '@/components/production/scan-button';
-import { ClosingList, FinishedList } from './production-lists.jsx';
+import { ClosingList, FinishedList, StationList } from './production-lists.jsx';
 import { LotLink } from './lot-detail.jsx';
 import { CLOSING, CLOSING_FILTERS, LOT_CLOSING, closingState } from '@/constants/closing-status';
 import { OrderHold, holdResult } from '@/components/planning/hold-dialog';
@@ -2607,7 +2609,7 @@ It comes out of the plan.`,
               i("div", { class: "grow" }, void 0, !1, void 0, this),
               i(
                 WorkExcel,
-                { kind:"redye", filters:r==="all"||r==="done"?"all=1":"", report: "/api/export/redye.xlsx", upload:zi, onSaved:C, canEdit:!!l },
+                { kind:"redye", filters:new URLSearchParams({status:r==="all"?"":r==="done"?"done,cancelled":r,q:find}), report:true, upload:zi, onSaved:C, canEdit:!!l },
                 void 0,
                 !1,
                 void 0,
@@ -4799,55 +4801,21 @@ function sa(p, a, o) {
   if (n) return n.day;
   return (p.find((c) => c.day >= r) || p[p.length - 1] || {}).day || 0;
 }
-function xa({ days: p, day: a, base: o, sub: r }) {
-  Fi(a);
-  if (p.length>12) return i("label",{class:"row mb12",children:["Issued date",i("select",{class:"input",value:a,
-    onChange:e=>ci(o+e.target.value),children:p.slice().reverse().map(x=>i("option",{value:x.day,
-    children:I(x.day,"ddd dd-mmm-yyyy")+" · "+(x.history?"Excel history":r(x))},x.day))})]});
-  return (
-    i(
-      "div",
-      {
-        class: "chips daychips mb12",
-        children: p.map((n) =>
-          i(
-            "button",
-            {
-              type: "button",
-              class: `chip ${n.day === a ? "on" : ""}`,
-              onClick: () => ci(o + n.day),
-              children: [
-                i(
-                  "b",
-                  { children: I(n.day, "ddd d mmm") },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-                i(
-                  "span",
-                  { class: "d", children: r(n) },
-                  void 0,
-                  !1,
-                  void 0,
-                  this,
-                ),
-              ],
-            },
-            void 0,
-            !0,
-            void 0,
-            this,
-          ),
-        ),
-      },
-      void 0,
-      !1,
-      void 0,
-      this,
-    )
-  );
+function xa({days,day,base,sub}){
+  return i("label",{class:"row mb12",children:["Issued date",i("select",{class:"input",value:day,
+    onChange:e=>ci(base+e.target.value),children:[i("option",{value:"all",children:"All Dates"},"all"),...days.slice().reverse().map(x=>i("option",{value:x.day,
+    children:I(x.day,"ddd dd-mmm-yyyy")+" · "+(x.history?"Excel history":sub(x))},x.day))]})]});
+}
+function stationList(kind,canEdit){
+  return i(StationList,{kind,useRead:B,date:I,upload:zi,canEdit,refresh:C},kind);
+}
+function stationModes(kind,Daily){
+  return function StationModes(props){
+    const [params,update]=useWorkspaceQuery(),all=params.get("view")==="all-dates",user=props.user;
+    const edit=kind==="quality"?user.role==="quality"||user.plannerRoles?.includes("quality"):user.role==="planner"||kind==="finishing"&&user.role==="finishing";
+    return i(X,{children:[i("div",{class:"row gap8 mb12",children:i("button",{type:"button",class:"btn outline",onClick:()=>update({view:all?"":"all-dates",page:"",status:"",record:"",from:"",to:"",mc:"",cust:"",brand:"",q:""},{replace:false}),children:all?"Back to entry":"All Dates"})}),
+      all?stationList(kind,!!edit):i(Daily,props)]});
+  };
 }
 function oo({ lots: p, mc: a, setMc: o, doneOf: r }) {
   let n = [...new Set(p.map((v) => v.mc))];
@@ -4918,7 +4886,7 @@ var Va = (p) =>
     : null;
 function Da({ user: p, route: a }) {
   let o = ["make", "short", "stock"].includes(a.args[0]) ? a.args[0] : "make";
-  s(()=>{if(o==="stock")navigateHost("/tools/fabric-mapping?scope=plan");},[o]);
+  s(()=>{if(o==="stock")navigateHost("/master-data/fabric-mapping?scope=plan");},[o]);
   return i(
     "div",
     {
@@ -4931,7 +4899,7 @@ function Da({ user: p, route: a }) {
               pi,
               {
                 value: o,
-                onChange: (r) => r === "stock" ? navigateHost("/tools/fabric-mapping?scope=plan") : ci("/greige/" + r),
+                onChange: (r) => r === "stock" ? navigateHost("/master-data/fabric-mapping?scope=plan") : ci("/greige/" + r),
                 options: [
                   ["make", "Lot making"],
                   ["short", "Greige shortage"],
@@ -4952,14 +4920,14 @@ function Da({ user: p, route: a }) {
         o === "make" &&
           i(
             no,
-            { user: p, want: Number(a.args[1]) || 0, focus:a.q?.get("q")||"" },
+            { user: p, want: a.args[1]==="all"?"all":Number(a.args[1]) || 0, focus:a.q?.get("q")||"" },
             void 0,
             !1,
             void 0,
             this,
           ),
         o === "short" && i(lo, { user: p }, void 0, !1, void 0, this),
-        o === "stock" && i("a",{href:"/tools/fabric-mapping?scope=plan",children:"Open Fabric Name Mapping"}),
+        o === "stock" && i("a",{href:"/master-data/fabric-mapping?scope=plan",children:"Open Fabric Name Mapping"}),
       ],
     },
     void 0,
@@ -4986,7 +4954,7 @@ function no({ user: p, want: a, focus="" }) {
       this,
     );
   let n = (c) => c.counts.lots - c.counts.made - c.counts.short,
-    v = sa(r, a, n);
+    v = a==="all"?"all":sa(r, a, n);
   return i(
     X,
     {
@@ -5007,7 +4975,7 @@ function no({ user: p, want: a, focus="" }) {
           void 0,
           this,
         ),
-        v ? i(vo, { day: v, user: p, focus }, v+":"+focus, !1, void 0, this) : null,
+        v==="all"?stationList("lotmaking",p.role==="planner"||p.role==="greige"):v ? i(vo, { day: v, user: p, focus }, v+":"+focus, !1, void 0, this) : null,
       ],
     },
     void 0,
@@ -5053,7 +5021,7 @@ function vo({ day: p, user: a, focus="" }) {
     "div",
     {
       children: [
-        g&&i(DepartmentFileBack,{kind:"lotmaking",day:p,reload:r}),
+        g&&i(DepartmentFileBack,{kind:"lotmaking",day:p,reload:r,filters:new URLSearchParams({day:isoDay(p),mc:c==="ALL"?"":c,q:h,status:n==="todo"?"pending":n})}),
         readError && i(StaleRead, { message: readError, retry: r }),
         i(
           "div",
@@ -5629,7 +5597,7 @@ function lo({ user: p }) {
       children: [
         i("section",{class:"clean-status col gap8",children:[
           (a.stockSynced===false||!a.report?.ok)&&i("div",{class:"clean-alert",role:"status",children:[i(F,{n:"alert"}),i("div",{class:"grow",children:[i("strong",{children:"Stock needs updating"}),i("div",{class:"small",children:a.report?.ok?"Saved shortage preview. Re-plan with current stock before arranging production.":"Verify current stock before calculating shortages."})]}),i("a",{class:"btn outline small",href:"#/nath",children:"Review planning data"})]}),
-          a.report?.ok&&a.unmatched?.length>0&&i("div",{class:"clean-review-actions",children:[i("div",{class:"grow",children:[i("strong",{children:a.unmatched.length+" fabrics need matching"}),i("div",{class:"small muted",children:"Unmatched names are excluded from quantity shortages."})]}),i("a",{class:"btn outline small",href:"/tools/fabric-mapping?scope=plan",children:"Match fabrics"})]}),
+          a.report?.ok&&a.unmatched?.length>0&&i("div",{class:"clean-review-actions",children:[i("div",{class:"grow",children:[i("strong",{children:a.unmatched.length+" fabrics need matching"}),i("div",{class:"small muted",children:"Unmatched names are excluded from quantity shortages."})]}),i("a",{class:"btn outline small",href:"/master-data/fabric-mapping?scope=plan",children:"Match fabrics"})]}),
           i(StockReportDetails,{report:a.report})
         ]}),
         i(
@@ -6298,7 +6266,7 @@ function ja({ user: p, route: a }) {
   let { data: o, error: readError, reload: readAgain } = B("/api/stages");
   if (!o) return i(T, { read: { error: readError, reload: readAgain } }, void 0, !1, void 0, this);
   let r = [...o.days]
-    .filter((c) => c.counts.lab > 0 || c.history)
+    .filter((c) => c.counts.lab > 0 || c.labRecorded || c.history)
     .sort((c, d) => c.day - d.day);
   if (!r.length)
     return i(
@@ -6314,7 +6282,7 @@ function ja({ user: p, route: a }) {
       this,
     );
   let n = (c) => c.counts.lab - c.counts.labOk - c.counts.labNot,
-    v = sa(r, Number(a.args[0]) || 0, n);
+    v = a.args[0]==="all"?"all":sa(r, Number(a.args[0]) || 0, n);
   return i(
     X,
     {
@@ -6335,7 +6303,7 @@ function ja({ user: p, route: a }) {
           void 0,
           this,
         ),
-        v ? i(go, { day: v, user: p, focus:a.q?.get("q")||"" }, v+":"+(a.q?.get("q")||""), !1, void 0, this) : null,
+        v==="all"?stationList("labdip",p.role==="planner"||p.role==="lab"):v ? i(go, { day: v, user: p, focus:a.q?.get("q")||"" }, v+":"+(a.q?.get("q")||""), !1, void 0, this) : null,
       ],
     },
     void 0,
@@ -6368,7 +6336,7 @@ function go({ day: p, user: a, focus="" }) {
     "div",
     {
       children: [
-        h&&i(DepartmentFileBack,{kind:"labdip",day:p,reload:r}),
+        h&&i(DepartmentFileBack,{kind:"labdip",day:p,reload:r,filters:new URLSearchParams({day:isoDay(p),q:c,status:n==="todo"?"pending":n==="not"?"notok":n})}),
         i(
           "div",
           {
@@ -6679,6 +6647,7 @@ function bo({ l: p, day: a, canEdit: o, canExempt, onSaved: r }) {
   let l = async (t, g = v) => {
       h(!0);
       let m = await L("/api/stages/lab", {
+        expectedLab:{status:p.lab||"",note:p.labNote||""},
         day: a,
         ref: p.ref,
         status: t,
@@ -7105,7 +7074,8 @@ function pr({ user: p, route: a }) {
         i("div",{class:"row wrap gap12 mb12 closing-pick",children:[i("label",{class:"row gap8",children:["Issued date",i("select",{class:"input",value:everyDate?"all":String(n),onChange:event=>ci("/closings/"+event.target.value+(status?"?status="+status:"")),
           children:[i("option",{value:"all",children:"All dates"},"all"),...(r.some(day=>day.day===n)?[]:[i("option",{value:String(n),children:I(n,"dddd dd-mmm-yyyy")},n)]),
             ...r.map(day=>i("option",{value:String(day.day),children:I(day.day,"dddd dd-mmm-yyyy")+(day.openLots>0?" · "+day.openLots+" lots open":"")},day.day))]})]}),
-          !everyDate&&i("label",{class:"row gap8",children:["Status",i("select",{class:"input",value:status,onChange:event=>setQuery({status:event.target.value}),children:[...CLOSING_FILTERS,["lab","Lab dip needed"]].map(([key,label])=>i("option",{value:key,children:label},key||"all"))})]})]}),
+          !everyDate&&i(StatusFilter,{value:status,onChange:status=>setQuery({status})}),
+          !everyDate&&i("button",{class:"btn small outline","aria-pressed":status==="lab",onClick:()=>setQuery({status:status==="lab"?"":"lab"}),children:status==="lab"?"Clear Lab Dip filter":"Lab Dip needed"})]}),
         everyDate ? i(ClosingList,{useRead:B,date:I,upload:zi,request:L,notify,refresh:C,canEdit:p.role==="planner"||p.role==="dyehouse"}) : n
           ? i(mo, { day: n, user: p, status, focus:a.q?.get("q")||"" }, n+":"+(a.q?.get("q")||""), !1, void 0, this)
           : null,
@@ -7127,6 +7097,7 @@ function mo({ day: p, user: a, status="", focus="" }) {
     [m, b] = useEntryState("closing:search", focus),
     [w, J] = Z(!1),
     [brand, setBrand] = useEntryState("closing:brand", ""),
+    [customer,setCustomer] = useEntryState("closing:customer",""),
     sending=Ki(false),
     e = a.role === "planner" || a.role === "dyehouse";
   if (!v) return loadError?i(PlanRequestError,{message:loadError,retry:c}):i(T,{});
@@ -7135,22 +7106,14 @@ function mo({ day: p, user: a, status="", focus="" }) {
     $ = [...new Set(k.map((O) => O.mc))],
     brandsOf = (O) => (O.orderDetails || []).map((order) => order.brand || "Not available"),
     brands = [...new Set(k.flatMap(brandsOf))].sort(),
+    customers=[...new Set(k.flatMap(l=>l.custs?.length?l.custs:[l.cust]).filter(Boolean))].sort(),
     z = Map.groupBy(k.filter((O) => O.closingKey), (O) => O.closingKey);
   let y = k.filter((O) => O.entry && O.entry.status).length,
     pending = v.pendingSendCount ?? k.filter(O=>O.entry?.status&&!O.sent).length,
     A = m.trim().toUpperCase(),
-    Y = k.filter(
-      (O) =>
-        (d === "ALL" || !$.includes(d) || O.mc === d) &&
-        (!status || (status === "lab" ? O.labdip === "NEEDED" : closingState(O) === status)) &&
-        (!brand || brandsOf(O).includes(brand)) &&
-        (!A ||
-          [O.ref, O.ids, O.colour, O.cust, O.fabric, O.openLots,O.manualLot,O.manualCard,O.unverifiedLot,O.entry?.lots,...(O.jobCards||[]),
-            ...(O.orderDetails||[]).flatMap(order=>[order.oid,order.brand,order.gsm,order.uom,order.refPo])]
-            .join(" ")
-            .toUpperCase()
-            .includes(A)),
-    ),
+    filters = new URLSearchParams({day:p,status,q:m.trim(),brand:brands.includes(brand)?brand:"",cust:customers.includes(customer)?customer:"",mc:$.includes(d)?d:""}),
+    states=new Set(status.split(",").filter(key=>key==="lab"||key&&CLOSING_FILTERS.some(([k])=>k===key))),
+    Y = k.filter(lotFilter(Object.fromEntries(filters),states,closingState).all),
     W = ii() > v.graceEnd && v.tracker.open > 0 && k.some(lot=>!lot.excelHistory&&!lot.entry?.status),
     G = async () => {
       if(sending.current || !pending)return;
@@ -7169,7 +7132,8 @@ function mo({ day: p, user: a, status="", focus="" }) {
       children: [
         loadError&&i(PlanRequestError,{message:loadError,retry:c}),
         opened&&i(LotDialog,{day:p,lotRef:opened,onClose:()=>setOpened(null)}),
-        (a.role==="planner"||a.role==="dyehouse")&&i(DepartmentFileBack,{kind:"closing",day:p,reload:c}),
+        i("div",{class:"row wrap gap8",children:[i("strong",{"aria-live":"polite",children:Y.length+" lots"}),
+          i(DepartmentFileBack,{kind:"closing",day:p,reload:c,filters,canEdit:e})]}),
         i(
           "div",
           {
@@ -7424,6 +7388,8 @@ function mo({ day: p, user: a, status="", focus="" }) {
                   this,
                 ),
               i("div", { class: "grow hide-phone" }, void 0, !1, void 0, this),
+              t === "lots" && customers.length > 1 && i("select",{class:"input","aria-label":"Customer",value:filters.get("cust"),onChange:e=>setCustomer(e.target.value),
+                children:[i("option",{value:"",children:"All customers"}),...customers.map(c=>i("option",{value:c,children:c},c))]}),
               t === "lots" && brands.length > 1 &&
                 i("select", { class: "input", "aria-label": "Brand", value: brand, onChange: (O) => setBrand(O.target.value),
                   children: [i("option", { value: "", children: "All brands" }, ""), ...brands.map((O) => i("option", { value: O, children: O }, O))] }),
@@ -7446,7 +7412,7 @@ function mo({ day: p, user: a, status="", focus="" }) {
                     i(
                       x,
                       {
-                        href: `/api/export/day/${p}/closing.xlsx`+(status&&status!=="lab"||A||brand||$.includes(d)?"?"+new URLSearchParams({status:status==="lab"?"":status,q:m.trim(),brand,mc:$.includes(d)?d:""}):""),
+                        href: `/api/export/day/${p}/closing.xlsx?`+filters,
                         children: "Closing sheet",
                       },
                       void 0,
@@ -7586,7 +7552,7 @@ function mo({ day: p, user: a, status="", focus="" }) {
               i(
                 x,
                 {
-                  href: `/api/export/day/${p}/closing.xlsx`,
+                  href: `/api/export/day/${p}/closing.xlsx?`+filters,
                   children: "Closing sheet",
                 },
                 void 0,
@@ -17772,7 +17738,7 @@ function PlanningSetupPanel({data,reload}) {
       ]})
     ]});
 }
-function DepartmentFileBack({kind,day=0,reload}) {
+function DepartmentFileBack({kind,day=0,reload,filters,canEdit=true}) {
   const [busy,setBusy]=Z(false),[message,setMessage]=Z(""),[error,setError]=Z("");
   const saving=Ki(false),url="/api/file-back/"+kind+(day?"/"+day:"");
   const work=async (files,operation)=>{
@@ -17794,11 +17760,11 @@ function DepartmentFileBack({kind,day=0,reload}) {
     setMessage("Review workbook downloaded. Check the copied actuals before uploading it.");
   });
   return i("div",{class:"row wrap gap8 mb12",children:[
-    i(WorkExcel,{kind,dates:true,report:true,from:day?isoDay(day):"",upload:zi,onSaved:reload,children:i("div",{children:[
+    i(WorkExcel,{kind,filters,canEdit,dates:!filters,report:kind==="closing"&&filters?"/api/export/closings.xlsx?"+filters:true,from:day?isoDay(day):"",upload:zi,onSaved:reload,children:canEdit&&i("div",{children:[
       day||kind==="finishing"?i("small",{children:day?"Sheets of "+I(day,"dd-mmm-yyyy")+". Save them with File Back.":"Save them with File Back."}):null,
       kind==="finishing"&&i("a",{href:"/api/export/finishing.xlsx?view=ready",download:true,children:"Finishing sheet, lots ready"}),
       kind==="finishing"&&i("a",{href:"/api/export/finishing.xlsx",download:true,children:"Finishing sheet to fill in"}),
-      (kind==="closing"||kind==="finishing")&&i("a",{href:url+"/format.xlsx",download:true,children:kind==="closing"?"DYEING HOUSE CLOSING FORMAT":"FINISHING REPORT"}),
+      (kind==="closing"||kind==="finishing")&&i("a",{href:url+"/format.xlsx"+(filters?"?"+filters:""),download:true,children:kind==="closing"?"DYEING HOUSE CLOSING FORMAT":"FINISHING REPORT"}),
       !["closing","finishing"].includes(kind)&&i("a",{href:url+".xlsx",download:true,children:kind==="labdip"?"Lab dip sheet":"Lot making sheet"}),
       kind==="finishing"&&i("a",{href:url+"/lines.xlsx",download:true,children:"Finishing by order line"}),
       i(Ii,{label:"Copy an old factory Excel for review",accept:".xlsx",multiple:false,busy:busy?"Preparing…":"",onFiles:prepare})]})}),
@@ -18022,7 +17988,20 @@ function RequestsPanel({user}) {
     done.length>0&&i("details",{class:"card pad",open:history,onToggle:e=>setHistory(e.currentTarget.open),children:[i("summary",{children:`Decided requests (${done.length})`}),history&&list(done,false)]})
   ]});
 }
-function MesRoute(props) { return i(MesPage, { ...props, confirm: vi() }); }
+function MesRoute(props) {
+  const [params,update]=useWorkspaceQuery(),confirm=vi(),{user,route}=props;
+  const kinds={jet:"Jet loading and batches",chemicals:"Chemical issue",processing:"Rope, heat and stenter"};
+  const selected=params.get("department"),kind=Object.hasOwn(kinds,selected)?selected:"";
+  const roles=user.plannerRoles||[user.role];
+  const write=roles.includes("planner")||(kind==="processing"?roles.includes("finishing"):roles.includes("dyehouse")||
+    kind==="chemicals"&&roles.some(r=>["greige","lab"].includes(r)));
+  const daily=i(MesPage,{...props,confirm});
+  if(route.page==="receipts"||user.operator)return daily;
+  return i(X,{children:[i("label",{class:"row gap8 mb12",children:["View",i("select",{class:"input",value:kind,
+    onChange:e=>update({department:e.target.value,status:"",page:"",from:"",to:"",q:"",mc:"",cust:"",brand:""},{replace:false}),
+    children:[i("option",{value:"",children:"Machine operations"},"daily"),...Object.entries(kinds).map(([id,name])=>i("option",{value:id,children:name+" · All Dates"},id))]})]}),
+    kind?stationList(kind,write):daily]});
+}
 function PrePlanWorkspace(props) {
   return i("div",{class:"col gap12",children:[props.user.canSeeRequests&&i(RequestsPanel,{user:props.user}),i(PrePlanPage,{user:props.user,request:L,upload:zi,useRead:B,toast:u(),refresh:C,formatDate:I,generate:()=>L("/api/nath/pendency/generate",{})})]});
 }
@@ -18429,7 +18408,7 @@ function NathRestore({ user: p }) {
   });
 }
 var Op = {
-    quality: { t: "Quality acceptance", i: "tracker", c: QualityPage },
+    quality: { t: "Quality acceptance", i: "tracker", c: stationModes("quality",QualityPage) },
     mes: { t: "Batch times & machines", i: "tracker", c: MesRoute },
     receipts: { t: "Greige receipts", i: "roll", c: MesRoute },
     machine: { t: "Machine Plan", i: "grid", c: Sa },
@@ -18452,8 +18431,8 @@ var Op = {
     system: { t: "Data & backup", i: "data", c: Yr },
     greige: { t: "Lot making & greige", i: "roll", c: Da },
     labdip: { t: "Lab dip", i: "flask", c: ja },
-    finishing: { t: "Finishing", i: "ruler", c: Ea },
-    redye: { t: "Re-dye list", i: "repeat", c: ua },
+    finishing: { t: "Finishing", i: "ruler", c: stationModes("finishing",Ea) },
+    redye: { t: "Re-dye list", i: "repeat", c: stationModes("redye",ua) },
     jobwork: { t: "Jobwork", i: "truck", c: Or },
     live: { t: "Live Production", i: "tv", c: Ep },
     rules: { t: "Rules", i: "rules", c: RulesPage },

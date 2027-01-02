@@ -15,6 +15,7 @@ import { plannerHref } from '@/planner/navigation';
 import { cn, formatDate, formatNumber, todayISO } from '@/utils/format';
 import { isCalendarDate } from '@/utils/plant-date';
 import { TREND } from './trend-series';
+import { StatusFilter } from '@/planner/status-filter';
 import { CLOSING_FILTERS } from '@/constants/closing-status';
 
 const TrendChart = lazy(() => import('./trend-chart'));
@@ -67,7 +68,7 @@ function FilterBar({ filters, choices, exportHref }) {
     {period === 'custom' && <Input type="date" aria-label="To" className="w-auto" min={params.get('from') || undefined} max={todayISO()} value={params.get('to') || ''} onChange={event => event.target.validity.valid && set({ to: event.target.value })}/>}
     {pick('mc', 'All machines', choices?.machines || [])}{pick('cust', 'All customers', choices?.customers || [])}{pick('kind', 'Upper, Backer, Jobwork', Object.entries(choices?.kinds || {}))}
     {(more || ['merch', 'brand', 'flow', 'status', 'fabric', 'colour'].some(key => params.get(key))) && <>
-      {pick('merch', 'All merchandisers', choices?.merchandisers || [])}{pick('brand', 'All brands', choices?.brands || [])}{pick('flow', 'All departments', choices?.flow || [])}{pick('status', 'All closing statuses', STATUSES)}
+      {pick('merch', 'All merchandisers', choices?.merchandisers || [])}{pick('brand', 'All brands', choices?.brands || [])}{pick('flow', 'All departments', choices?.flow || [])}<StatusFilter value={params.get('status')||''} onChange={status=>set({status})}/>
       {['fabric', 'colour'].map(name => <Input key={name + (params.get(name) || '')} type="search" className="w-36" aria-label={name} placeholder={name === 'fabric' ? 'Fabric' : 'Colour'} defaultValue={params.get(name) || ''} onBlur={event => set({ [name]: event.target.value.trim() })} onKeyDown={event => event.key === 'Enter' && set({ [name]: event.currentTarget.value.trim() })}/>)}</>}
     <Button variant="ghost" size="sm" aria-expanded={more} onClick={() => setMore(open => !open)}>{more ? 'Fewer filters' : 'More filters'}</Button>
     {active.length > 0 && <Button variant="ghost" size="sm" onClick={() => set(Object.fromEntries(FILTERS.map(key => [key, ''])))}>Clear {active.length}</Button>}
@@ -141,7 +142,7 @@ export default function FactoryDashboard({ children, now, stations }) {
   const choices = useQuery({ queryKey: ['dashboard-choices'], staleTime: 300_000, enabled: read.isSuccess, queryFn: async ({ signal }) => (await plannerHttp.get('/insights?choices=1&from=' + todayISO(), { signal })).data.choices });
   const data = read.data, screen = (page, values) => plannerHref(page) + '?' + new URLSearchParams(Object.entries(values).filter(([, value]) => value));
   // The closing list has the same machine, customer and brand filters as this page.
-  const same = Object.fromEntries(['mc', 'cust', 'brand'].map(key => [key, params.get(key)])), list = values => screen('closings/all', { ...same, from, to, ...values }), current = values => screen('closings/all', { ...same, ...values });
+  const same = Object.fromEntries(['mc', 'cust', 'brand', 'status'].map(key => [key, params.get(key)])), list = values => screen('closings/all', { ...same, from, to, ...values }), current = values => screen('closings/all', { ...same, ...values });
   const finished = screen('finishing', { status: 'finished', from, to, mc: same.mc, cust: same.cust });
   const orders = values => screen('orders', { customer: params.get('cust'), brand: params.get('brand'), ...values });
   const title = data?.period && (data.period.all ? 'All dates' : data.period.fromDate === data.period.toDate ? formatDate(data.period.fromDate) : formatDate(data.period.fromDate) + ' to ' + formatDate(data.period.toDate));
@@ -153,7 +154,7 @@ export default function FactoryDashboard({ children, now, stations }) {
         <Figure big label="Issued" value={kg(data.planning.issuedKg)} to={list({})} sub={formatNumber(data.planning.issuedLots) + ' lots by plan date'}/>
         <Figure big label="Dyed" value={kg(data.dyeing.kg)} to={list({ by: 'dyed' })} sub={[formatNumber(data.dyeing.lots) + ' lots', data.previous && change(data.dyeing.kg, data.previous.dyedKg)].filter(Boolean).join(' · ')}/>
         <Figure big label="Finished" value={kg(data.finishing.finishedKg)} to={finished} sub={[formatNumber(data.finishing.finished) + ' lots', data.previous && change(data.finishing.finished, data.previous.finishedLots)].filter(Boolean).join(' · ')}/>
-        <Figure big label="Closed of issued" value={percent(data.planning.completion)} to={list({ status: 'done' })} sub="Done and Part Done lots"/>
+        <Figure big label="Closed of issued" value={percent(data.planning.completion)} to={list({ status: 'done,part' })} sub="Done and Part Done lots"/>
         <Figure big label="Dispatched" value={dispatch ? formatNumber(dispatch.lines) + ' lines' : '—'} to={dispatch && '/dispatch?' + new URLSearchParams([['from', from], ['to', to]].filter(([, value]) => value))} sub={dispatch ? dispatch.totals.filter(row => row.quantity > 0).map(row => `${formatNumber(row.quantity, 0)} ${row._id || 'without unit'}`).join(' · ') : filters.active.length ? 'Not available with these filters' : 'No dispatch report'}/>
       </dl></Panel>}</Section>
       <Band title="Right now" note="The position at this moment. The period does not change it.">
