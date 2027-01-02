@@ -12,6 +12,7 @@ import { sourceHref } from '@/constants/navigation';
 import { plannerHref } from '@/planner/navigation';
 import { formatDate, formatNumber } from '@/utils/format';
 import Insights from '@/components/dashboard/factory-dashboard';
+import IssuedProgress from '@/components/dashboard/issued-progress';
 import { machineStatusMetrics } from '@/utils/machine-status';
 import {DataTable} from '@/components/ui/data-table';
 import { http,errorMessage } from '@/services/http/client';
@@ -147,7 +148,7 @@ function FactoryDashboard() {
       ['Quality exceptions today',production.qualityExceptions??'—',plannerHref('quality')],
     ]}/>
   </Panel>;
-  return <Insights now={now} stations={period=><Throughput {...period}/>}>
+  return <Insights now={now} stations={period=><><IssuedProgress {...period}/><Throughput {...period}/></>}>
     {overview.data && <Section name="Data freshness" data={overview.data}>{() => <Freshness rows={overview.data.lastUpdated || []}/>}</Section>}
   </Insights>;
 }

@@ -5,7 +5,7 @@ export const JOBWORK_PATH = '/jobwork';
 // Requirements and Pre-plan are the demand that merchandisers also work on.
 export const PLANNER_TABS = [['machine','Machine Plan'],['orders','Requirements'],['preplan','Pre-plan']];
 export const MACHINE_VIEWS = [['machine','Plan'],['issue','Review & Issue'],['calendar','Calendar'],['lots','All lots'],['holds','Holds'],['status','Plan status']];
-export const MACHINE_PANELS = [['issue','Review & Issue'],['calendar','Calendar'],['lots','All lots'],['holds','Holds']];
+export const MACHINE_PANELS = [['issue','Review & Issue'],['preplan','Pre-plan'],['calendar','Calendar'],['lots','All lots'],['holds','Holds']];
 export const isPlannerTab = page => [...PLANNER_TABS,...MACHINE_VIEWS].some(([id])=>id===page);
 export function plannerHref(path='') {
   const relative = String(path).replace(/^#/, '').replace(/^\/+/, '');

@@ -11,8 +11,8 @@ export const CLOSING = [
   { key: 'closed', word: 'CLOSED', tone: '', effect: 'Closed for good. What is not dyed is never planned again.' },
 ];
 const BY_KEY = Object.fromEntries(CLOSING.map(status => [status.key, status]));
-// CLOSED ends one order, so it is offered in Order Lines only.
-export const LOT_CLOSING = CLOSING.filter(status => status.key !== 'closed');
+// CLOSED on a lot closes every order line of that lot (the server records it order by order).
+export const LOT_CLOSING = CLOSING;
 export const closingWord = key => BY_KEY[key]?.word || '';
 export const closingTone = key => BY_KEY[key]?.tone || '';
 export const closingEffect = key => BY_KEY[key]?.effect || '';

@@ -9,6 +9,10 @@ export const dashboardService = {
         const {data} = await http.get('/dashboard/throughput',{params:{from,to},signal});
         return data.data;
     },
+    async issuedProgress({signal,from,to} = {}) {
+        const {data} = await http.get('/dashboard/issued-progress',{params:{from,to},signal});
+        return data.data;
+    },
     async jobCardCounts({signal} = {}) {
         const {data} = await http.get('/dashboard/job-card-counts',{signal});
         return data.data;
