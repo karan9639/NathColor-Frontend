@@ -9,9 +9,9 @@ import { defineConfig, loadEnv, searchForWorkspaceRoot } from "vite";
 
 import { resolveApiRouting } from "./src/config/api-url.js";
 
-// =========================================================
+// ========================================================
 // PROJECT PATHS
-// =========================================================
+// ========================================================
 
 const frontendRoot = fileURLToPath(new URL("./", import.meta.url));
 
@@ -35,58 +35,9 @@ function validateSharedPolicy() {
   }
 }
 
-// =========================================================
-// AUTOMATIC BACKEND SELECTION
-// Uses the respective project's vercel.json.
-// Development = Vercel backend.
-// Production = Railway backend.
-// =========================================================
-
-function resolveBackendOrigin() {
-  const configPath = resolve(frontendRoot, "vercel.json");
-
-  if (!existsSync(configPath)) {
-    throw new Error("[NathColor] vercel.json is missing.");
-  }
-
-  const config = JSON.parse(readFileSync(configPath, "utf8"));
-
-  const apiRewrite = config.rewrites?.find(
-    (rule) => rule.source === "/api/:path*",
-  );
-
-  if (!apiRewrite?.destination) {
-    throw new Error(
-      "[NathColor] API backend rewrite is missing in vercel.json.",
-    );
-  }
-
-  let target;
-
-  try {
-    target = new URL(apiRewrite.destination);
-  } catch {
-    throw new Error("[NathColor] Invalid backend URL in vercel.json.");
-  }
-
-  if (
-    !["http:", "https:"].includes(target.protocol) ||
-    target.username ||
-    target.password ||
-    target.search ||
-    target.hash
-  ) {
-    throw new Error(
-      "[NathColor] Backend URL must be a valid HTTP or HTTPS URL.",
-    );
-  }
-
-  return target.origin;
-}
-
-// =========================================================
+// ========================================================
 // APPROVED PUBLIC ASSETS
-// =========================================================
+// ========================================================
 
 const publicFiles = [
   "brand/LICENSE-Inter.txt",
@@ -110,7 +61,6 @@ const optionalPublicFiles = ["brand/InterVariable.woff2"];
 function approvedPublicFiles() {
   return {
     name: "nathcolor-public-assets",
-
     apply: "build",
 
     buildStart() {
@@ -149,9 +99,9 @@ function approvedPublicFiles() {
   };
 }
 
-// =========================================================
+// ========================================================
 // DEVELOPMENT AND TEST CACHE ISOLATION
-// =========================================================
+// ========================================================
 
 function isTestProcess(mode) {
   return Boolean(
@@ -181,16 +131,16 @@ function resolveCacheDirectory(mode) {
         force: true,
       });
     } catch {
-      // Cache cleanup must not interrupt tests.
+      // Cache cleanup must not interrupt test completion.
     }
   });
 
   return directory;
 }
 
-// =========================================================
-// DEVELOPMENT DEPENDENCY RECOVERY
-// =========================================================
+// ========================================================
+// DEVELOPMENT DEPENDENCY CACHE RECOVERY
+// ========================================================
 
 function keepPreparedPackages() {
   let lastRestart = 0;
@@ -198,7 +148,6 @@ function keepPreparedPackages() {
 
   return {
     name: "nathcolor-prepared-packages",
-
     apply: "serve",
 
     configureServer(server) {
@@ -249,61 +198,56 @@ function keepPreparedPackages() {
   };
 }
 
-// =========================================================
-// MAIN VITE CONFIGURATION
-// =========================================================
+// ========================================================
+// LOCAL BACKEND CONFIGURATION
+// ========================================================
 
-export default defineConfig(({ command, mode }) => {
-  validateSharedPolicy();
+function resolveLocalBackend(env) {
+  const proxyTarget =
+    process.env.DEV_API_PROXY_TARGET ||
+    env.DEV_API_PROXY_TARGET ||
+    "http://127.0.0.1:5000";
 
-  const env = loadEnv(mode, frontendRoot, "");
+  let target;
 
-  const isDevServer = command === "serve" && !mode.startsWith("production");
-
-  // -------------------------------------------------------
-  // API ROUTING
-  // -------------------------------------------------------
-
-  const { apiBase, legacyBase } = resolveApiRouting({
-    isDevServer,
-
-    apiBase: process.env.VITE_API_BASE_URL ?? env.VITE_API_BASE_URL,
-
-    legacyBase:
-      process.env.VITE_LEGACY_API_BASE_URL ?? env.VITE_LEGACY_API_BASE_URL,
-  });
-
-  // -------------------------------------------------------
-  // FRONTEND PORT
-  // -------------------------------------------------------
-
-  const port = Number(
-    process.env.DEV_SERVER_PORT || env.DEV_SERVER_PORT || 3000,
-  );
-
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("DEV_SERVER_PORT must be a valid TCP port.");
+  try {
+    target = new URL(proxyTarget);
+  } catch {
+    throw new Error(
+      "[NathColor] DEV_API_PROXY_TARGET must be a valid HTTP(S) origin.",
+    );
   }
 
-  // -------------------------------------------------------
-  // AUTOMATIC BACKEND ORIGIN
-  // -------------------------------------------------------
-
-  const backendOrigin = resolveBackendOrigin();
-
-  if (command === "serve") {
-    console.info(`[NathColor] Backend: ${backendOrigin}`);
-
-    console.info(`[NathColor] API proxy: /api -> ${backendOrigin}`);
+  if (
+    !["http:", "https:"].includes(target.protocol) ||
+    target.username ||
+    target.password ||
+    target.pathname !== "/" ||
+    target.search ||
+    target.hash
+  ) {
+    throw new Error("[NathColor] Invalid local backend URL.");
   }
 
-  // -------------------------------------------------------
-  // API PROXY ERROR HANDLING
-  // -------------------------------------------------------
+  const allowedLocalHosts = ["localhost", "127.0.0.1", "[::1]"];
 
+  if (!allowedLocalHosts.includes(target.hostname)) {
+    throw new Error(
+      "[NathColor] Local development must use a local backend. Set DEV_API_PROXY_TARGET=http://127.0.0.1:5000",
+    );
+  }
+
+  return target.origin;
+}
+
+// ========================================================
+// SAFE LOCAL API PROXY
+// ========================================================
+
+function createProxyOptions(backendOrigin) {
   let lastProxyErrorAt = 0;
 
-  const proxyOptions = {
+  return {
     target: backendOrigin,
 
     changeOrigin: true,
@@ -324,7 +268,7 @@ export default defineConfig(({ command, mode }) => {
 
         const message = outcomeUnknown
           ? "The connection was interrupted. Verify whether the action was saved before retrying."
-          : "The NathColor backend is temporarily unavailable. Please try again shortly.";
+          : "The local NathColor backend is unavailable or restarting.";
 
         if (
           res &&
@@ -332,13 +276,16 @@ export default defineConfig(({ command, mode }) => {
           !res.headersSent &&
           !res.writableEnded
         ) {
-          res.writeHead(503, {
+          const headers = {
             "Content-Type": "application/json; charset=utf-8",
-
             "Cache-Control": "no-store",
+          };
 
-            "Retry-After": "3",
-          });
+          if (!outcomeUnknown) {
+            headers["Retry-After"] = "3";
+          }
+
+          res.writeHead(503, headers);
 
           res.end(
             JSON.stringify({
@@ -349,6 +296,7 @@ export default defineConfig(({ command, mode }) => {
               message,
               error: message,
               errors: [],
+              severity: "warning",
             }),
           );
         }
@@ -359,14 +307,89 @@ export default defineConfig(({ command, mode }) => {
           console.error(
             `[NathColor] Backend proxy error at ${backendOrigin}: ${error.code || error.message}`,
           );
+
+          if (error.code === "ECONNREFUSED") {
+            console.error(
+              "[NathColor] Start the local backend using npm run dev.",
+            );
+          }
         }
       });
     },
   };
+}
 
-  // =======================================================
+// ========================================================
+// MAIN VITE CONFIGURATION
+// ========================================================
+
+export default defineConfig(({ command, mode }) => {
+  validateSharedPolicy();
+
+  const env = loadEnv(mode, frontendRoot, "");
+
+  const isDevServer = command === "serve" && !mode.startsWith("production");
+
+  // Same-origin API routing.
+  const { apiBase, legacyBase } = resolveApiRouting({
+    isDevServer,
+
+    apiBase: process.env.VITE_API_BASE_URL ?? env.VITE_API_BASE_URL,
+
+    legacyBase:
+      process.env.VITE_LEGACY_API_BASE_URL ?? env.VITE_LEGACY_API_BASE_URL,
+  });
+
+  let serverConfig;
+
+  // ------------------------------------------------------
+  // LOCAL DEVELOPMENT ONLY
+  // ------------------------------------------------------
+
+  if (command === "serve") {
+    const port = Number(
+      process.env.DEV_SERVER_PORT || env.DEV_SERVER_PORT || 3000,
+    );
+
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error("DEV_SERVER_PORT must be a valid TCP port.");
+    }
+
+    const backendOrigin = resolveLocalBackend(env);
+
+    const proxyOptions = createProxyOptions(backendOrigin);
+
+    console.info(`[NathColor] Frontend: http://localhost:${port}`);
+
+    console.info(`[NathColor] Backend: ${backendOrigin}`);
+
+    console.info(`[NathColor] API proxy: /api -> ${backendOrigin}`);
+
+    serverConfig = {
+      host: process.env.DEV_SERVER_HOST || env.DEV_SERVER_HOST || "0.0.0.0",
+
+      port,
+
+      strictPort: true,
+
+      fs: {
+        allow: [
+          searchForWorkspaceRoot(frontendRoot),
+          frontendRoot,
+          sharedPolicy,
+        ],
+      },
+
+      proxy: {
+        "/api": proxyOptions,
+        "/health": proxyOptions,
+      },
+    };
+  }
+
+  // ======================================================
   // FINAL CONFIGURATION
-  // =======================================================
+  // ======================================================
 
   return {
     root: frontendRoot,
@@ -410,29 +433,6 @@ export default defineConfig(({ command, mode }) => {
       },
     },
 
-    server:
-      command === "serve"
-        ? {
-            host:
-              process.env.DEV_SERVER_HOST || env.DEV_SERVER_HOST || "0.0.0.0",
-
-            port,
-
-            strictPort: true,
-
-            fs: {
-              allow: [
-                searchForWorkspaceRoot(frontendRoot),
-                frontendRoot,
-                sharedPolicy,
-              ],
-            },
-
-            proxy: {
-              "/api": proxyOptions,
-              "/health/": proxyOptions,
-            },
-          }
-        : undefined,
+    server: serverConfig,
   };
 });

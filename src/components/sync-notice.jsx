@@ -16,6 +16,6 @@ export function SyncNotice() {
   }, [live]);
   if (!lost) return null;
   return <div role="status" className="no-print flex shrink-0 items-center justify-center gap-3 border-b border-accent/20 bg-accent-soft px-3 py-1 text-sm text-accent">
-    <span>{navigator.onLine ? 'Live updates are interrupted.' : 'You are offline.'}</span>
+    <span>{navigator.onLine ? 'Live updates are interrupted. The figures shown may be out of date.' : 'You are offline.'}</span>
     <button type="button" className="inline-flex min-h-9 items-center gap-1.5 font-medium underline underline-offset-2" onClick={refreshNow}><RefreshCw className="size-4" aria-hidden="true"/>Reload data</button></div>;
 }

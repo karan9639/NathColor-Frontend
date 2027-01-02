@@ -12,6 +12,10 @@ const businessErrors = {
     IMPORT_TRANSACTION_CAPACITY: 'The database could not fit the complete import in memory. Ask your administrator to check database capacity before retrying.',
     IMPORT_COMMIT_UNCONFIRMED: 'The upload result is uncertain. Check Last Imports before uploading again.',
     JOBCARD_LEGACY_INDEX: 'The Job Card index migration is required. Ask your administrator to run it.',
+    DATABASE_UNAVAILABLE: 'NathColor cannot reach its database at the moment. This page loads again when the connection is back.',
+    DATABASE_NOT_SAVED: 'NathColor cannot reach its database at the moment. Nothing was saved. Try again when the connection is back.',
+    DATABASE_OUTCOME_UNKNOWN: 'The connection was lost while saving. Check whether your change was saved before trying again.',
+    BACKEND_UNAVAILABLE: 'The NathColor server is not running or is restarting. Try again in a moment.',
     IMPORT_IN_PROGRESS: 'Another import is being saved. Wait a moment and try again.',
 };
 export function plainMessage(message, fallback = '') {
@@ -49,6 +53,9 @@ export function httpFailureMessage({status,url,method,serverMessage,code,diagnos
 export async function readPlannerResponse(response, context = {}) {
     const data=await response.json().catch(()=>null);
     if (!data || typeof data!=='object' || Array.isArray(data)) {
+        // A gateway or proxy answered in place of NathColor.
+        if (response.status>=500) return {ok:false,status:response.status,code:'SERVER_UNREACHABLE',
+            error:httpFailureMessage({...context,status:undefined})};
         return {ok:false,status:response.status,code:'INVALID_API_RESPONSE',
             error:'NathColor received an unreadable response. Try again or contact your administrator.'};
     }

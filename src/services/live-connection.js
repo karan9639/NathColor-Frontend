@@ -3,10 +3,10 @@ import { http } from './http/client.js';
 // Live updates for the signed-in shell and its embedded planner. A browser allows only six connections per server on
 // HTTP/1, so all tabs of one account share a single stream: the tab holding the lock keeps it open and passes every event
 // on. Without that support (an old browser, plain http on a network address) a tab keeps its own stream while it is visible.
-const SILENT=55_000, CHECK=15_000, HIDDEN_CLOSE=30_000, RETRY=5_000;
+const SILENT=55_000, CHECK=15_000, HIDDEN_CLOSE=30_000, RETRY=2_000, LONGEST_RETRY=60_000;
 const states=new Set(), events=new Set(), waiting=new Map();
 let status='connecting', account;
-let source, started=0, watchdog, sessionCheck, closeLater;
+let source, started=0, watchdog, sessionCheck, closeLater, openLater, failures=0;
 let channel, release, waitForLock, leading=false, joined=false;
 // connected: this tab was live before, so a new connection may have missed changes. heard: last sign of life.
 let connected=false, live=false, heard=0;
@@ -52,15 +52,18 @@ function nowLive() {
   heard=Date.now();
   if (!live && connected) deliver({what:'reconnected'});
   live=connected=true;
+  failures=0;
   setStatus('live');
 }
 
 // ---- the stream itself, in the one tab that owns it
 function closeStream() {
+  clearTimeout(openLater);
   source?.close();
   source=undefined;
 }
 function openStream() {
+  clearTimeout(openLater);
   if (source || !account || !joined || (shares() && !leading)) return;
   if (!navigator.onLine) {show('offline');return;}
   if (typeof EventSource==='undefined') {show('offline');return;}
@@ -79,6 +82,13 @@ function openStream() {
     if (source===stream) post({type:'change',change:{what:'reconnected'}});
     if (alive()) post({type:'status',status:'live'});
   });
+  // The server is there, its database is not: the stream stays open, but what is shown is no longer being updated.
+  stream.addEventListener('away',()=>{
+    if (source!==stream) return;
+    heard=Date.now();
+    live=false;
+    show('reconnecting');
+  });
   stream.addEventListener('ping',()=>{if(alive())post({type:'status',status:'live'});});
   stream.addEventListener('change',event=>{
     if (!alive()) return;
@@ -91,11 +101,11 @@ function openStream() {
     if (source!==stream) return;
     live=false;
     show(navigator.onLine?'reconnecting':'offline');
-    // The browser repeats a broken stream by itself, but gives up after an error answer.
-    if (stream.readyState===2) {
-      closeStream();
-      setTimeout(openStream,RETRY);
-    }
+    // The browser would repeat a broken stream every three seconds for as long as the server is away, and give up after an
+    // error answer. Here the pause grows, and differs between people so that they do not all come back in the same second.
+    closeStream();
+    const pause=Math.min(LONGEST_RETRY,RETRY*2**failures++);
+    openLater=setTimeout(openStream,pause*(0.75+Math.random()/2));
   };
 }
 
@@ -178,7 +188,7 @@ export function startLive(id) {
   const offline=()=>{closeStream();live=false;show('offline');};
   const online=()=>{
     if (shares() && !leading) channel?.postMessage({type:'who'});
-    else openStream();
+    else {failures=0;openStream();}
   };
   const visible=()=>{
     clearTimeout(closeLater);

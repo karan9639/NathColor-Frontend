@@ -18608,10 +18608,18 @@ function PlannerShell({user:account,app,route,root}) {
   ]})});
 }
 export function PlannerRuntime({route,onNavigate,onNavigateHost,root}) {
-  const [session,setSession]=Z(null),[error,setError]=Z('');
+  const [session,setSession]=Z(null),[error,setError]=Z(''),again=Ki(0),tries=Ki(0);
   const refresh=Ua(async()=>{
     const response=await takePlannerSession() || await L('/api/session');
-    if(response?.ok===false){setError(response.error||'Unable to load planner session.');setSession(null);return;}
+    if(response?.ok===false){
+      // A lost connection does not take an open planner away: its pages keep what they show and load again by themselves.
+      const passing=response.offline||response.status>=500||response.status===429;
+      setError(response.error||'Unable to load planner session.');
+      if(!passing)setSession(null);
+      else{clearTimeout(again.current);again.current=setTimeout(refresh,Math.min(30000,3000*2**tries.current++));}
+      return;
+    }
+    clearTimeout(again.current);tries.current=0;
     if(response?.nath)nathMode(response.nath);
     setError('');setSession(response);
   },[]);
@@ -18620,8 +18628,9 @@ export function PlannerRuntime({route,onNavigate,onNavigateHost,root}) {
     return ()=>{ji();if(ti){ti.remove();ti=null;}for(const event of ['scroll','resize','blur','hashchange','pointercancel'])window.removeEventListener(event,ji,true),window.removeEventListener(event,ji,false);plannerRoot=null;navigatePlanner=()=>{};navigateHost=()=>{};};
   },[root,onNavigate,onNavigateHost]);
   s(()=>startPlannerPart(route.page),[route.page]);
-  s(()=>{refresh();Qa(refresh);return()=>{sharedReads.clear();Qa(()=>{});};},[refresh]);
-  if(error)return i('div',{class:'planner-request card pad',children:[i('h2',{children:'Planner unavailable'}),i('p',{children:error}),i(U,{onClick:refresh,children:'Retry'})]});
+  s(()=>{refresh();Qa(refresh);return()=>{clearTimeout(again.current);sharedReads.clear();Qa(()=>{});};},[refresh]);
+  s(()=>error?watchChanges(change=>{if(change.what==='reconnected'||change.what==='sync')refresh();}):undefined,[error,refresh]);
+  if(error&&!session)return i('div',{class:'planner-request card pad',children:[i('h2',{children:'Planner unavailable'}),i('p',{children:error}),i(U,{onClick:refresh,children:'Retry'})]});
   if(!session)return i(T,{text:'Loading dyeing planner…'});
   if(!session.user)return i('div',{class:'planner-request card pad',children:[i('h2',{children:session.nath?.blocked?'Planner access restricted':'Session expired'}),i('p',{children:session.nath?.blocked||'Sign in again with your NathColor account.'}),!session.nath?.blocked&&i('a',{href:'/login?next='+encodeURIComponent(PLANNER_BASE),class:'btn primary',children:'Sign in'})]});
   return i(PlannerRoute.Provider,{value:route,children:i(Ca,{children:i(Suspense,{fallback:i(T,{text:"Loading…"}),children:i(PlannerShell,{user:session.user,app:session.app,route,root})})})});

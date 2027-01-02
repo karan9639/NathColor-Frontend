@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { errorMessage, http, setUnauthorizedHandler } from '@/services/http/client';
 import { loginUser, logoutUser } from '@/services/auth/auth.service';
 import { session } from '@/services/auth/session';
+import { beforeSignIn, finishSignOut, signOutLater } from '@/services/auth/pending-sign-out';
 import { dropPlannerSession } from '@/services/planner-session';
 import { forgetEntries } from '@/hooks/use-entry-state';
 import { canAccess } from '@/constants/permissions';
@@ -37,11 +38,11 @@ export function AuthProvider({ children }) {
         dispatch(logoutStarted());
         const request = logoutUser()
             .catch((error) => {
-                if (error?.status === 401) return; // The API already rejected this session.
-                dispatch(logoutFailed());
-                throw error;
+                if (error?.status === 401) return undefined; // The API already rejected this session.
+                if (error?.status && error.status < 500) { dispatch(logoutFailed()); throw error; }
+                return { later: true }; // Not reachable: this browser signs out now, the server is told later.
             })
-            .then(clearSession)
+            .then((answer) => { clearSession(); if (answer?.later) signOutLater(); })
             .finally(() => { signOutRequest.current = null; });
         signOutRequest.current = request;
         return request;
@@ -64,6 +65,11 @@ export function AuthProvider({ children }) {
         }
     }, [dispatch, queryClient, clearSession]);
     useEffect(() => { void verify(); }, [verify]);
+    useEffect(() => {
+        void finishSignOut();
+        window.addEventListener('online', finishSignOut);
+        return () => window.removeEventListener('online', finishSignOut);
+    }, []);
     useEffect(() => {
         const syncBrowserSession = event => {
             if (event.key !== 'nc.user' || session.getUser()?.id === user?.id) return;
@@ -93,6 +99,7 @@ export function AuthProvider({ children }) {
 
     const login = useCallback(async (loginId, password, remember, deviceCode) => {
         dropPlannerSession();
+        await beforeSignIn();
         const { data: response } = await loginUser({ loginId: normalizeLoginId(loginId), password, deviceCode });
         const isSuccess = isSuccessfulLoginResponse(response);
         if (!isSuccess) {
